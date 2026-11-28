@@ -50,7 +50,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.6"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.7"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -98,6 +98,9 @@ DEFAULT_SETTINGS = {
     "notch_gap_mm": ms.DEFAULTS["notch_gap_mm"],
     "foot_mm": ms.DEFAULTS["foot_mm"],
     "bump_r_mm": ms.DEFAULTS["bump_r_mm"],
+    "stand_h_mm": ms.DEFAULTS["stand_h_mm"],
+    "stand_wall_mm": ms.DEFAULTS["stand_wall_mm"],
+    "stand_lift_mm": ms.DEFAULTS["stand_lift_mm"],
     "mask_t_mm": 1.2,
     "mask_gap_mm": 0.1,
     "mask_fine_edge": True,
@@ -148,6 +151,9 @@ LIMITS = {
     "notch_gap_mm": ("Notch spacing", 10, 200, False),
     "foot_mm": ("Foot", 0, 40, False),
     "bump_r_mm": ("Alignment bumps", 0, 8, False),
+    "stand_h_mm": ("Pour stand height", 0, 80, False),
+    "stand_wall_mm": ("Stand wall", 1.5, 15, False),
+    "stand_lift_mm": ("Tip clearance", 0, 20, False),
 }
 
 BUSY_LOCK = threading.Lock()  # one job at a time; checked and taken in one step
@@ -681,6 +687,9 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
             strip_t_mm=float(settings["strip_t_mm"]), notch_gap_mm=float(settings["notch_gap_mm"]),
             foot_mm=float(settings["foot_mm"]), bump_r_mm=float(settings["bump_r_mm"]),
+            stand_h_mm=float(settings.get("stand_h_mm", ms.DEFAULTS["stand_h_mm"])),
+            stand_wall_mm=float(settings.get("stand_wall_mm", ms.DEFAULTS["stand_wall_mm"])),
+            stand_lift_mm=float(settings.get("stand_lift_mm", ms.DEFAULTS["stand_lift_mm"])),
             wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"],
             holes_per_corner=int(settings["holes_per_corner"]), hole_edge_mm=settings["hole_edge_mm"],
             channel_pairs=bool(settings.get("channel_pairs")), pair_gap_mm=float(settings.get("pair_gap_mm", 10)),
@@ -856,6 +865,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         "bits_joined": report.get("bits_joined", 0), "bits_own_piece": report.get("bits_own_piece", 0),
         "shell_style": "CONTOUR" if contour else "BOX",
         "notches": report.get("notches", 0), "bumps": report.get("bumps", 0),
+        "stand_mm": report.get("stand_mm"), "stand_note": report.get("stand_note"),
         "split_pieces": split_pieces,
         "plates": plates, "plate_bed": list(_printer(settings)),
         "box_mm": dims, "fits_plate": bool(dims and (sp.fits(dims, _printer(settings))[0] or (not slices_only and pieces and all(
