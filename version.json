@@ -1,4 +1,4 @@
 {
-  "version": "0.17.8",
-  "notes": "- Turn 90\u00b0 (Settings tab, Test slice) turns the upright test slice a quarter turn, so it runs along the main seam instead of across it. Press it again to turn it back. The pink line in the view and the slice that's cut both follow it, and each scan remembers which way you chose."
+  "version": "0.17.9",
+  "notes": "- Slice angle (Settings tab, Test slice) turns the upright test slice to any angle: 0\u00b0 is across the main seam, 90\u00b0 along it. The pink line in the view follows the slider as you drag it. Turn 90\u00b0 still jumps a quarter turn, and each scan remembers the angle."
 }
