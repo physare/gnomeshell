@@ -331,7 +331,15 @@ USE
          strip along each seam, a U notch at the strip tips every Notch
          spacing for the bungee cord to wrap round the whole mold, a flat
          Foot round the bottom so it stands, and Alignment bumps on the
-         strips so the pieces line up. Far less filament and print time.
+         strips so the pieces line up. Molds are poured upside down, so
+         the shell also gets a Pour stand: a skirt ring at its top that
+         drops straight to the bench, never wider than the shell where it
+         starts, split with the pieces like the rest. Turn the closed
+         shell over and it stands on the ring while you pour. Pour stand
+         sets how tall the ring is (25 mm; 0 for none), Stand wall its
+         thickness (3 mm), and Tip clearance how far the shell's tip sits
+         off the bench (2 mm). A cord notch goes round the ring in place
+         of the one over the top. Far less filament and print time.
          The silicone insert needs the Box style for now.
   TABS: every scan you open gets a tab under the menus, like a browser's,
      so you can have several on the go. Click a tab (or Ctrl+Tab and

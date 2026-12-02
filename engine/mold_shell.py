@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 16, 9),
+    "version": (0, 17, 7),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -82,6 +82,11 @@ DEFAULTS = dict(
     notch_gap_mm=40.0,          # CONTOUR: spacing of the cord notches up each seam
     foot_mm=12.0,               # CONTOUR: flat foot round the base opening, this wide (0 = none)
     bump_r_mm=3.0,              # CONTOUR: alignment bumps on the strips (0 = none)
+    # CONTOUR: a skirt ring at the top of the shell, so it stands upside down
+    # on the bench for the pour; never wider than the shell where it starts
+    stand_h_mm=25.0,            # how tall the skirt is, from the bench (0 = none)
+    stand_wall_mm=3.0,          # thickness of the skirt's wall
+    stand_lift_mm=2.0,          # gap between the shell's tip and the bench
 )
 CUT_PREFIX = "CUT"
 PIECE_PREFIX = "SHELL_"
@@ -1433,7 +1438,7 @@ def _offset_solid(obj, dist, voxel, name="ms_tmp_offset"):
     gi, go = ng.nodes.new("NodeGroupInput"), ng.nodes.new("NodeGroupOutput")
     sdf, g2m = ng.nodes.new("GeometryNodeMeshToSDFGrid"), ng.nodes.new("GeometryNodeGridToMesh")
     sdf.inputs["Voxel Size"].default_value = voxel
-    sdf.inputs["Band Width"].default_value = int(math.ceil(dist / voxel)) + 3
+    sdf.inputs["Band Width"].default_value = int(math.ceil(abs(dist) / voxel)) + 3
     g2m.inputs["Threshold"].default_value = dist
     g2m.inputs["Adaptivity"].default_value = 0.1
     ng.links.new(gi.outputs[0], sdf.inputs["Mesh"])
@@ -1455,6 +1460,81 @@ def _offset_solid(obj, dist, voxel, name="ms_tmp_offset"):
         _remove(res)
         raise RuntimeError("Couldn't grow the shell round the scan. Try Repair mesh on the Scan tab.")
     return res
+
+
+def _section_prism(obj, ez, at, lo, hi, name="ms_tmp_prism"):
+    """The cross-section of the solid obj at height `at` along ez, run
+    straight up and down from lo to hi: a prism the shape of that slice.
+    None if the slice is empty."""
+    ez = Vector(ez).normalized()
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    res = bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-7,
+                                 plane_co=ez * at, plane_no=ez, clear_outer=True)
+    rim = [e for e in res["geom_cut"] if isinstance(e, bmesh.types.BMEdge) and e.is_valid and e.is_boundary]
+    cap = bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=False, edges=rim, normal=ez)["geom"] if rim else []
+    cap = [f for f in cap if isinstance(f, bmesh.types.BMFace)]
+    if not cap:
+        bm.free()
+        return None
+    out = bmesh.new()
+    lift = lambda co, h: out.verts.new(co + ez * (h - co.dot(ez)))
+    bot, top = {}, {}
+    for f in cap:
+        for v in f.verts:
+            if v not in bot:
+                bot[v], top[v] = lift(v.co, lo), lift(v.co, hi)
+    capset = set(cap)
+    for f in cap:
+        vs = list(f.verts)
+        if f.normal.dot(ez) < 0:
+            vs.reverse()
+        out.faces.new([top[v] for v in vs])
+        out.faces.new([bot[v] for v in reversed(vs)])
+        for a, b in zip(vs, vs[1:] + vs[:1]):
+            e = bm.edges.get((a, b))
+            if e is not None and sum(1 for g in e.link_faces if g in capset) == 1:
+                out.faces.new([bot[a], bot[b], top[b], top[a]])
+    bm.free()
+    bmesh.ops.remove_doubles(out, verts=out.verts[:], dist=1e-9)
+    bmesh.ops.recalc_face_normals(out, faces=out.faces[:])
+    if not all(e.is_manifold for e in out.edges):
+        out.free()
+        return None
+    return _new_obj(name, out)
+
+
+def _pour_stand(outer, p, ez, top, t, voxel, mm, report):
+    """A skirt ring for pouring upside down: a tube that drops straight from
+    the shell to the bench beyond the shell's tip, the shape of the shell's
+    own cross-section where it starts, so it never reaches out past the
+    shell. top: the latex's highest point along ez. Returns (solid, the
+    skirt's middle height) or (None, None)."""
+    H = p.get("stand_h_mm", 0) * mm
+    if H <= 0:
+        return None, None
+    wall = max(0.8 * mm, p.get("stand_wall_mm", 3.0) * mm)
+    bench = top + t + max(0.0, p.get("stand_lift_mm", 0.0)) * mm
+    oz = _world_tris(outer)[0] @ np.array(ez)
+    at = max(bench - H, float(oz.min()) + t + mm)
+    if bench - at < 2 * wall:
+        report["stand_note"] = "The pour stand was too short to build; make Stand height bigger."
+        return None, None
+    skirt = _section_prism(outer, ez, at, at - wall, bench, "ms_tmp_stand")
+    tall = _section_prism(outer, ez, at, at - 4 * wall, bench + 4 * wall, "ms_tmp_standin")
+    if skirt is None or tall is None:
+        for o in (skirt, tall):
+            if o is not None:
+                _remove(o)
+        report["stand_note"] = "Couldn't fit a pour stand to this shell."
+        return None, None
+    hollow = _offset_solid(tall, -wall, voxel, "ms_tmp_standhollow")
+    _remove(tall)
+    _fast_bool(skirt, hollow, "DIFFERENCE")
+    _remove(hollow)
+    report["stand_mm"] = round((bench - at) / mm, 1)
+    return skirt, (at + bench) / 2
 
 
 def _fast_bool(target, other, op):
@@ -1541,6 +1621,11 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
     floor = _halfspace(R @ Vector((0, 0, z0)), ez, big)
     _fast_bool(outer, floor, "INTERSECT")
     _remove(floor)
+    # the skirt ring it stands on upside down for the pour
+    stand, stand_mid = _pour_stand(outer, p, ez, float((co @ np.array(ez)).max()), t, voxel, mm, report)
+    if stand is not None:
+        _fast_bool(outer, stand, "UNION")
+        _remove(stand)
 
     # notches at the strip tips, and places for the alignment bumps between them
     zf = co @ np.array(ez)
@@ -1606,6 +1691,18 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
                     q = q - u * sgn * (W * 0.5)  # half way across the strip
                     if not scope or in_scope(q, scope):
                         bumps.append((tuple(q), tuple(n)))
+        if stand_mid is not None:
+            # one round the skirt, in place of the cord over the top
+            for sgn in (1, -1):
+                q = tip(on_plane(0.0, stand_mid), -u * sgn)
+                if q is None:
+                    continue
+                q = q - u * sgn * 0.3 * rc
+                if scope and not in_scope(q, scope):
+                    continue
+                _cylinder(bm, q, n, rc, 2 * st + 4 * mm)
+                notches += 1
+            continue
         # one at the top for a cord over the top
         i_top = int(np.argmax(np.where(near, zf, -np.inf)))
         q = Vector(co[i_top])

@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.6"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.7"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1690,7 +1690,8 @@ function fillSettings() {
     <dt>Seam strips</dt><dd>${+ss.strip_w_mm} mm out · ${+ss.strip_t_mm} mm thick</dd>
     <dt>Cord notches</dt><dd>Ø${ss.hole_d_mm} mm cord · every ${+ss.notch_gap_mm} mm</dd>
     <dt>Foot</dt><dd>${+ss.foot_mm ? ss.foot_mm + " mm" : "none"}</dd>
-    <dt>Alignment bumps</dt><dd>${+ss.bump_r_mm ? ss.bump_r_mm + " mm" : "none"}</dd>` : `
+    <dt>Alignment bumps</dt><dd>${+ss.bump_r_mm ? ss.bump_r_mm + " mm" : "none"}</dd>
+    <dt>Pour stand</dt><dd>${+ss.stand_h_mm ? `${ss.stand_h_mm} mm tall · ${ss.stand_wall_mm} mm wall · tip ${ss.stand_lift_mm} mm off the bench` : "none"}</dd>` : `
     <dt>Wall</dt><dd>${inch(+S.settings.wall_mm)}</dd>
     <dt>Bungee channels</dt><dd>Ø${S.settings.hole_d_mm} mm · ${S.settings.holes_per_corner} per corner${S.settings.channel_pairs ? ", in pairs" : ""}</dd>
     <dt>Channel from edge</dt><dd>${inch(+S.settings.hole_edge_mm)}</dd>`) + `
@@ -3230,7 +3231,8 @@ async function showBuild(res) {
   $("#doneKv").innerHTML = `
     ` + (res.shell_style === "CONTOUR" ? `<dt>Shell</dt><dd>contour shell · ${d.join(" × ")} mm across</dd>
     <dt>Cord notches</dt><dd>${res.notches}</dd>
-    <dt>Alignment bumps</dt><dd>${res.bumps || "none"}</dd>` : `<dt>Box</dt><dd>${d.join(" × ")} mm</dd>
+    <dt>Alignment bumps</dt><dd>${res.bumps || "none"}</dd>
+    <dt>Pour stand</dt><dd>${res.stand_mm ? `${res.stand_mm} mm skirt ring at the top: turn it over to pour` : maskEsc(res.stand_note || "none")}</dd>` : `<dt>Box</dt><dd>${d.join(" × ")} mm</dd>
     <dt>Bungee channels</dt><dd>${res.channels}${res.skipped_channels ? ` (${res.skipped_channels} skipped at a cut)` : ""}</dd>`) + `
     <dt>Fits your printer</dt><dd style="color:${res.fits_plate || (res.split_pieces || []).length ? "var(--ok)" : "#f08a70"}">${res.fits_plate ? "yes" : (res.split_pieces || []).length ? "each part does" : "no"}</dd>` + ((res.plates || []).length ? `
     <dt>Plates</dt><dd>${res.plates.length}${res.plates.filter((p) => p.kind !== "test").length > 1 ? ` · shell.3mf has every plate (one Bambu Studio project), and each is also saved on its own: ${res.plates.map((p) => p.file).join(", ")}` : " · shell.3mf"}</dd>` : "") + ((res.split_pieces || []).length ? `
