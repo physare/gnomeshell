@@ -1,4 +1,4 @@
 {
-  "version": "0.17.7",
-  "notes": "- Contour shells get a Pour stand: molds are poured upside down, so the shell now has a skirt ring at its top that drops straight to the bench. It is never wider than the shell where it starts, and it splits with the pieces like the rest of the shell. Turn the closed shell over and it stands on the ring while you pour. Settings tab, Shell: Pour stand sets how tall the ring is (25 mm; 0 for none), Stand wall its thickness (3 mm), and Tip clearance how far the shell's tip sits off the bench (2 mm). A cord notch goes round the ring in place of the one over the top."
+  "version": "0.17.8",
+  "notes": "- Turn 90\u00b0 (Settings tab, Test slice) turns the upright test slice a quarter turn, so it runs along the main seam instead of across it. Press it again to turn it back. The pink line in the view and the slice that's cut both follow it, and each scan remembers which way you chose."
 }
