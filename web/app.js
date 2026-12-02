@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.7"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.8"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -186,7 +186,7 @@ function prepTriangles(geo) {
 // ------------------------------------------------------------ undo / redo
 const H = { undo: [], redo: [], key: null, t: 0 };
 let sliceApplying = false; // putting a sliced layout in place keeps its alternatives showing
-const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, slice_at: S.sliceAt ?? null });
+const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, slice_at: S.sliceAt ?? null, slice_turn: !!S.sliceTurn });
 // call before changing the layout; a run of changes with the same key (one
 // slider drag) is one step back
 // the overhang right now, so the readout in the view can show what a change did
@@ -204,6 +204,7 @@ function restore(str) {
   S.cuts = o.cuts; S.nextId = o.nextId; S.joins = o.joins; S.pulls = o.pulls; S.active = o.active;
   if (o.insert) { S.insert = { ...insDefaults(), ...o.insert }; insFill(); }
   S.sliceAt = o.slice_at ?? null;
+  S.sliceTurn = !!o.slice_turn;
   S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
   if (S.active != null) S.selCuts.add(S.active);
   renderCuts(); refresh(); undoButtons();
@@ -539,7 +540,8 @@ function slicePlans(T) {
   if (!T || !S.cuts.length || !T.pieces.length || !latexMesh) return [];
   const t = +S.settings.test_slice_mm || 0.4;
   const level = S.settings.test_slice_style === "HORIZONTAL";
-  const n = level ? new V3(0, 0, 1) : T.frame.ex.clone();
+  // upright: square to the main seam, or along it when turned 90°
+  const n = level ? new V3(0, 0, 1) : (S.sliceTurn ? T.frame.ey : T.frame.ex).clone();
   const pos = latexPos(); let zi = 2;
   for (let i = 5; i < pos.length; i += 3) if (pos[i] > pos[zi]) zi = i;
   const top = new V3(pos[zi - 2], pos[zi - 1], pos[zi]);
@@ -670,9 +672,11 @@ function sliceNote(plans) {
   $("#sliceReset").hidden = S.sliceAt == null;
   if (!plans.length) { el.textContent = "Add a cut to see where the test slice goes."; return; }
   const t = +S.settings.test_slice_mm || 0.4, got = plans.filter(Boolean), pl = got[0];
-  const where = S.settings.test_slice_style === "HORIZONTAL" ? `a level ${t} mm slice, ${pl.why}` : `an upright ${t} mm slice across the main seam, through the ${pl.why === "top of the latex" ? "tallest point of the latex" : pl.why}`;
+  const where = S.settings.test_slice_style === "HORIZONTAL" ? `a level ${t} mm slice, ${pl.why}` : `an upright ${t} mm slice ${S.sliceTurn ? "along" : "across"} the main seam, through the ${pl.why === "top of the latex" ? "tallest point of the latex" : pl.why}`;
   const nums = got.map((p) => p.piece + 1), list = nums.length > 1 ? `${nums.slice(0, -1).join(", ")} and ${nums.at(-1)}` : String(nums[0]);
-  el.textContent = `Shown in pink in the view: ${where}, through ${nums.length > 1 ? `pieces ${list}, so the slices go all the way round` : `piece ${list}`}. Drag the pink dot to move it.`;
+  el.textContent = `Shown in pink in the view: ${where}, through ${nums.length > 1 ? `pieces ${list}, so the slices go all the way round` : `piece ${list}`}. Drag the pink dot to move it${S.settings.test_slice_style === "HORIZONTAL" ? "" : ", or press Turn 90° to turn it"}.`;
+  $("#sliceTurn").hidden = S.settings.test_slice_style === "HORIZONTAL";
+  $("#sliceTurn").classList.toggle("on", !!S.sliceTurn);
 }
 // selection and hover colours, without rebuilding anything
 function highlight() {
@@ -1714,6 +1718,8 @@ SET_FIELDS.forEach((el) => el.addEventListener("change", () => {
 }));
 $$("#sliceStyle button").forEach((b) => b.onclick = () => { S.settings.test_slice_style = b.dataset.style; S.sliceAt = null; saveSettings(); fillSettings(); refresh(); });
 $("#sliceReset").onclick = () => { mark(null); S.sliceAt = null; if (S.T) drawSlicePlan(S.T); autosaveSoon(); };
+// an upright slice turned a quarter turn: along the main seam instead of across it
+$("#sliceTurn").onclick = () => { mark(null); S.sliceTurn = !S.sliceTurn; S.sliceAt = null; if (S.T) drawSlicePlan(S.T); autosaveSoon(); };
 $$("#shellStyle button").forEach((b) => b.onclick = () => { S.settings.shell_style = b.dataset.style; saveSettings(); fillSettings(); estimate(); refresh(); });
 $("#plate").onchange = (e) => {
   if (e.target.value !== "custom") { const [w, d, h] = e.target.value.split(",").map(Number); S.settings.bed_mm = w; S.settings.bed_d_mm = d; S.settings.bed_h_mm = h; saveSettings(); fillSettings(); estimate(); }
@@ -1775,7 +1781,7 @@ async function updatePour() {
 // ------------------------------------------------------------ layouts
 // The cuts you're working on are kept for each scan as you go, and come back
 // when you open the scan again. You can also save layouts by name.
-const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, slice_at: S.sliceAt ?? null, pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
+const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, slice_at: S.sliceAt ?? null, slice_turn: !!S.sliceTurn, pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
 let autoT = null, autoLast = "";
 function autosaveSoon() {
   if (!S.scan || S.step !== "cut") return;
@@ -1794,6 +1800,7 @@ function applyLayout(L) {
   S.selCuts = new Set(S.active != null ? [S.active] : []); S.selSegs.clear(); S.selPieces.clear();
   if (L.insert) { S.insert = { ...insDefaults(), ...L.insert }; insFill(); }
   S.sliceAt = L.slice_at ?? null;
+  S.sliceTurn = !!L.slice_turn;
   renderCuts(); refresh();
 }
 const when = (t) => (t || "").replace("T", " ").slice(0, 16);
@@ -1856,7 +1863,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   if (!keepCuts) {
     S.cuts = []; S.pulls = {}; S.joins = []; S.nextId = 1; S.active = null;
     S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
-    S.insert = insDefaults(); insFill(); S.sliceAt = null;
+    S.insert = insDefaults(); insFill(); S.sliceAt = null; S.sliceTurn = false;
     if (info.suggested) { const { c, point } = cutFromSuggestion(info.suggested); S.cuts.push(c); placeFromPoint(c, point); c.auto = true; S.active = c.id; S.selCuts.add(c.id); }
     resetHistory();
   }

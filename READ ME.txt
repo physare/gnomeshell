@@ -267,7 +267,8 @@ USE
          part of it. Pink in the view shows where it's cut, with a line
          where it meets the latex (untick Test slices in the Show menu at
          the top to hide it). Upright: across the main seam through the
-         tallest point of the latex. Level: Level slice height up the shell,
+         tallest point of the latex (Turn 90° under Settings, Test slice
+         turns it to run along the seam instead). Level: Level slice height up the shell,
          clear of the channels. Drag the pink dot to move it. "Put the slice
          back where it starts" (Settings tab, Test slice) undoes the move,
          and so does Ctrl+Z.
