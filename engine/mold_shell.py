@@ -487,9 +487,9 @@ def _apply_booleans(target, cutters, op="DIFFERENCE"):
     # grazes a thin bit of wall can leave a piece that isn't closed)
     open_before = _open_edges(target.data) + sum(_open_edges(c.data) for c in cutters)
     best = None
-    # the Manifold solver refuses meshes with open edges, so don't ask it
-    # (a difference still may: if it refuses, the volume check rules it out)
-    solvers = ("EXACT",) if open_before and op != "DIFFERENCE" else ("EXACT", "MANIFOLD")
+    # the Manifold solver refuses meshes with open edges (it gives back
+    # nothing), so don't ask it
+    solvers = ("EXACT",) if open_before else ("EXACT", "MANIFOLD")
     for solver in solvers:
         for c in cutters:
             m = target.modifiers.new("ms_bool", "BOOLEAN")
@@ -508,7 +508,8 @@ def _apply_booleans(target, cutters, op="DIFFERENCE"):
         vol = abs(bm.calc_volume()) if len(bm.faces) else 0.0
         bad = sum(1 for e in bm.edges if not e.is_manifold)
         bm.free()
-        vol_ok = expect_min is None or vol >= expect_min
+        # nothing left is never right when there was something to cut
+        vol_ok = (expect_min is None or vol >= expect_min) and (vol > 0 or v_target <= 0)
         rank = (not vol_ok, max(0, bad - open_before))
         if best is None or rank < best[2]:
             if best is not None:
@@ -1940,6 +1941,9 @@ def _carve(ctx, clip=None, name="ms_tmp_shell"):
         _remove(band)
     # tidy the shell before cutting it up: triangles only, no doubled
     # vertices or back-to-back faces, so each piece's boolean starts clean
+    # (and the tidying mustn't open it up: an open shell can only be cut with
+    # the Exact solver, and every piece it touches comes out open too)
+    open_before = _open_edges(shell.data)
     bm = bmesh.new()
     bm.from_mesh(shell.data)
     bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
@@ -1947,7 +1951,12 @@ def _carve(ctx, clip=None, name="ms_tmp_shell"):
         span = max(max(v.co[i] for v in bm.verts) - min(v.co[i] for v in bm.verts) for i in range(3))
         bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=span * 1e-6)
     _remove_doubled_faces(bm)
-    bm.to_mesh(shell.data)
+    if sum(1 for e in bm.edges if not e.is_manifold) > open_before:
+        fill_holes(bm)
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    if sum(1 for e in bm.edges if not e.is_manifold) <= open_before:
+        bm.to_mesh(shell.data)
+    # else the tidying did more harm than good: the shell stays as carved
     bm.free()
     return shell
 
