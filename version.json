@@ -1,4 +1,4 @@
 {
-  "version": "0.17.9",
-  "notes": "- Slice angle (Settings tab, Test slice) turns the upright test slice to any angle: 0\u00b0 is across the main seam, 90\u00b0 along it. The pink line in the view follows the slider as you drag it. Turn 90\u00b0 still jumps a quarter turn, and each scan remembers the angle."
+  "version": "0.17.10",
+  "notes": "- Pieces come out closed more reliably. Cutting no longer accepts a result that opens the mesh, small flaws a cut leaves are mended, and when a piece is split to fit your printer and a part still isn't closed, GnomeShell moves that cut a couple of mm and splits it again.\n- Before a build, GnomeShell checks each cut. If one runs along a flat bit of the scan or only just catches the tip of a bump, which can leave a piece that isn't closed, it says so and offers to move the cut a little before building."
 }

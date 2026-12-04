@@ -456,8 +456,14 @@ USE
      fits the cast. The mask area is kept with the scan.
      Esc, when there's nothing else for it to cancel, asks whether to close
      GnomeShell.
-     A scan with holes in it can't be built: press Repair mesh first. After
-     a build, any piece that didn't come out closed is named in red.
+     A scan with holes in it can't be built: press Repair mesh first.
+     Before building, each cut is checked: one that runs along a flat bit of
+     the scan, or only just catches the tip of a bump, can leave a piece
+     that isn't closed, so GnomeShell says so and offers to move it a few
+     mm (Move and build), or you can Build as is. During the build, small
+     flaws a cut leaves are mended, and a printer split whose part still
+     isn't closed is moved a couple of mm and cut again. After a build, any
+     piece that still didn't come out closed is named in red.
 
 Bambu Studio says "invalid config, load geometry data only" for any 3MF it
 didn't save itself. Click OK; it's harmless.

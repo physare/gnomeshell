@@ -780,3 +780,178 @@ def split_regrouped(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=N
     report["pegs"] = pegs
     report["bits"] = len(frags)
     return parts
+
+
+# ---- every part closed: mend it, or move the cut a little and cut again ----
+
+NUDGES_MM = (2.0, -2.0, 4.0, -4.0, 6.0, -6.0)
+
+
+def _nudged(cuts, mm):
+    """The cuts, each moved mm along its own normal."""
+    out = []
+    for c in cuts:
+        c = dict(c)
+        n = np.array(c["normal"], float)
+        n /= np.linalg.norm(n)
+        c["point"] = [round(float(x), 2) for x in np.array(c["point"], float) + n * mm]
+        if c.get("pts") is not None:
+            c["pts"] = [[float(x) for x in np.array(q, float) + n * mm] for q in c["pts"]]
+        out.append(c)
+    return out
+
+
+def split_closed(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=None, nudges=NUDGES_MM):
+    """split_regrouped, checked: every part has to come out a closed solid.
+    A part with small flaws is mended; if one still isn't closed (the cut
+    grazed a thin bit of wall), the cuts are moved a little and the piece is
+    cut again, as long as the parts still fit the printer. Keeps the first
+    try where every part is closed, or else the one with the fewest open
+    parts. report gets "nudged_mm" (how far the cuts moved, 0 if not) and
+    "open_parts" (how many parts still aren't closed)."""
+    report = report if report is not None else {}
+    co, _ = ms._world_tris(obj)
+    co = co[::max(1, len(co) // 20000)]
+    best = None
+    for off in (0.0,) + tuple(nudges):
+        moved = _nudged(cuts, off) if off else cuts
+        if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol)):
+            continue  # moved this far, a part wouldn't fit the printer any more
+        if off and progress:
+            progress(f"A part didn't come out closed; moving the cut {abs(off):g} mm and cutting again")
+        rep = {}
+        parts = split_regrouped(obj, moved, vol, peg_d, peg_len, clear, report=rep, progress=progress)
+        bad = sum(1 for q in parts if ms.mend_closed(q))
+        if best is None or bad < best[0]:
+            if best is not None:
+                for q in best[1]:
+                    ms._remove(q)
+            best = (bad, parts, rep, off)
+        else:
+            for q in parts:
+                ms._remove(q)
+        if not bad:
+            break
+    bad, parts, rep, off = best
+    report.update(rep)
+    report["nudged_mm"] = off
+    report["open_parts"] = bad
+    return parts
+
+
+# ---- before a build: cuts that only just touch a bit of the model ----------
+
+def section_loops(co, tris, p, n):
+    """The outlines where the plane (p, n) cuts the mesh: (area each one
+    encloses in mm², whether it closes on itself). Quick: the triangles the plane crosses are chained by the
+    mesh edges they share, so no grid is needed."""
+    n = np.array(n, float)
+    n /= np.linalg.norm(n)
+    _, u, v = _basis(n)
+    U, V = np.array(u), np.array(v)
+    d = (co - p) @ n
+    s = np.where(d[tris] >= 0, 1, -1)
+    cross = ~((s[:, 0] == s[:, 1]) & (s[:, 1] == s[:, 2]))
+    T, S = tris[cross], s[cross]
+    if not len(T):
+        return []
+    odd = np.where(S[:, 0] == S[:, 1], 2, np.where(S[:, 0] == S[:, 2], 1, 0))
+    r = np.arange(len(T))
+    a, b, c = T[r, odd], T[r, (odd + 1) % 3], T[r, (odd + 2) % 3]
+
+    def cut_at(i, j):
+        t = (d[i] / (d[i] - d[j]))[:, None]
+        q = co[i] + (co[j] - co[i]) * t - p
+        return np.stack([q @ U, q @ V], 1)
+
+    q1, q2 = cut_at(a, b), cut_at(a, c)
+    flip = S[r, odd] < 0  # keep every segment going the same way round
+    q1[flip], q2[flip] = q2[flip].copy(), q1[flip].copy()
+    twice = q1[:, 0] * q2[:, 1] - q2[:, 0] * q1[:, 1]
+    # chain: each segment joins the two mesh edges it crosses
+    e1 = np.minimum(a, b) * len(co) + np.maximum(a, b)
+    e2 = np.minimum(a, c) * len(co) + np.maximum(a, c)
+    keys, inv = np.unique(np.concatenate([e1, e2]), return_inverse=True)
+    parent = list(range(len(keys)))
+
+    def root(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    m = len(T)
+    for i in range(m):
+        ra, rb = root(int(inv[i])), root(int(inv[m + i]))
+        if ra != rb:
+            parent[ra] = rb
+    lab = np.array([root(int(inv[i])) for i in range(m)])
+    # an outline is closed when every mesh edge on it is crossed twice (it
+    # isn't where the mesh was cut short, e.g. by a piece's other cuts)
+    seen = np.bincount(inv, minlength=len(keys))
+    ends = {root(k) for k in np.nonzero(seen == 1)[0]}
+    out = {}
+    for k, t in zip(lab, twice):
+        out[k] = out.get(k, 0.0) + t
+    return [(abs(x) / 2, k not in ends) for k, x in out.items()]
+
+
+def graze_check(co, tris, point, normal, scope=(), near_mm=0.25, tiny_mm2=2.0, flat_mm2=25.0, room=1.0, step=0.5, look=15.0):
+    """Is this cut risky? Two things make a cut come out open: running along
+    a flat bit of the model (the cut and the surface nearly the same plane),
+    or only just catching the tip of a bump, so the cut leaves a sliver of
+    wall a hair thick. Returns None when the cut is fine, else {"why":
+    "flat" or "tip", "move_mm"}: how far to move it along its normal to a
+    spot clear of both, with room mm to spare (None if there's none within
+    look mm). scope: the (point, normal) half-spaces of the piece the cut
+    splits; only the model inside them counts."""
+    n = np.array(normal, float)
+    n /= np.linalg.norm(n)
+    p = np.array(point, float)
+    d = (co - p) @ n
+    if d.min() >= 0 or d.max() <= 0:
+        return None  # misses the model
+    dt = d[tris]
+    keep = np.abs(dt).min(1) < look + room + 1  # just the part of the model the check looks at
+    cen = co[tris].mean(1)
+    for sp_, sn in scope or ():
+        sn = np.array(sn, float)
+        keep &= (cen - np.array(sp_, float)) @ (sn / np.linalg.norm(sn)) >= -1.0
+    T, dt = tris[keep], dt[keep]
+    if not len(T):
+        return None
+    A, B, C = co[T[:, 0]], co[T[:, 1]], co[T[:, 2]]
+    cr = np.cross(B - A, C - A)
+    area = np.linalg.norm(cr, axis=1) / 2
+    level = np.abs(cr @ n) >= 0.9986 * np.linalg.norm(cr, axis=1)  # faces within 3° of the cut
+    cache = {}
+
+    def why(off):
+        k = round(off / step)
+        if k not in cache:
+            on = (np.abs(dt - k * step) < near_mm).all(1) & level
+            if float(area[on].sum()) > flat_mm2:
+                cache[k] = "flat"
+            else:
+                loops = section_loops(co, T, p + n * (k * step), n)
+                cache[k] = "tip" if any(shut and a < tiny_mm2 for a, shut in loops) else None
+        return cache[k]
+
+    def clear(off, r):
+        return all(why(off + s) is None for s in np.arange(-r, r + 1e-6, step))
+
+    w = why(0.0)
+    if w is None:
+        return None
+    move = None
+    for k in range(1, int(look / step) + 1):
+        for sgn in (1, -1):
+            off = sgn * k * step
+            if (d - off).min() >= 0 or (d - off).max() <= 0:
+                continue
+            if clear(off, room):
+                move = off
+                break
+        if move is not None:
+            break
+    return {"why": w, "move_mm": move}
