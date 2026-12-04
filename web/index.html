@@ -582,7 +582,10 @@
                 <label class="check" for="test_slice_whole" title="One slice in one piece, ignoring the cuts. Untick to get a piece of slice for each shell piece it crosses."><input id="test_slice_whole" data-set type="checkbox"> One piece (ignore the cuts)</label>
               </div>
               <p class="muted small" id="sliceNote"></p>
-              <button type="button" class="btn sm" id="sliceTurn" title="Turn the upright slice a quarter turn, so it runs along the main seam instead of across it. Press again to turn it back.">Turn 90°</button>
+              <div class="slice-angle" id="sliceAngleRow">
+                <label class="slider" for="sliceAngle" title="Which way the upright slice runs: 0° is across the main seam, 90° along it">Slice angle<input id="sliceAngle" type="range" min="0" max="179" step="1" value="0"><span class="mono" id="sliceAngleV">0°</span></label>
+                <button type="button" class="btn sm" id="sliceTurn" title="Turn the upright slice a quarter turn">Turn 90°</button>
+              </div>
               <button type="button" class="btn sm" id="sliceReset" hidden>Put the slice back where it starts</button>
             </div>
           </details>
