@@ -50,7 +50,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.8"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.9"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -728,9 +728,10 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]))
             if not cuts:
                 continue
+            ms.mend_closed(o)  # a flaw in the piece would carry into every part
             rep = {}
-            parts = sp.split_regrouped(o, cuts, vol, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]),
-                                       report=rep, progress=progress)
+            parts = sp.split_closed(o, cuts, vol, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]),
+                                    report=rep, progress=progress)
             parts.sort(key=lambda q: float(ms._world_tris(q)[0][:, 2].min()))
             # plain copies: values still tied to the piece would crash once it's removed
             props = {k: (o[k].to_list() if hasattr(o[k], "to_list") else o[k].to_dict() if hasattr(o[k], "to_dict") else o[k])
@@ -741,11 +742,12 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
                 q.name = q.data.name = f"{base}{chr(65 + k)}"
                 for kk, vv in props.items():
                     q[kk] = vv
-            split_pieces.append({"piece": base, "parts": len(parts), "pegs": rep.get("pegs", 0)})
+            split_pieces.append({"piece": base, "parts": len(parts), "pegs": rep.get("pegs", 0), "nudged_mm": rep.get("nudged_mm", 0)})
         if split_pieces:
             pieces = ms._pieces()
     # every piece should come out closed; say so if one didn't, before anyone prints it
-    open_pieces = [o.name for o in ms._pieces() + ms._pieces(tests=True) if _open_edge_count(o)]
+    # (small flaws a cut left are mended first)
+    open_pieces = [o.name for o in ms._pieces() + ms._pieces(tests=True) if ms.mend_closed(o)]
 
     progress("Saving files")
     folder = STATE["folder"]
@@ -1716,6 +1718,24 @@ def job_split_plan(cuts=None, suggest=False):
             "printer": list(vol), "lo": [round(float(x), 1) for x in co.min(0)], "hi": [round(float(x), 1) for x in co.max(0)]}
 
 
+def job_cut_check(cuts):
+    """Before a build: the cuts that only just touch a bit of the scan (a flat
+    bit or the tip of a bump), which can leave a piece that isn't closed, and
+    how far to move each one to be clear of it."""
+    latex = _latex()
+    co, tris = ms._world_tris(latex)
+    tris = np.asarray(tris)
+    risky = {}
+    for c in cuts or []:
+        key = c.get("id")
+        if key in risky:
+            continue
+        got = sp.graze_check(co, tris, c["point"], c["normal"], c.get("scope") or [])
+        if got:
+            risky[key] = dict(got, id=key, normal=[float(x) for x in c["normal"]])
+    return {"risky": list(risky.values())}
+
+
 def job_split(cuts, open_folder=False, save=True):
     """Cut the model into the parts, with pegs and holes, and save each one.
     With save off, the parts are only made for the view (Pull the parts apart)."""
@@ -2215,6 +2235,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_spout_preview, data))
             if p == "/api/split_plan":
                 return self._send(200, self._busy(job_split_plan, data.get("cuts"), bool(data.get("suggest"))))
+            if p == "/api/cut_check":
+                return self._send(200, self._busy(job_cut_check, data.get("cuts") or []))
             if p == "/api/split":
                 return self._send(200, self._busy(job_split, data.get("cuts") or [], bool(data.get("open")), not data.get("preview")))
             if p == "/api/show_model":

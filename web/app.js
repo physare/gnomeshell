@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.8"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.9"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3151,7 +3151,7 @@ $("#phoneDetail").onchange = (e) => api("/api/phone/settings", { detail: e.targe
 setInterval(() => { if (S.step === "load" && !document.hidden) loadPhone(); }, 3000);
 
 // ------------------------------------------------------------ build
-function startBuild(slicesOnly, send) {
+async function startBuild(slicesOnly, send, checked) {
   if (!S.cuts.length || !S.T) { toast("Add at least one cut first."); return; }
   if (S.scan && !S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
   const T = S.T;
@@ -3168,13 +3168,19 @@ function startBuild(slicesOnly, send) {
     const pl = T.planes.get(s.cut);
     for (const [a, b] of s.pairs) {
       const scope = [...byId.get(a).hs, ...byId.get(b).hs].filter((h) => h.cut !== s.cut).map((h) => [h.point.toArray(), h.n.toArray()]);
-      cuts.push({ point: pl.n.clone().multiplyScalar(pl.d).toArray(), normal: pl.n.toArray(), scope });
+      cuts.push({ id: s.cut, point: pl.n.clone().multiplyScalar(pl.d).toArray(), normal: pl.n.toArray(), scope });
     }
+  }
+  // a cut that only just touches a flat bit or the tip of a bump can leave a
+  // piece that isn't closed: say so before building, and offer to move it
+  const tab = tabNow(); // the tab this build belongs to, even if another is picked while the cuts are checked
+  if (!slicesOnly && !checked) {
+    const r = await api("/api/cut_check", { cuts }).catch(() => null);
+    if (r && r.risky && r.risky.length) { askRiskyCuts(r.risky, send); return; }
   }
   const plans = T.slicePlans || slicePlans(T);
   const pieces = T.pieces.map((P, i) => ({ id: P.id, ...pieceSpec(T, P), pull: T.pull[i].toArray(), order: T.order[i], slice: planJSON(plans[i]) }));
   // it goes in the engine's queue and builds in the background; buildFinished() shows it when it's done
-  const tab = tabNow();
   api("/api/build", { cuts, pieces, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: slicesOnly ? [] : SEAM.cards })
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
@@ -3183,6 +3189,34 @@ function startBuild(slicesOnly, send) {
     })
     .catch((e) => toast(e.message));
 }
+function askRiskyCuts(risky, send) {
+  const name = (x) => `Cut ${cutIndex(x.id) + 1}`;
+  const what = (x) => x.why === "flat" ? "runs right along a flat bit of the scan" : "only just catches the tip of a bump";
+  const movable = risky.filter((x) => x.move_mm != null && cutById(x.id));
+  $("#cutAskTitle").textContent = risky.length === 1 ? `${name(risky[0])} may leave a piece that isn't closed` : "Some cuts may leave pieces that aren't closed";
+  $("#cutAskText").textContent = risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
+    (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")).join(" ");
+  $("#cutAskYes").hidden = !movable.length;
+  $("#cutAskYes").textContent = movable.length === 1 ? `Move it ${f1(Math.abs(movable[0].move_mm))} mm and build` : "Move them and build";
+  $("#cutAsk").hidden = false; (movable.length ? $("#cutAskYes") : $("#cutAskNo")).focus();
+  $("#cutAskNo").onclick = () => { $("#cutAsk").hidden = true; startBuild(false, send, true); };
+  $("#cutAskYes").onclick = () => {
+    $("#cutAsk").hidden = true;
+    for (const x of movable) {
+      const c = cutById(x.id), inf = infoOf(x.id);
+      if (!c || !inf || !inf.valid) continue;
+      const span = inf.range[1] - inf.range[0];
+      const along = inf.n.dot(new V3(...x.normal)) < 0 ? -1 : 1; // the check moved it along the normal it was sent
+      if (span > 0) { c.pos = Math.min(0.99, Math.max(0.01, c.pos + along * x.move_mm / span)); c.auto = false; }
+    }
+    renderCuts(); refresh();
+    startBuild(false, send); // checks again where they ended up
+  };
+}
+$("#cutAsk").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("#cutAsk").hidden = true; }
+});
+$("#cutAsk").addEventListener("pointerdown", (e) => { if (e.target === $("#cutAsk")) $("#cutAsk").hidden = true; });
 $("#build").onclick = () => startBuild(false);
 $("#buildSlices").onclick = () => startBuild(true);
 $("#sendSlices").onclick = () => startBuild(true, true);
@@ -3225,7 +3259,7 @@ async function showBuild(res) {
   const d = res.box_mm || [0, 0, 0];
   const openP = res.open_pieces || [];
   $("#doneWarn").hidden = !openP.length;
-  $("#doneWarn").textContent = openP.length ? `${openP.map((n) => n.replace("SHELL_", "Piece ").replace("_TEST", " test slice")).join(", ")} didn't come out closed, so don't print ${openP.length === 1 ? "it" : "them"}. Try moving the cut near ${openP.length === 1 ? "it" : "them"} a little and build again.` : "";
+  $("#doneWarn").textContent = openP.length ? `${openP.map((n) => n.replace("SHELL_", "Piece ").replace("_TEST", " test slice")).join(", ")} didn't come out closed, so don't print ${openP.length === 1 ? "it" : "them"}. GnomeShell already tried mending ${openP.length === 1 ? "it" : "them"}${openP.some((n) => /^SHELL_\d+[A-Z]$/.test(n)) ? " and moving the cut that splits it to fit your printer" : ""}. Move the cut near ${openP.length === 1 ? "it" : "them"} a few mm and build again.` : "";
   if (only) {
     $("#doneKv").innerHTML = `
     <dt>Shell box</dt><dd>${d.join(" × ")} mm</dd>
@@ -3245,7 +3279,8 @@ async function showBuild(res) {
     <dt>Plates</dt><dd>${res.plates.length}${res.plates.filter((p) => p.kind !== "test").length > 1 ? ` · shell.3mf has every plate (one Bambu Studio project), and each is also saved on its own: ${res.plates.map((p) => p.file).join(", ")}` : " · shell.3mf"}</dd>` : "") + ((res.split_pieces || []).length ? `
     <dt>Split to fit</dt><dd>${res.split_pieces.every((s) => !s.pegs)
       ? `${res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}`).join(", ")}. Too thin for pegs: glue the parts together.`
-      : res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}, ${s.pegs ? `${s.pegs} pegs` : "glue (too thin for pegs)"}`).join("; ")}</dd>` : "") + `
+      : res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}, ${s.pegs ? `${s.pegs} pegs` : "glue (too thin for pegs)"}`).join("; ")}${res.split_pieces.some((s) => s.nudged_mm)
+      ? ` ${res.split_pieces.filter((s) => s.nudged_mm).map((s) => `${s.piece.replace("SHELL_", "Piece ")}'s cut was moved ${Math.abs(s.nudged_mm)} mm so every part came out closed.`).join(" ")}` : ""}</dd>` : "") + `
     <dt>Pour collar</dt><dd>${+S.settings.pour_extend_mm ? S.settings.pour_extend_mm + " mm" : "off"}</dd>` + (res.bits_joined || res.bits_own_piece ? `
     <dt>Stray bits</dt><dd>${[res.bits_joined ? `${res.bits_joined} joined onto the piece beside ${res.bits_joined === 1 ? "it" : "them"}` : "", res.bits_own_piece ? `${res.bits_own_piece} big enough to be ${res.bits_own_piece === 1 ? "a piece of its own" : "pieces of their own"}` : ""].filter(Boolean).join(", ")}</dd>` : "") + (res.insert ? `
     <dt>Thinnest concrete</dt><dd style="color:${res.insert.thinnest_mm >= (S.insert.least || 20) ? "var(--ok)" : "#f08a70"}">${res.insert.thinnest_mm} mm</dd>
@@ -3623,7 +3658,7 @@ let escHadWork = false;
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const typing = e.target.matches?.("input, select, textarea");
-  const anyOpen = !$("#ctx").hidden || !$("#keys").hidden || !$("#closeAsk").hidden || busyNow() || $("#toggles").open;
+  const anyOpen = !$("#ctx").hidden || !$("#keys").hidden || !$("#closeAsk").hidden || !$("#cutAsk").hidden || busyNow() || $("#toggles").open;
   const drawing = !!(shapeDraw || SPLIT.draw || cutLine || MASK.stroke || sizeDrag || optRun || insViewOn());
   const picks = S.selPieces.size || S.selSegs.size || S.selCuts.size || S.active != null;
   escHadWork = !!(typing || anyOpen || drawing || picks || (curTab() === "mask" && MASK.tool !== "view"));
