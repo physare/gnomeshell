@@ -1,4 +1,4 @@
 {
-  "version": "0.17.10",
-  "notes": "- Pieces come out closed more reliably. Cutting no longer accepts a result that opens the mesh, small flaws a cut leaves are mended, and when a piece is split to fit your printer and a part still isn't closed, GnomeShell moves that cut a couple of mm and splits it again.\n- Before a build, GnomeShell checks each cut. If one runs along a flat bit of the scan or only just catches the tip of a bump, which can leave a piece that isn't closed, it says so and offers to move the cut a little before building."
+  "version": "0.17.11",
+  "notes": "- Two cuts close together no longer leave pieces that aren't closed. The thin sliver between them used to be glued onto the next piece with a paper-thin double wall inside; now it's pressed a hair into that piece so they join properly.\n- An alignment bump or socket that would open a piece up (where the strip is too thin there) is left off instead."
 }
