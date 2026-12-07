@@ -50,7 +50,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.10"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.12"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -895,7 +895,46 @@ def job_load_recent(name):
         raise RuntimeError("That scan's file is gone from its folder.")
     with open(src, "rb") as f:
         data = f.read()
-    return job_load(data, safe_name(name) + ".stl", resave=False, prepared=True)
+    info = job_load(data, safe_name(name) + ".stl", resave=False, prepared=True)
+    info["last_build"] = last_build(folder)
+    return info
+
+
+# The last finished build of each scan (its pieces, plates and file list) is kept
+# in the scan's folder, so it shows again when the scan is opened after GnomeShell closes.
+LAST_BUILD = "last build"
+
+
+def keep_build(name, folder, res, pdir):
+    """Copy a finished build's previews out of the temp folder, next to its files."""
+    keep = os.path.join(folder, LAST_BUILD)
+    tmp = keep + ".new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    saved = json.loads(json.dumps(res))
+    stamp = int(time.time())
+    for p in saved.get("previews") or []:
+        f = os.path.basename(p["url"].split("?")[0])
+        shutil.copyfile(os.path.join(pdir, f), os.path.join(tmp, f))
+        p["url"] = f"/api/last_build/{name}/{f}?t={stamp}"
+    _write_json(os.path.join(tmp, "build.json"), saved)
+    shutil.rmtree(keep, ignore_errors=True)
+    os.replace(tmp, keep)
+
+
+def last_build(folder):
+    """The kept build of this scan, with its file list as the folder has it now; None if there isn't one."""
+    res = _read_json(os.path.join(folder, LAST_BUILD, "build.json"), None)
+    if not isinstance(res, dict) or not res.get("previews"):
+        return None
+    files = []
+    for f in res.get("files") or []:
+        path = os.path.join(folder, os.path.basename(f.get("name", "")))
+        if os.path.isfile(path):
+            files.append({"name": f["name"], "size": os.path.getsize(path)})
+    res["files"] = files
+    res["kept"] = True
+    return res
 
 
 # ------------------------------------------------------------ scan prep
@@ -1934,6 +1973,11 @@ def _run_build(j):
         j.update(state="failed", error=res["error"])
     else:
         j.update(state="done", result=res, progress="Done")
+        if not j.get("send"):
+            try:
+                keep_build(j["name"], j["folder"], res, pdir)
+            except Exception:
+                traceback.print_exc()  # the build is still there to see now; it just won't open again later
     j["proc"] = None
     j.pop("args", None)
 
@@ -2157,6 +2201,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(sub) == 2 and re.fullmatch(r"build-\d+", sub[0]):  # a queued build's own previews
                 return self._file(os.path.join(PREVIEW_DIR, sub[0], os.path.basename(sub[1])))
             return self._file(os.path.join(PREVIEW_DIR, os.path.basename(p)))
+        if p.startswith("/api/last_build/"):
+            sub = p[len("/api/last_build/"):].split("/")
+            if len(sub) == 2 and sub[0] not in ("", ".", "..") and os.path.basename(sub[0]) == sub[0]:
+                return self._file(os.path.join(OUT_ROOT, sub[0], LAST_BUILD, os.path.basename(sub[1])))
+            return self._send(404, {"error": "not found"})
         if p == "/api/builds":
             return self._send(200, builds_list())
         if p == "/api/tabs":

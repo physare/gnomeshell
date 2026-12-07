@@ -350,6 +350,12 @@ USE
      The X on a tab (or Ctrl+W, or a middle click) closes it after asking;
      the scan, its cuts and its files stay, under Recent scans. The tabs you
      had open come back the next time GnomeShell starts.
+     A scan's last build is kept with it (in a "last build" folder inside
+     the scan's folder). When you open a built scan again, from its tab
+     after GnomeShell restarts, from Recent scans or from the File menu,
+     it opens on the Build step showing the Plates, with the pieces, test
+     slices and file list as they were built. Back to cuts goes back to
+     your cuts.
      Builds take turns: one builds at a time, in the background, and the
      rest wait in a queue and start by themselves. You can keep working,
      in that tab or another, while they do. A tab that's building shows a

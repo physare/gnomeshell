@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.10"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.12"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3011,6 +3011,7 @@ function paintTabs() {
 
 // ------------------------------------------------------------ steps
 function go(step) {
+  const offPlates = S.step === "done" && S.show === "plates" && step !== "done"; // the plates are laid out away from the scan
   S.step = step;
   $$(".step").forEach((b) => b.classList.toggle("on", b.dataset.step === step));
   $(".step[data-step=cut]").disabled = !S.scan;
@@ -3043,6 +3044,7 @@ function go(step) {
   if (latexMesh) { latexMesh.material.transparent = step === "done"; latexMesh.material.opacity = step === "done" ? 0.9 : 1; latexMesh.material.depthWrite = true; latexMesh.material.needsUpdate = true; }
   applyInsView();
   maskVis();
+  if (offPlates && step === "cut") viewFrom("fit");
 }
 $$(".step").forEach((b) => b.onclick = () => go(b.dataset.step));
 $("#drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#fileInput").click(); } });
@@ -3572,14 +3574,30 @@ async function unstashTab(t, info) {
   drawSizer();
   // a build that finished while you were away shows first
   const fresh = t.unseen && t.job && t.job.state === "done" && !t.job.send ? t.job.result : null;
-  const res = fresh || (u && u.build) || null;
-  if (res) { S.build = res; setShow(fresh ? (res.slices_only ? "latex" : "shell") : u.show || "shell"); await showBuild(res); }
-  const step = fresh ? "done" : u && u.step !== "load" && !(u.step === "done" && !res) ? u.step : "cut";
+  const kept = !fresh && !u ? keptBuild(info) : null; // opened again after GnomeShell closed: its last build
+  const res = fresh || (u && u.build) || kept || null;
+  if (res) { S.build = res; setShow(fresh ? (res.slices_only ? "latex" : "shell") : kept ? keptShow(kept) : u.show || "shell"); await showBuild(res); }
+  const step = fresh || kept ? "done" : u && u.step !== "load" && !(u.step === "done" && !res) ? u.step : "cut";
   go(step);
   if (u && !fresh) { camera.position.fromArray(u.cam[0]); orbit.target.fromArray(u.cam[1]); orbit.update(); }
+  else if (kept && S.show === "plates") framePlates();
   else viewFrom("fit");
   if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s test slices didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
   t.unseen = false;
+}
+// A scan's last build, kept in its folder, comes back when the scan is opened again.
+// Only if its files are still there: a build that was deleted or failed halfway isn't shown.
+function keptBuild(info) {
+  const b = info && info.last_build;
+  return b && (b.files || []).length ? b : null;
+}
+const keptShow = (b) => (b.plates || []).length ? "plates" : b.slices_only ? "latex" : "shell";
+async function showKept(info) {
+  const b = keptBuild(info);
+  if (!b) return false;
+  S.build = b; setShow(keptShow(b)); await showBuild(b); go("done");
+  if (S.show === "plates") framePlates(); else viewFrom("fit");
+  return true;
 }
 function showBlank() { // a new tab: the Load scan screen
   S.scan = null; S.build = null; S.T = null; groups.pieces.clear(); groups.slices.clear(); groups.latex.clear(); latexMesh = null;
@@ -3643,6 +3661,7 @@ async function openInTab(name, load, title = "Loading scan") {
     if (dup) TABS.list.splice(TABS.list.indexOf(dup), 1);
     t.name = info.name; t.ui = null; t.unseen = false; t.job = null;
     go("cut"); await showScan(info, false, true); viewFrom("fit");
+    await showKept(info);
     if (info.grown) grownNote(info);
     ok = true;
     return info;
