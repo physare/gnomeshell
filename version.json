@@ -1,4 +1,4 @@
 {
   "version": "0.17.12",
-  "notes": "- Built scans open again with their plates. When you reopen a scan you've built, after closing GnomeShell, from Recent scans or from the File menu, it opens on the Build step showing the Plates, with the pieces, test slices and file list from its last build. Back to cuts takes you to your cuts."
+  "notes": "- Built scans open again with their plates. When you reopen a scan you've built, after closing GnomeShell, from Recent scans or from the File menu, it opens on the Build step showing the Plates, with the pieces, test slices and file list from its last build. Back to cuts takes you to your cuts.\n- Send shell to printers. After a build, this button on the Build step slices the shell's plates in Bambu Studio and puts them in GnomeWork's printer queues, spread over the free printers first. It slices for an A2L with a 0.4 mm nozzle at 0.28 mm layers and 7% adaptive cubic infill, and you can change it to an A1 or a 0.8 mm nozzle under Settings, Printing. Nothing starts by itself: press Start in GnomeWork. Build a scan again before sending it."
 }

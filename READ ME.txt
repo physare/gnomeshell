@@ -356,6 +356,15 @@ USE
      it opens on the Build step showing the Plates, with the pieces, test
      slices and file list as they were built. Back to cuts goes back to
      your cuts.
+     SEND SHELL TO PRINTERS (on the Build step, after a build) slices the
+     shell's plates in Bambu Studio and puts them in GnomeWork's Print
+     Queue, one plate per print, spread over that model's free printers
+     first, then the shortest queues. Under Settings, Printing: Shell
+     printer (A2L or A1), Shell nozzle (0.4 or 0.8 mm), Shell layer height
+     (0.28 mm; 0.4 mm for a 0.8 mm nozzle) and Shell infill (7%, adaptive
+     cubic). The filament is the Printing filament (Bambu PLA Basic).
+     Nothing starts by itself: press Start in GnomeWork and tick Bed is
+     clear. The sliced files are kept in the scan's "shell prints" folder.
      Builds take turns: one builds at a time, in the background, and the
      rest wait in a queue and start by themselves. You can keep working,
      in that tab or another, while they do. A tab that's building shows a

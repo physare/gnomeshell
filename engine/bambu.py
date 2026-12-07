@@ -327,10 +327,11 @@ def _studio_error(work):
 
 
 def slice_plate(studio, src_3mf, out_path, model, layer_mm=0.28, filament="Bambu PLA Basic",
-                nozzle="0.4", bed="Textured PEI Plate", timeout=600, log=None):
+                nozzle="0.4", bed="Textured PEI Plate", timeout=600, log=None, process_extra=None, what="the test slices"):
     """Slice src_3mf for a printer model into a plate sliced file at out_path.
-    Every layer, the first one too, is layer_mm. Returns the printer model
-    code the file names (N9 for an A2L, N2S for an A1)."""
+    Every layer, the first one too, is layer_mm. process_extra: process
+    settings to change as well (infill, say). Returns the printer model code
+    the file names (N9 for an A2L, N2S for an A1)."""
     prof = Profiles(profiles_dir(studio))
     machine = prof.machine(model, nozzle)
     process = prof.process(machine["name"], layer_mm)
@@ -342,6 +343,7 @@ def slice_plate(studio, src_3mf, out_path, model, layer_mm=0.28, filament="Bambu
         raise SliceError(f"Couldn't find Bambu Studio's own start code for the {model}, so nothing was sliced. "
                          "Update GnomeShell and Bambu Studio, then try again.")
     process.update(layer_height=f"{layer_mm:g}", initial_layer_print_height=f"{layer_mm:g}")
+    process.update(process_extra or {})
     if bed:
         process["curr_bed_type"] = bed  # otherwise Cool Plate, and the bed heats to only 35 C
     work = tempfile.mkdtemp(prefix="gs_slice_")
@@ -365,14 +367,14 @@ def slice_plate(studio, src_3mf, out_path, model, layer_mm=0.28, filament="Bambu
     try:
         r = subprocess.run(args, cwd=work, capture_output=True, text=True, timeout=timeout, creationflags=flags)
     except subprocess.TimeoutExpired:
-        raise SliceError("Bambu Studio took too long to slice the test slices.")
+        raise SliceError(f"Bambu Studio took too long to slice {what}.")
     except OSError as e:
         raise SliceError(f"Bambu Studio wouldn't start: {e}")
     if log is not None:
         log.append({"args": args, "code": r.returncode, "out": (r.stdout or "")[-4000:], "err": (r.stderr or "")[-4000:]})
     if not os.path.isfile(tmp_out):
         why = _studio_error(work) or " ".join(((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-3:])
-        raise SliceError("Bambu Studio couldn't slice the test slices" + (": " + why if why else "."))
+        raise SliceError(f"Bambu Studio couldn't slice {what}" + (": " + why if why else "."))
     _stamp_model(tmp_out, code)
     got = check_sliced(tmp_out)
     if "M620" in start and not _gcode_has(tmp_out, "M620"):

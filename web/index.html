@@ -591,13 +591,20 @@
           </details>
 
           <details class="group" data-in="settings">
-            <summary><span>Printing</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Send test slices asks GnomeWork which printers are free, slices the test slices in Bambu Studio for that printer and puts them in its queue (or the shortest queue if none is free). Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear. The GnomeWork token comes from php artisan gnomeshell:token.">?</span><span class="sum-meta mono" id="sumPrint"></span></summary>
+            <summary><span>Printing</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Send shell to printers does the same for the whole shell, one plate per printer, free ones first. Send test slices asks GnomeWork which printers are free, slices the test slices in Bambu Studio for that printer and puts them in its queue (or the shortest queue if none is free). Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear. The GnomeWork token comes from php artisan gnomeshell:token.">?</span><span class="sum-meta mono" id="sumPrint"></span></summary>
             <div class="group-body">
               <div class="fields">
                 <label class="stack" for="gnomework_url">GnomeWork address<input id="gnomework_url" data-set type="url" spellcheck="false" autocomplete="off"></label>
                 <label class="stack" for="gnomework_token">GnomeWork token<input id="gnomework_token" data-set type="password" spellcheck="false" autocomplete="off" placeholder="Paste the token GnomeWork made"></label>
                 <label class="stack" for="bambu_path" title="Leave empty to find it where it installs">Bambu Studio program<input id="bambu_path" data-set type="text" spellcheck="false" autocomplete="off" placeholder="Found by itself"></label>
                 <label class="stack" for="print_filament" title="The start of a Bambu Studio filament profile's name">Filament<input id="print_filament" data-set type="text" spellcheck="false" autocomplete="off"></label>
+              </div>
+              <p class="small muted">Send shell to printers slices the shell's plates for these printers and spreads them over the free ones in GnomeWork. The infill is adaptive cubic.</p>
+              <div class="fields">
+                <label for="shell_printer">Shell printer<select id="shell_printer" data-set><option value="A2L">Bambu Lab A2L</option><option value="A1">Bambu Lab A1</option></select></label>
+                <label for="shell_nozzle">Shell nozzle<select id="shell_nozzle" data-set><option value="0.4">0.4 mm</option><option value="0.8">0.8 mm</option></select></label>
+                <label for="shell_layer_mm" title="Every layer, the first one too. At most three quarters of the nozzle.">Shell layer height (mm)<input id="shell_layer_mm" data-set type="number" step="0.01" min="0.08" max="0.6"></label>
+                <label for="shell_infill_pct">Shell infill (%)<input id="shell_infill_pct" data-set type="number" step="1" min="0" max="100"></label>
               </div>
             </div>
           </details>
@@ -667,6 +674,7 @@
           <button type="button" class="btn" id="openSlices">Open test slices</button>
           <button type="button" class="btn primary" id="openBambu">Open shell</button>
           <button type="button" class="btn primary" id="buildNow" hidden>Build the shell</button>
+          <button type="button" class="btn" id="sendShell" style="grid-column: 1 / -1" title="Slice the shell's plates in Bambu Studio and put them in GnomeWork's printer queues. Nothing starts until someone presses Start in GnomeWork.">Send shell to printers</button>
           <button type="button" class="btn" id="openFolder">Open folder</button>
           <button type="button" class="btn" id="backCuts">Back to cuts</button>
         </div>
