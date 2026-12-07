@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 17, 10),
+    "version": (0, 17, 11),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -1771,28 +1771,53 @@ def _add_bumps(pieces, bumps, r, clear, mm):
             o = h[0] + d * 1e-4 * mm
         return n % 2 == 1
 
+    TILT = Matrix.Rotation(math.radians(11.3), 4, Vector((0.31, 0.52, 0.79)).normalized())
     trees = [bvh(o) for o in pieces]
-    plus = {i: bmesh.new() for i in range(len(pieces))}
-    minus = {i: bmesh.new() for i in range(len(pieces))}
-    used = 0
+    spots = []  # (point, piece with the bump, piece with the socket)
     for q, n in bumps:
         q, n = Vector(q), Vector(n)
         a = next((i for i, t in enumerate(trees) if inside(t, q + n * (r + mm))), None)
         b = next((i for i, t in enumerate(trees) if inside(t, q - n * (r + mm))), None)
         if a is None or b is None or a == b:
             continue
-        # the piece on the + side gets the bump, poking into the - side
-        bmesh.ops.create_uvsphere(plus[a], u_segments=24, v_segments=12, radius=r, matrix=Matrix.Translation(q))
-        bmesh.ops.create_uvsphere(minus[b], u_segments=24, v_segments=12, radius=r + clear, matrix=Matrix.Translation(q))
-        used += 1
-    for i, o in enumerate(pieces):
-        for bm, op in ((plus[i], "UNION"), (minus[i], "DIFFERENCE")):
-            if not bm.verts:
-                bm.free()
-                continue
+        spots.append((q, a, b))  # the piece on the + side gets the bump, poking into the - side
+
+    def apply(o, ks, radius, op):
+        """These bumps (or sockets) on o, as long as o stays closed; one at a
+        time if all together won't go. Returns the ones that went on."""
+        def tryit(group):
+            bm = bmesh.new()
+            for k in group:
+                # turned an odd amount, so no ring of the sphere's points lies
+                # exactly on the cut face it straddles (points right on it make
+                # slivers the boolean can't close)
+                bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=radius,
+                                          matrix=Matrix.Translation(spots[k][0]) @ TILT)
             tool = _new_obj("ms_tmp_bumps", bm)
+            keep, before = o.data.copy(), _welded_open_edges(o.data)
             _fast_bool(o, tool, op)
             _remove(tool)
+            if os.environ.get("GS_DEBUG_SPLIT"):
+                print("[dbg] bumps", o.name, op, len(group), "open", before, "->", _welded_open_edges(o.data))
+            if _welded_open_edges(o.data) <= before:
+                bpy.data.meshes.remove(keep)
+                return True
+            old = o.data
+            o.data = keep  # it opened the piece up (a bump in a thin bit): leave it off
+            if old.users == 0:
+                bpy.data.meshes.remove(old)
+            return False
+        if not ks or tryit(ks):
+            return list(ks)
+        return [k for k in ks if len(ks) > 1 and tryit([k])]
+
+    # sockets first: a bump only goes on where its socket did
+    ok = set()
+    for i, o in enumerate(pieces):
+        ok |= set(apply(o, [k for k, (_, _, b) in enumerate(spots) if b == i], r + clear, "DIFFERENCE"))
+    used = 0
+    for i, o in enumerate(pieces):
+        used += len(apply(o, [k for k, (_, a, _) in enumerate(spots) if a == i and k in ok], r, "UNION"))
     return used
 
 
@@ -2052,14 +2077,62 @@ def _split_loose(obj):
     return out
 
 
+def _welded_open_edges(me, dist=1e-4):
+    """Open edges once points closer than dist are taken as one. Two solids
+    that only touch can come out of a boolean as two sheets lying on top of
+    each other, each closed on its own; welded (as any slicer or STL file
+    does) they're a double wall that isn't closed."""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=dist)
+    n = sum(1 for e in bm.edges if not e.is_manifold)
+    bm.free()
+    return n
+
+
+def _press_into(other, target, depth=0.05):
+    """Push the points of other that lie on target's surface (where the two
+    touch face to face) a hair into target, so they overlap instead of only
+    touching and a union really joins them."""
+    from mathutils.bvhtree import BVHTree
+    co, tris = _world_tris(target)
+    tree = BVHTree.FromPolygons([tuple(x) for x in co], [tuple(t) for t in tris])
+    mw = other.matrix_world
+    inv = mw.inverted()
+    moved = 0
+    for v in other.data.vertices:
+        w = mw @ v.co
+        loc, nrm, _, d = tree.find_nearest(w, 1e-3)
+        if loc is not None:
+            v.co = inv @ (w - nrm.normalized() * depth)  # target's normals point out of it
+            moved += 1
+    other.data.update()
+    return moved
+
+
 def _union_ok(target, other):
-    """Union other into target if that comes out a clean closed solid;
-    otherwise leave target as it was. True if it joined."""
+    """Union other into target if that comes out a clean closed solid (also
+    once welded, so no double wall where they touch); otherwise leave target
+    as it was. True if it joined."""
     keep = target.data.copy()
     _fast_union(target, other)
-    if len(target.data.polygons) and not _open_edges(target.data):
+    if len(target.data.polygons) and not _welded_open_edges(target.data):
         bpy.data.meshes.remove(keep)
         return True
+    # they only touch: press other a hair into target and try again
+    old = target.data
+    target.data = keep.copy()
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
+    was = [v.co.copy() for v in other.data.vertices]
+    if _press_into(other, target):
+        _fast_union(target, other)
+        if len(target.data.polygons) and not _welded_open_edges(target.data):
+            bpy.data.meshes.remove(keep)
+            return True
+        for v, c in zip(other.data.vertices, was):  # printed on its own: as it was
+            v.co = c
+        other.data.update()
     old = target.data
     target.data = keep
     if old.users == 0:
@@ -2166,6 +2239,8 @@ def _settle_bits(pieces, wall, report, small=0.15):
         target = bits[mine[0]][1]
         alone = []
         for b in mine[1:]:
+            if os.environ.get("GS_DEBUG_SPLIT"):
+                print("[settle] join", target.name, round(bits[mine[0]][4]), "<-", bits[b][1].name, round(bits[b][4]))
             if _union_ok(target, bits[b][1]):
                 _remove(bits[b][1])
                 joined += 1
@@ -2293,8 +2368,12 @@ def build_shell(latex_obj, auto_cut=True, test_slices=True, cuts=None, pieces=No
     if len(pieces) > 1:
         pieces = _settle_bits(pieces, wall, report)
 
+    if os.environ.get("GS_DEBUG_SPLIT"):
+        print("[dbg] after settle welded", [(o.name, _welded_open_edges(o.data, 1e-3)) for o, _ in pieces])
     if ctx.get("bumps") and len(pieces) > 1:
         report["bumps"] = _add_bumps([o for o, _ in pieces], ctx["bumps"], p["bump_r_mm"] * mm, 0.3 * mm, mm)
+    if os.environ.get("GS_DEBUG_SPLIT"):
+        print("[dbg] after bumps welded", [(o.name, _welded_open_edges(o.data, 1e-3)) for o, _ in pieces])
     out = []
     for i, (obj, pull) in enumerate(pieces, 1):
         # triangulate here: the boolean leaves big many-sided faces that some
