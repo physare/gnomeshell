@@ -50,7 +50,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.11"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.12"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -71,6 +71,11 @@ DEFAULT_SETTINGS = {
     "gnomework_token": "",
     "bambu_path": "",
     "print_filament": "Bambu PLA Basic",
+    # Send shell to printers: the printer model and nozzle it's sliced for, the layer and infill
+    "shell_printer": "A2L",
+    "shell_nozzle": "0.4",
+    "shell_layer_mm": 0.28,
+    "shell_infill_pct": 7.0,
     "bed_mm": ms.DEFAULTS["bed_mm"],
     "bed_h_mm": 256.0,
     "bed_d_mm": 256.0,
@@ -154,7 +159,11 @@ LIMITS = {
     "stand_h_mm": ("Pour stand height", 0, 80, False),
     "stand_wall_mm": ("Stand wall", 1.5, 15, False),
     "stand_lift_mm": ("Tip clearance", 0, 20, False),
+    "shell_layer_mm": ("Shell layer height", 0.08, 0.6, False),
+    "shell_infill_pct": ("Shell infill", 0, 100, False),
 }
+SHELL_PRINTERS = ("A2L", "A1")
+SHELL_NOZZLES = ("0.4", "0.8")
 
 BUSY_LOCK = threading.Lock()  # one job at a time; checked and taken in one step
 STATE = {"latex": None, "name": None, "folder": None, "progress": "", "busy": False,
@@ -184,6 +193,12 @@ def check_settings(s):
     problems = [m for m in (bad_setting(k, s.get(k)) for k in LIMITS) if m]
     if str(s.get("shell_style", "BOX")).upper() not in SHELL_STYLES:
         problems.append("Shell style must be Box or Contour.")
+    if str(s.get("shell_printer", "A2L")) not in SHELL_PRINTERS:
+        problems.append("Shell printer must be an A2L or an A1.")
+    if str(s.get("shell_nozzle", "0.4")) not in SHELL_NOZZLES:
+        problems.append("Nozzle must be 0.4 or 0.8 mm.")
+    elif not bad_setting("shell_layer_mm", s.get("shell_layer_mm")) and float(s.get("shell_layer_mm")) > 0.75 * float(s.get("shell_nozzle", "0.4")) + 1e-9:
+        problems.append(f"Shell layer height can be at most {0.75 * float(s.get('shell_nozzle', '0.4')):g} mm with a {s.get('shell_nozzle')} mm nozzle.")
     if problems:
         raise RuntimeError(" ".join(problems))
     return s
@@ -206,6 +221,10 @@ def load_settings():
     if str(s.get("shell_style")).upper() not in SHELL_STYLES:
         s["shell_style"] = "BOX"
     s["shell_style"] = str(s["shell_style"]).upper()
+    s["shell_printer"] = s["shell_printer"] if s.get("shell_printer") in SHELL_PRINTERS else DEFAULT_SETTINGS["shell_printer"]
+    s["shell_nozzle"] = str(s.get("shell_nozzle")) if str(s.get("shell_nozzle")) in SHELL_NOZZLES else DEFAULT_SETTINGS["shell_nozzle"]
+    if float(s["shell_layer_mm"]) > 0.75 * float(s["shell_nozzle"]):
+        s["shell_layer_mm"] = DEFAULT_SETTINGS["shell_layer_mm"]
     return s
 
 
@@ -827,6 +846,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
 
     plates = lay_out(main, "shell") + lay_out(tests, "test")
     plate_files = [p["file"] for p in plates]
+    _keep_print_parts(folder, main)
 
     # previews for the browser, in scan coordinates
     for f in os.listdir(PREVIEW_DIR):
@@ -895,7 +915,46 @@ def job_load_recent(name):
         raise RuntimeError("That scan's file is gone from its folder.")
     with open(src, "rb") as f:
         data = f.read()
-    return job_load(data, safe_name(name) + ".stl", resave=False, prepared=True)
+    info = job_load(data, safe_name(name) + ".stl", resave=False, prepared=True)
+    info["last_build"] = last_build(folder)
+    return info
+
+
+# The last finished build of each scan (its pieces, plates and file list) is kept
+# in the scan's folder, so it shows again when the scan is opened after GnomeShell closes.
+LAST_BUILD = "last build"
+
+
+def keep_build(name, folder, res, pdir):
+    """Copy a finished build's previews out of the temp folder, next to its files."""
+    keep = os.path.join(folder, LAST_BUILD)
+    tmp = keep + ".new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    saved = json.loads(json.dumps(res))
+    stamp = int(time.time())
+    for p in saved.get("previews") or []:
+        f = os.path.basename(p["url"].split("?")[0])
+        shutil.copyfile(os.path.join(pdir, f), os.path.join(tmp, f))
+        p["url"] = f"/api/last_build/{name}/{f}?t={stamp}"
+    _write_json(os.path.join(tmp, "build.json"), saved)
+    shutil.rmtree(keep, ignore_errors=True)
+    os.replace(tmp, keep)
+
+
+def last_build(folder):
+    """The kept build of this scan, with its file list as the folder has it now; None if there isn't one."""
+    res = _read_json(os.path.join(folder, LAST_BUILD, "build.json"), None)
+    if not isinstance(res, dict) or not res.get("previews"):
+        return None
+    files = []
+    for f in res.get("files") or []:
+        path = os.path.join(folder, os.path.basename(f.get("name", "")))
+        if os.path.isfile(path):
+            files.append({"name": f["name"], "size": os.path.getsize(path)})
+    res["files"] = files
+    res["kept"] = True
+    return res
 
 
 # ------------------------------------------------------------ scan prep
@@ -925,6 +984,136 @@ def _layer_for(thick_mm):
         raise RuntimeError(f"A {thick_mm:g} mm test slice is thinner than one printed layer. Set Test slice thickness to "
                            f"{MIN_LAYER_MM:g} mm or more under Settings, Test slice.")
     return round(layer, 4)
+
+
+# Every part of the shell plates as it prints (upright, box lined up), kept with
+# the build so Send shell to printers can lay them out again for the printer it
+# picks, whatever plate size the build was laid out for.
+PRINT_PARTS = "print parts"
+
+
+def _keep_print_parts(folder, main):
+    d = os.path.join(folder, PRINT_PARTS)
+    shutil.rmtree(d, ignore_errors=True)
+    if not main:
+        return
+    os.makedirs(d)
+    arrays = {}
+    for i, (n, co, tris, _) in enumerate(main):
+        arrays[f"co{i}"] = np.asarray(co, np.float64)
+        arrays[f"tris{i}"] = np.asarray(tris, np.int64)
+    np.savez_compressed(os.path.join(d, "parts.npz"), **arrays)
+    _write_json(os.path.join(d, "parts.json"), [{"name": n, "label": part_label(n)} for n, _, _, _ in main])
+
+
+def _print_parts(folder):
+    parts = _read_json(os.path.join(folder, PRINT_PARTS, "parts.json"), None)
+    path = os.path.join(folder, PRINT_PARTS, "parts.npz")
+    if not parts or not os.path.isfile(path):
+        return None
+    with np.load(path) as z:
+        return [(p["name"], p["label"], z[f"co{i}"], z[f"tris{i}"]) for i, p in enumerate(parts)]
+
+
+def spread_plates(rows, n):
+    """Which printer each of n plates goes to: the free ones first, then the
+    shortest queues, one plate at a time, so they spread out. rows: GnomeWork's
+    printers of the right model. Returns a list of n rows."""
+    load = {}
+    for k, r in enumerate(rows):
+        if r.get("state") == "free":
+            load[k] = int(r.get("queued") or 0)
+        elif r.get("state") == "busy":
+            load[k] = 1 + int(r.get("queued") or 0)
+    if not load:
+        return None
+    out = []
+    for _ in range(n):
+        k = min(load, key=lambda i: (load[i], i))
+        out.append(rows[k])
+        load[k] += 1
+    return out
+
+
+def job_send_shell(settings):
+    """Send shell to printers: the shell plates of the last build, laid out for
+    the printer model in Settings (an A2L, or an A1), sliced in Bambu Studio
+    (layer height and adaptive cubic infill from Settings), and spread over
+    GnomeWork's printers of that model: free ones first, then the shortest
+    queues. Nothing starts: a person presses Start in GnomeWork."""
+    folder = STATE["folder"]
+    parts = _print_parts(folder) if folder else None
+    if not parts:
+        raise RuntimeError("Build the shell again, then send it. A build from before GnomeShell 0.17.12 can't be sent.")
+    check_settings(settings)
+    t0 = time.time()
+    url = settings.get("gnomework_url") or gw.DEFAULT_URL
+    token = settings.get("gnomework_token") or load_settings().get("gnomework_token") or ""
+    model, nozzle = settings["shell_printer"], str(settings["shell_nozzle"])
+    layer, infill = float(settings["shell_layer_mm"]), float(settings["shell_infill_pct"])
+
+    progress("Asking GnomeWork which printers are free")
+    rows = gw.printers(url, token)
+    mine = [r for r in rows if bambu._norm(r.get("model")) == bambu._norm(model)]
+    if not mine:
+        names = ", ".join(f"{r.get('name', '?')} ({r.get('model') or '?'})" for r in rows) or "none"
+        raise RuntimeError(f"GnomeWork has no {model} printer (it has {names}). Change Shell printer under Settings, Printing.")
+    studio, prof = _slicer_for(settings)
+    machine = prof.machine(model, nozzle)
+    W, D, H = bambu.bed_of(machine)
+    if not (W and D):
+        raise RuntimeError(f"Bambu Studio's {model} profile doesn't say how big its plate is.")
+
+    progress(f"Setting the shell out on the {model}'s plates")
+    got = {n: (lab, co, tris) for n, lab, co, tris in parts}
+    plan = ms.plan_plates([(n, co) for n, _, co, _ in parts], W, D, H)
+    big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
+    if big:
+        raise RuntimeError(f"{', '.join(big)} won't fit on the {model}'s plate ({W:g} × {D:g} mm). "
+                           "Turn on Split big pieces (or set the plate to the printer's) and build again.")
+    who = spread_plates(mine, len(plan))
+    if who is None:
+        why = "; ".join(f"{r['name']}: {r.get('problem')}" for r in mine if r.get("problem"))
+        raise RuntimeError(f"No {model} can take prints now." + (" " + why if why else ""))
+
+    name = STATE.get("name") or "Scan"
+    send_dir = os.path.join(folder, "shell prints")
+    os.makedirs(send_dir, exist_ok=True)
+    n = len(plan)
+    extra = {"sparse_infill_density": f"{infill:g}%", "sparse_infill_pattern": "adaptivecubic"}
+    sliced = []
+    for k, pl in enumerate(plan, 1):
+        named = []
+        for it in pl:
+            lab, co, tris = got[it["name"]]
+            named.append((lab, co @ ms._turn_z(it["turn"]).T + np.array(it["off"]), tris))
+        what = f"plate {k} of {n}" if n > 1 else "plate"
+        src = os.path.join(send_dir, f"{name} shell {what}.3mf")
+        dst = os.path.join(send_dir, f"{name} shell {what}.gcode.3mf")
+        ms.write_3mf(src, named, W, arrange=False, keep=True)
+        progress(f"Slicing the shell's {what} in Bambu Studio for the {model}")
+        bambu.slice_plate(studio, src, dst, model, layer_mm=layer, filament=settings.get("print_filament") or "Bambu PLA Basic",
+                          nozzle=nozzle, process_extra=extra, what=f"the shell's {what}", timeout=1800)
+        sliced.append((k, dst, [got[it["name"]][0] for it in pl]))
+
+    sent = []
+    for (k, dst, labels), row in zip(sliced, who):
+        title = f"{name} shell" + (f" plate {k} of {n}" if n > 1 else "")
+        progress(f"Putting plate {k} in {row['name']}'s queue")
+        try:
+            ans = gw.queue_file(url, token, row["id"], dst, title)
+        except (RuntimeError, OSError) as e:
+            if not sent:
+                raise
+            done = ", ".join(f"plate {x['plate']} ({x['printer']})" for x in sent)
+            raise RuntimeError(f"{e} {done} {'is' if len(sent) == 1 else 'are'} already in GnomeWork's queue, "
+                               "so take them out there before sending again.")
+        sent.append({"plate": k, "parts": labels, "printer": row["name"], "file": os.path.basename(dst), "id": ans.get("id"),
+                     "ready": bool(ans.get("ready")), "ahead": int(ans.get("ahead") or 0), "problem": ans.get("problem")})
+    progress("Done")
+    return {"send": {"kind": "shell", "model": model, "nozzle": nozzle, "layer_mm": layer, "infill_pct": infill,
+                     "plates": n, "prints": sent, "folder": send_dir, "gnomework": url.rstrip("/")},
+            "name": STATE.get("name"), "folder": folder, "seconds": round(time.time() - t0), "slices_only": True}
 
 
 def job_send_test(cuts, settings, pieces=None, frame=None):
@@ -1850,28 +2039,29 @@ def build_enqueue(args, snap):
     if not STATE.get("latex") or not folder:
         raise RuntimeError("Load a scan first.")
     with BUILDS["lock"]:
-        send = bool(args.get("send"))
-        if send and any(j["name"] == name and j["state"] == "running" and j.get("send") for j in BUILDS["jobs"]):
+        send = args.get("send") or False  # "test" or "shell": a send, not a build
+        if send and any(j["name"] == name and j["state"] == "running" and j.get("send") == send for j in BUILDS["jobs"]):
             # A second click would slice and queue the same test slices again, maybe on another printer.
-            raise RuntimeError("This scan's test slices are being sent now. Wait for that to finish; "
-                               "it says which printer's queue they went in.")
-        same = next((j for j in BUILDS["jobs"] if j["name"] == name and j["state"] == "queued" and bool(j.get("send")) == send), None)
+            what = "shell" if send == "shell" else "test slices"
+            raise RuntimeError(f"This scan's {what} {'is' if send == 'shell' else 'are'} being sent now. Wait for that to finish; "
+                               "it says which printers' queues they went in.")
+        same = next((j for j in BUILDS["jobs"] if j["name"] == name and j["state"] == "queued" and (j.get("send") or False) == send), None)
         bid = same["id"] if same else BUILDS["next"]
         pdir = os.path.join(PREVIEW_DIR, f"build-{bid}")
         os.makedirs(pdir, exist_ok=True)
         spouts = snap(os.path.join(pdir, "scan.stl"))
         if same:
-            same.update(args=args, spouts=spouts, slices_only=bool(args.get("slices_only")) or send, queued_at=time.time())
+            same.update(args=args, spouts=spouts, slices_only=bool(args.get("slices_only") or send), queued_at=time.time())
             j = same
         else:
             j = {"id": bid, "name": name, "folder": folder, "state": "queued", "progress": "Waiting its turn",
-                 "args": args, "spouts": spouts, "slices_only": bool(args.get("slices_only")) or send, "send": send, "queued_at": time.time(),
+                 "args": args, "spouts": spouts, "slices_only": bool(args.get("slices_only") or send), "send": send, "queued_at": time.time(),
                  "started_at": None, "error": None, "result": None, "proc": None}
             BUILDS["next"] += 1
             BUILDS["jobs"].append(j)
         # finished builds of this scan are done with; only the newest one counts
         BUILDS["jobs"] = [x for x in BUILDS["jobs"] if x is j or x["name"] != name or x["state"] in ("queued", "running")
-                          or bool(x.get("send")) != send]
+                          or (x.get("send") or False) != send]
         out = _build_public(j)
     BUILDS["wake"].set()
     return out
@@ -1934,6 +2124,11 @@ def _run_build(j):
         j.update(state="failed", error=res["error"])
     else:
         j.update(state="done", result=res, progress="Done")
+        if not j.get("send"):
+            try:
+                keep_build(j["name"], j["folder"], res, pdir)
+            except Exception:
+                traceback.print_exc()  # the build is still there to see now; it just won't open again later
     j["proc"] = None
     j.pop("args", None)
 
@@ -1973,7 +2168,9 @@ def worker_main(job_path):
         STATE.update(latex=latex.name, name=job["name"], folder=os.path.join(OUT_ROOT, job["name"]))
         if job.get("spouts"):
             latex["spouts"] = json.dumps(job["spouts"])
-        if a.get("send"):
+        if a.get("send") == "shell":
+            res = job_send_shell(a["settings"])
+        elif a.get("send"):
             res = job_send_test(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"))
         else:
             res = job_build(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"), bool(a.get("slices_only")),
@@ -2157,6 +2354,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(sub) == 2 and re.fullmatch(r"build-\d+", sub[0]):  # a queued build's own previews
                 return self._file(os.path.join(PREVIEW_DIR, sub[0], os.path.basename(sub[1])))
             return self._file(os.path.join(PREVIEW_DIR, os.path.basename(p)))
+        if p.startswith("/api/last_build/"):
+            sub = p[len("/api/last_build/"):].split("/")
+            if len(sub) == 2 and sub[0] not in ("", ".", "..") and os.path.basename(sub[0]) == sub[0]:
+                return self._file(os.path.join(OUT_ROOT, sub[0], LAST_BUILD, os.path.basename(sub[1])))
+            return self._send(404, {"error": "not found"})
         if p == "/api/builds":
             return self._send(200, builds_list())
         if p == "/api/tabs":
@@ -2256,7 +2458,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, build_enqueue({"cuts": data["cuts"], "settings": settings, "pieces": data.get("pieces"),
                                                       "frame": data.get("frame"), "slices_only": bool(data.get("slices_only")),
                                                       "insert": data.get("insert"), "seam_cards": data.get("seam_cards"),
-                                                      "send": bool(data.get("send"))}, snap))
+                                                      "send": "shell" if data.get("send") == "shell" else "test" if data.get("send") else False}, snap))
             if p == "/api/build_cancel":
                 return self._send(200, build_cancel(int(data.get("id") or 0)))
             if p == "/api/tabs":

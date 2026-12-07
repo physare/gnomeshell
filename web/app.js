@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.11"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.12"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3011,6 +3011,7 @@ function paintTabs() {
 
 // ------------------------------------------------------------ steps
 function go(step) {
+  const offPlates = S.step === "done" && S.show === "plates" && step !== "done"; // the plates are laid out away from the scan
   S.step = step;
   $$(".step").forEach((b) => b.classList.toggle("on", b.dataset.step === step));
   $(".step[data-step=cut]").disabled = !S.scan;
@@ -3043,6 +3044,7 @@ function go(step) {
   if (latexMesh) { latexMesh.material.transparent = step === "done"; latexMesh.material.opacity = step === "done" ? 0.9 : 1; latexMesh.material.depthWrite = true; latexMesh.material.needsUpdate = true; }
   applyInsView();
   maskVis();
+  if (offPlates && step === "cut") viewFrom("fit");
 }
 $$(".step").forEach((b) => b.onclick = () => go(b.dataset.step));
 $("#drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#fileInput").click(); } });
@@ -3267,7 +3269,7 @@ async function showBuild(res) {
   $("#doneTools [data-show=shell]").hidden = only;
   $("#doneTools [data-show=plates]").hidden = !(res.plates || []).length;
   $("#doneTools [data-show=latex]").textContent = only ? "On the latex" : "With latex";
-  $("#openBambu").hidden = only; $("#buildNow").hidden = !only;
+  $("#openBambu").hidden = only; $("#buildNow").hidden = !only; $("#sendShell").hidden = only;
   $("#shellNext").hidden = !only;
   $("#doneTitle").textContent = only ? `Test slices cut in ${res.seconds} s` : `Shell built in ${res.seconds} s`;
   $("#doneSub").textContent = only ? `${res.pieces} ${res.pieces === 1 ? "slice" : "slices"}, ${res.slice_mm} mm thick` :
@@ -3572,14 +3574,30 @@ async function unstashTab(t, info) {
   drawSizer();
   // a build that finished while you were away shows first
   const fresh = t.unseen && t.job && t.job.state === "done" && !t.job.send ? t.job.result : null;
-  const res = fresh || (u && u.build) || null;
-  if (res) { S.build = res; setShow(fresh ? (res.slices_only ? "latex" : "shell") : u.show || "shell"); await showBuild(res); }
-  const step = fresh ? "done" : u && u.step !== "load" && !(u.step === "done" && !res) ? u.step : "cut";
+  const kept = !fresh && !u ? keptBuild(info) : null; // opened again after GnomeShell closed: its last build
+  const res = fresh || (u && u.build) || kept || null;
+  if (res) { S.build = res; setShow(fresh ? (res.slices_only ? "latex" : "shell") : kept ? keptShow(kept) : u.show || "shell"); await showBuild(res); }
+  const step = fresh || kept ? "done" : u && u.step !== "load" && !(u.step === "done" && !res) ? u.step : "cut";
   go(step);
   if (u && !fresh) { camera.position.fromArray(u.cam[0]); orbit.target.fromArray(u.cam[1]); orbit.update(); }
+  else if (kept && S.show === "plates") framePlates();
   else viewFrom("fit");
-  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s test slices didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
+  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "shell" ? "shell" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
   t.unseen = false;
+}
+// A scan's last build, kept in its folder, comes back when the scan is opened again.
+// Only if its files are still there: a build that was deleted or failed halfway isn't shown.
+function keptBuild(info) {
+  const b = info && info.last_build;
+  return b && (b.files || []).length ? b : null;
+}
+const keptShow = (b) => (b.plates || []).length ? "plates" : b.slices_only ? "latex" : "shell";
+async function showKept(info) {
+  const b = keptBuild(info);
+  if (!b) return false;
+  S.build = b; setShow(keptShow(b)); await showBuild(b); go("done");
+  if (S.show === "plates") framePlates(); else viewFrom("fit");
+  return true;
 }
 function showBlank() { // a new tab: the Load scan screen
   S.scan = null; S.build = null; S.T = null; groups.pieces.clear(); groups.slices.clear(); groups.latex.clear(); latexMesh = null;
@@ -3643,6 +3661,7 @@ async function openInTab(name, load, title = "Loading scan") {
     if (dup) TABS.list.splice(TABS.list.indexOf(dup), 1);
     t.name = info.name; t.ui = null; t.unseen = false; t.job = null;
     go("cut"); await showScan(info, false, true); viewFrom("fit");
+    await showKept(info);
     if (info.grown) grownNote(info);
     ok = true;
     return info;
@@ -3736,9 +3755,9 @@ function buildBar() {
   const on = st === "running" || st === "queued";
   $("#buildBar").hidden = !on;
   if (!on) return;
-  const what = j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
+  const what = j.send === "shell" ? "shell for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
   $("#buildBar").classList.toggle("queued", st === "queued");
-  $("#bbTitle").textContent = st === "running" ? (j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
+  $("#bbTitle").textContent = st === "running" ? (j.send === "shell" ? "Sending the shell to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
     `Waiting to build the ${what}: ${j.place === 1 ? "1 build" : `${j.place} builds`} ahead`;
   $("#bbSub").textContent = st === "running" ? (j.progress || "") + " · you can keep working, or open another tab" : "It starts by itself when the one before it is done.";
   $("#bbStop").textContent = st === "running" ? "Stop" : "Take it out";
@@ -3769,7 +3788,7 @@ async function pollBuilds() {
 async function buildFinished(t) {
   const j = t.job, here = t.key === TABS.active && S.scan && S.scan.name === t.name && !busyNow();
   if (j.state === "failed") {
-    if (j.send) { toast(`${t.name}: the test slices weren't sent. ${j.error}`, false, 15000); return; }
+    if (j.send) { toast(`${t.name}: the ${j.send === "shell" ? "shell wasn't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
     if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build didn't finish. ${j.error}`); }
     return;
   }
@@ -3779,7 +3798,8 @@ async function buildFinished(t) {
 }
 // what Send test slices did, in words
 function sentText(name, r) {
-  if (!r) return `${name}: the test slices were sent.`;
+  if (!r) return `${name}: it was sent.`;
+  if (r.kind === "shell") return shellSentText(name, r);
   const sizes = "for " + r.sizes.map((x) => `${x}`).join(" and ") + " mm tall";
   const n = r.prints.length;
   const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they didn't fit on one plate)` : `${r.printer}'s queue`;
@@ -3789,6 +3809,37 @@ function sentText(name, r) {
   const bare = (r.unlabelled || []).length ? ` The ${r.unlabelled.join(" and ")} mm one had no room for its number, so keep track of which is which.` : "";
   return `${name}: test slices ${sizes} are in ${where}. ${next}${bare}`;
 }
+// what Send shell to printers did, in words: which plate went to which printer
+function shellSentText(name, r) {
+  const n = r.prints.length;
+  const where = r.prints.map((p) => `${n > 1 ? `plate ${p.plate} → ` : ""}${p.printer}${p.ready ? " (free now)" : p.ahead ? ` (behind ${p.ahead})` : ""}`).join(", ");
+  const probs = r.prints.filter((p) => p.problem).map((p) => `${p.printer}: ${p.problem}`).join(" ");
+  return `${name}: the shell is in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
+    `Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear.${probs ? " GnomeWork says: " + probs : ""}`;
+}
+// Send shell to printers: the last build's plates, sliced and queued in the background
+async function sendShell() {
+  if (!S.build || S.build.slices_only) { toast("Build the shell first, then send it."); return; }
+  if (!String(S.settings.gnomework_token || "").trim()) {
+    toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
+    go("cut"); showTab("settings"); return;
+  }
+  const tab = tabNow();
+  api("/api/build", { cuts: [], settings: S.settings, send: "shell" })
+    .then((j) => {
+      if (tab) { tab.job = j; tab.unseen = false; }
+      renderTabs(); pollBuilds();
+      toast(`Slicing the shell for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
+    })
+    .catch((e) => toast(e.message));
+}
+$("#sendShell").onclick = sendShell;
+// a 0.8 mm nozzle prints thicker layers: move the layer height along with it
+$("#shell_nozzle").addEventListener("change", () => {
+  const noz = +$("#shell_nozzle").value, h = +S.settings.shell_layer_mm;
+  const want = noz >= 0.8 ? (h <= 0.3 ? 0.4 : h) : (h > 0.3 ? 0.28 : h);
+  if (want !== h) { S.settings.shell_layer_mm = want; $("#shell_layer_mm").value = want; saveSettings(); toast(`Shell layer height is ${want} mm now, for the ${noz} mm nozzle.`, true); }
+});
 // the tabs you had open come back when GnomeShell starts
 async function startTabs() {
   let saved = null;

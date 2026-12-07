@@ -148,8 +148,8 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 .group-body p { margin: 0; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .fields label, .stack { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
-.fields input, .stack select, .inline input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--ground); font-family: var(--mono); font-size: 14px; width: 100%; }
-.stack select { font-family: var(--sans); }
+.fields input, .fields select, .stack select, .inline input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--ground); font-family: var(--mono); font-size: 14px; width: 100%; }
+.stack select, .fields select { font-family: var(--sans); }
 .inline { display: grid; grid-template-columns: minmax(0, 1fr) 80px auto; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
 .row-label { color: var(--muted); font-size: 13px; }
 .rot { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
@@ -369,11 +369,11 @@ h2 { font-size: 11px; margin-top: 4px; }
 /* property rows: label on the left, value on the right */
 .fields { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .fields label { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: #b9bfc3; }
-.fields label > input { flex: none; width: 46%; }
+.fields label > input, .fields label > select { flex: none; width: 46%; }
 .fields.size3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .fields.size3 label { flex-direction: column; align-items: stretch; gap: 3px; }
 .fields.size3 label > input { width: 100%; }
-.fields input, .inline input, .stack select, .size-row input { height: 26px; padding: 3px 8px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 13px; }
+.fields input, .fields select, .inline input, .stack select, .size-row input { height: 26px; padding: 3px 8px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 13px; }
 .fields input:hover, .inline input:hover, .stack select:hover { border-color: #4a5157; }
 .stack { gap: 4px; font-size: 12.5px; }
 .inline { grid-template-columns: minmax(0, 1fr) 70px 64px; gap: 4px; font-size: 12.5px; }
