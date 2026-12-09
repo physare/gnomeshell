@@ -18,4 +18,10 @@ echo.
 echo   Starting GnomeShell with "%BL%"
 echo   The GnomeShell window will open in a moment. Closing it quits GnomeShell.
 echo.
-"%BL%" -b --factory-startup --python "%HERE%engine\server.py" > "%TEMP%\GnomeShell.log" 2>&1
+rem A GnomeShell still running from before (finishing a job, or stuck) keeps GnomeShell.log
+rem open, and sending output to a file that is open makes Windows skip starting Blender at all.
+rem So use the first log that is free.
+set "LOG="
+for %%L in ("%TEMP%\GnomeShell.log" "%TEMP%\GnomeShell-2.log" "%TEMP%\GnomeShell-3.log") do if not defined LOG (2>nul (>>%%L echo off) && set "LOG=%%~L")
+if not defined LOG set "LOG=%TEMP%\GnomeShell-%RANDOM%.log"
+"%BL%" -b --factory-startup --python "%HERE%engine\server.py" > "%LOG%" 2>&1

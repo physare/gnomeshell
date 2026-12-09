@@ -35,7 +35,7 @@
 </div>
 <script>
 (() => {
-  const ports = [8765, 8766, 8767, 8768, 8769];
+  const ports = [8765, 8766, 8767, 8768, 8769, 8770, 8771, 8772, 8773, 8774];  // the engine takes the first free one of these
   const t0 = Date.now(), msg = document.getElementById("msg");
   let done = false;
   const words = [[0, "Starting…"], [4000, "Starting Blender, which does the 3D work…"], [15000, "Still starting. The first time after an update can take a little longer."]];
@@ -44,7 +44,7 @@
     const s = Date.now() - t0;
     if (s > 90000) {
       msg.className = "bad";
-      msg.textContent = "GnomeShell is taking too long to start. Close this window and try again. If it keeps happening, the log is in %TEMP%\\GnomeShell.log.";
+      msg.textContent = "GnomeShell is taking too long to start. Close this window, end any blender.exe left in Task Manager, and try again. If it keeps happening, the log is GnomeShell.log in %TEMP%.";
     } else msg.textContent = words.filter((w) => s >= w[0]).pop()[1];
     // the engine is up once a picture it serves loads
     ports.forEach((port) => {
