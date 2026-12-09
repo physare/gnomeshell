@@ -15,6 +15,7 @@ import re
 import subprocess
 import urllib.request
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -50,7 +51,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.13"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.14"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2300,6 +2301,19 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=ut
         ".stl": "model/stl", ".woff2": "font/woff2", ".json": "application/json"}
 
 
+class EngineServer(ThreadingHTTPServer):
+    """Takes a port only when nothing else is listening on it. Python's own
+    server reuses the address, and on Windows that lets it share a port another
+    program (a test web server, say) already listens on, with no error: the
+    loading screen then talks to that program and never opens."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -2620,7 +2634,7 @@ def main():
     httpd = None
     for port in range(PORT, PORT + 10):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            httpd = EngineServer(("127.0.0.1", port), Handler)
             break
         except OSError:
             continue

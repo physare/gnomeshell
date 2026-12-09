@@ -1,4 +1,5 @@
 @echo off
+set "GS_LAUNCHER=2"
 title GnomeShell
 setlocal
 set "HERE=%~dp0"
@@ -24,4 +25,14 @@ rem So use the first log that is free.
 set "LOG="
 for %%L in ("%TEMP%\GnomeShell.log" "%TEMP%\GnomeShell-2.log" "%TEMP%\GnomeShell-3.log") do if not defined LOG (2>nul (>>%%L echo off) && set "LOG=%%~L")
 if not defined LOG set "LOG=%TEMP%\GnomeShell-%RANDOM%.log"
-"%BL%" -b --factory-startup --python "%HERE%engine\server.py" > "%LOG%" 2>&1
+:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+rem The colons above are padding: a 0.17.13 launcher that was running when this file was installed
+rem reads on from inside them once its GnomeShell quits, skips them as a label, and stops here.
+if not "%GS_LAUNCHER%"=="2" exit /b
+rem The launch and the exit are one block, so cmd has read this whole file before Blender starts.
+rem An update can replace this file while GnomeShell runs; cmd then has nothing more to read from
+rem it, so it can't run part of the new file (and start a second GnomeShell) when this one quits.
+(
+  "%BL%" -b --factory-startup --python "%HERE%engine\server.py" > "%LOG%" 2>&1
+  exit /b
+)
