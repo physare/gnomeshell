@@ -264,16 +264,16 @@ def find(latex_obj, progress=None):
             ys, xs = np.nonzero(hole)
             c = view.point(float(ys.mean()), float(xs.mean()), depth)
             j, i = ys[np.argmin((ys - ys.mean()) ** 2 + (xs - xs.mean()) ** 2)], xs[np.argmin((ys - ys.mean()) ** 2 + (xs - xs.mean()) ** 2)]
-            found.append((a, az, tl, c, view.point(j, i, depth)))
+            found.append((a, az, tl, c, view.point(j, i, depth), view, _grow(hole, 2)))
     # the same gap seen from several directions: keep the best look at each
     found.sort(key=lambda f: -f[0])
     keep = []
     for f in found:
-        if all(np.linalg.norm(f[3] - g[3]) > max(15.0, 0.5 * math.sqrt(g[0])) for g in keep):
+        if not any(_same_gap(f, g) for g in keep):
             keep.append(f)
     out = []
-    for k, (a, az, tl, c, p) in enumerate(keep[:6]):
-        same = [(g[0], g[1], g[2]) for g in found if np.linalg.norm(g[3] - c) <= max(15.0, 0.5 * math.sqrt(a))]
+    for k, (a, az, tl, c, p, _, _) in enumerate(keep[:6]):
+        same = [(g[0], g[1], g[2]) for g in found if _same_gap(g, keep[k])]
         az, tl = _middle(same)
         if progress:
             progress(f"Finding the best angle for gap {k + 1} of {min(len(keep), 6)}")
@@ -284,16 +284,32 @@ def find(latex_obj, progress=None):
     return out
 
 
-def _web_area(view, hole, depth, co, tris):
-    """The cells the web covers. The see-through gap is only where nothing at
-    any depth is in the way; at the web's own depth the model is often further
-    back (a loincloth hanging in front of the crotch, a calf bulging forward),
-    and the web has to go all the way to it or it leaves holes. So: spread from
-    the gap through the air at the web's depth until the model closes it in, then
-    reach MARGIN into the model all round. Returns the mask."""
+def _seen_in(p, view, hole):
+    """Whether point p, looked at along view, falls in the hole."""
+    j, i = view.cell_of(p)
+    return 0 <= j < hole.shape[0] and 0 <= i < hole.shape[1] and bool(hole[j, i])
+
+
+def _same_gap(f, g):
+    """Two looks at a gap (from find) are the same gap if their middles are
+    close, or fairly close and either one's middle is in the other's gap when
+    looked at its way: a gap between legs seen slanting from either side has
+    the middles of what it sees far apart."""
+    if np.linalg.norm(f[3] - g[3]) <= max(15.0, 0.5 * math.sqrt(g[0])):
+        return True
+    if np.linalg.norm(f[4] - g[4]) > max(25.0, math.sqrt(max(f[0], g[0]))):
+        return False
+    return _seen_in(f[4], g[5], g[6]) or _seen_in(g[4], f[5], f[6])
+
+
+def _web_area(view, hole, depth, tree):
+    """The cells the web spreads over at its own depth. The see-through gap is
+    only where nothing at any depth is in the way; at the web's own depth the
+    model is often further back (a loincloth hanging in front of the crotch, a
+    calf bulging forward), and the web has to go all the way to it or it leaves
+    holes. So: spread from the gap through the air at the web's depth until the
+    model closes it in. Returns the mask."""
     from mathutils import Vector
-    from mathutils.bvhtree import BVHTree
-    tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
     state = np.zeros(hole.shape, np.int8)  # 0 untested, 1 air, 2 model, at the web's depth
     state[hole] = 1
 
@@ -307,7 +323,6 @@ def _web_area(view, hole, depth, co, tris):
 
     near = _grow(view.solid, 1)  # the model as seen, closed over hairline cracks as the gap was found
     outside = ~near & (view.lab == 0)  # open air round the model
-    m = max(1, int(round(MARGIN / view.cell)))
 
     def spread(limit):
         reg = hole.copy()
@@ -325,10 +340,99 @@ def _web_area(view, hole, depth, co, tris):
     reg, leaked = spread(int(FILL_MM / view.cell))
     if leaked:
         reg, _ = spread(max(1, int(FILL_LEAK_MM / view.cell)))
-        reg &= ~_grow(outside, 1)
-    edge = _grow(reg, m) & ~reg & view.solid
-    test(edge)
-    return reg | (edge & (state == 2))
+        reg &= ~_grow(outside, 1) | hole
+    return reg
+
+
+def _spans(tree, view, j, i):
+    """The stretches of model along the looking line through cell (j, i), as
+    (near, far) depths, front to back."""
+    from mathutils import Vector
+    d = Vector(view.d)
+    z0 = float(view.near[j, i]) - 1.0
+    o = Vector(view.point(j, i, z0))
+    hits, z = [], z0
+    for _ in range(64):
+        loc, nrm, _, dist = tree.ray_cast(o, d, float(view.far[j, i]) + 1.0 - z)
+        if loc is None:
+            break
+        z += dist
+        hits.append((z, nrm.dot(d) < 0))
+        o = loc + d * 1e-4
+        z += 1e-4
+    spans, start = [], None
+    for z, entering in hits:
+        if entering and start is None:
+            start = z
+        elif not entering and start is not None:
+            spans.append((start, z))
+            start = None
+    if not spans and len(hits) >= 2:  # normals that don't say in from out: take the whole run
+        spans = [(hits[0][0], hits[-1][0])]
+    return spans
+
+
+def _edge_depths(view, band, depth, tree, thick):
+    """Where the web meets the model in each cell of the band round it: at the
+    web's own depth where the model is there, otherwise bent to the stretch of
+    model nearest that depth (a leg that runs in front of or behind the web),
+    well inside it. NaN where the line misses the model."""
+    z = np.full(band.shape, np.nan)
+    for j, i in zip(*np.nonzero(band)):
+        best = None
+        for lo, hi in _spans(tree, view, j, i):
+            if hi - lo <= thick:
+                t = (lo + hi) / 2
+            else:
+                t = min(max(depth, lo + thick / 2), hi - thick / 2)
+            if best is None or abs(t - depth) < abs(best - depth):
+                best = t
+        if best is not None:
+            z[j, i] = best
+    return z
+
+
+def _membrane(mask, fixed, z0, depth, iters=600):
+    """Depth in every cell of mask: the fixed cells keep theirs, the rest are
+    filled in smoothly between them (a soap film stretched across the gap), so
+    the web meets the model all round without a hole or a step."""
+    free = mask & ~fixed
+    z = np.where(fixed, z0, depth).astype(float)
+    if not free.any():
+        return z
+    m = mask.astype(float)
+
+    def nbrs(a):
+        s = np.zeros_like(a)
+        s[1:] += a[:-1]
+        s[:-1] += a[1:]
+        s[:, 1:] += a[:, :-1]
+        s[:, :-1] += a[:, 1:]
+        return s
+
+    deg = nbrs(m)
+
+    def A(x):  # the graph Laplacian of the free cells (fixed and outside cells as zero)
+        x = np.where(free, x, 0.0)
+        return np.where(free, deg * x - nbrs(x * m), 0.0)
+
+    b = np.where(free, nbrs(np.where(fixed, z, 0.0)), 0.0)
+    x = np.where(free, z, 0.0)
+    r = b - A(x)
+    p = r.copy()
+    rr = float((r * r).sum())
+    for _ in range(iters):
+        if rr < 1e-10 * max(1.0, float(free.sum())):
+            break
+        Ap = A(p)
+        a = rr / float((p * Ap).sum())
+        x += a * p
+        r -= a * Ap
+        rn = float((r * r).sum())
+        p = r + (rn / rr) * p
+        rr = rn
+    # free cells cut off from every fixed cell stay at the web's depth
+    return np.where(free, x, z)
 
 
 def _clean(mask):
@@ -354,15 +458,35 @@ def web_solid(latex_obj, point, az, tilt, thick=1.0, name="ms_tmp_web"):
     depth = _depth(view, hole, s)
     if depth is None:
         raise RuntimeError("Couldn't tell where the gap's edges are.")
-    # out to the model at the web's depth, then into it all round
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
+    # out to the model at the web's depth, then into it all round: bent to meet
+    # it where the model there is in front of or behind the web
     m = max(1, int(round(MARGIN / cell)))
-    area = _web_area(view, hole, depth, co, tris)
+    reg = _web_area(view, hole, depth, tree)
+    band = _grow(reg, m) & ~reg & view.solid
+    edge = _edge_depths(view, band, depth, tree, thick)
+    area = reg | np.isfinite(edge)
     mask = _grow(area, 1)
     mask = ~_grow(~mask, 1)  # close small notches
     mask = _clean(mask & _grow(area, 1))
+    fixed = mask & np.isfinite(edge)
+    zc = _membrane(mask, fixed, np.nan_to_num(edge), depth)
     H, W = mask.shape
     ys, xs = np.nonzero(mask)
-    # one vertex per used grid corner, on each face of the sheet
+    # one vertex per used grid corner, on each face of the sheet, at the depth
+    # of the cells round it
+    zs = np.zeros((H + 1, W + 1))
+    ns = np.zeros((H + 1, W + 1))
+    for dj in (0, 1):
+        for di in (0, 1):
+            zs[dj:dj + H, di:di + W] += np.where(mask, zc, 0.0)
+            ns[dj:dj + H, di:di + W] += mask
+    zs = zs / np.maximum(ns, 1)
+    # thickness along the looking line, more where the sheet slopes, so it's as thick across
+    gj, gi = np.gradient(np.where(ns > 0, zs, np.nan), cell)
+    gj, gi = np.nan_to_num(gj), np.nan_to_num(gi)
+    tt = thick * np.minimum(3.0, np.sqrt(1 + gj ** 2 + gi ** 2))
     corners = np.unique(np.concatenate([ys * (W + 1) + xs, ys * (W + 1) + xs + 1,
                                         (ys + 1) * (W + 1) + xs, (ys + 1) * (W + 1) + xs + 1]))
     vid = {int(c): k for k, c in enumerate(corners)}
@@ -371,8 +495,9 @@ def web_solid(latex_obj, point, az, tilt, thick=1.0, name="ms_tmp_web"):
     px = view.lo[0] + ci * view.cell
     py = view.lo[1] + cj * view.cell
     base = np.outer(px, view.u) + np.outer(py, view.v)
-    top = base + view.d * (depth + thick / 2)
-    bot = base + view.d * (depth - thick / 2)
+    zz, th = zs[cj, ci], tt[cj, ci]
+    top = base + np.outer(zz + th / 2, view.d)
+    bot = base + np.outer(zz - th / 2, view.d)
     bm = bmesh.new()
     verts = [bm.verts.new(p) for p in np.vstack([top, bot])]
     def V(j, i, layer):

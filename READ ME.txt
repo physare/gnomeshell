@@ -185,7 +185,7 @@ USE
          flat as "<name> - seam card.stl" in the scan's folder. Cards show
          in the view; untick Seam cards in the Show menu at the top to hide
          them.
-       - Gap webs (Scan tab): a thin flat sheet across a gap that's closed
+       - Gap webs (Scan tab): a thin sheet across a gap that's closed
          all round, like between the legs or an arm on the hip, so the
          latex can be pulled out and the web punched out of the concrete.
          Find gaps looks for them; Click a gap, then click it in the view,
@@ -193,6 +193,9 @@ USE
          Turn and Tilt sliders; Thickness (1 mm) is shared. It shows in blue;
          Add webs joins them onto the model and Ctrl+Z takes them off. A gap
          has to be see-through from some angle to be found.
+         The web bends where it has to so it meets the model all round,
+         even where one leg is further forward than the other, and the
+         same gap seen from two sides is found once.
        - Cuts: the best first cut is found for you. Each piece shows in its
          own color on the model; red areas would catch. Click the model to
          pick a piece. Only the cut you're working on shows its plane (Lines
