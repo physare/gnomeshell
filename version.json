@@ -1,4 +1,4 @@
 {
   "version": "0.17.14",
-  "notes": "- GnomeShell starts when another program is using its port. If something else on the PC was already listening on port 8765 (a test web server left running, say), GnomeShell used to share the port with it without noticing, and the loading screen talked to the other program until it said GnomeShell was taking too long to start. Now GnomeShell sees the port is taken and uses the next free one."
+  "notes": "- GnomeShell starts when another program is using its port. If something else on the PC was already listening on port 8765 (a test web server left running, say), GnomeShell used to share the port with it without noticing, and the loading screen talked to the other program until it said GnomeShell was taking too long to start. Now GnomeShell sees the port is taken and uses the next free one.\n- Updating no longer leaves a second GnomeShell running in the background. The launcher used to read on into its own new copy after an update and start GnomeShell again once the first one quit."
 }
