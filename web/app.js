@@ -1848,6 +1848,21 @@ async function saveLayout() {
 $("#layoutSave").onclick = saveLayout;
 $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") saveLayout(); });
 
+// the "still has the floor" tip can be dismissed for a scan that doesn't need cleaning up; remembered per scan
+function cleanTipOff() {
+  try { const v = JSON.parse(localStorage.getItem("gs.cleanTipOff") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+$("#cleanWarnOff").onclick = () => {
+  const name = S.scan?.name;
+  if (name) {
+    const off = cleanTipOff().filter((n) => n !== name); off.push(name);
+    try { localStorage.setItem("gs.cleanTipOff", JSON.stringify(off.slice(-200))); } catch (e) { /* not kept */ }
+  }
+  $("#cleanWarn").hidden = true;
+  $("#scanWarn").hidden = !!S.scan?.watertight; // a holes warning was waiting behind the tip
+  $$('[data-prep=repair]:not(#scanWarnFix)').forEach((b) => b.hidden = !$("#scanWarn").hidden);
+  $("#cleanBtn").hidden = false;
+};
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   $("#fileName").textContent = info.file || info.name;
@@ -1856,8 +1871,8 @@ async function showScan(info, keepCuts, restore, quiet) {
   const tried = S.repairTried === info.name;
   $("#scanHealth").textContent = info.watertight ? "Mesh is closed and ready." : tried ?
     `Still ${info.open_edges} open edges after repair.` : `${info.open_edges} open edges.`;
-  $("#cleanWarn").hidden = !info.floor_share;
-  $("#scanWarn").hidden = info.watertight || !!info.floor_share; // cleaning up closes it too
+  $("#cleanWarn").hidden = !info.floor_share || cleanTipOff().includes(info.name);
+  $("#scanWarn").hidden = info.watertight || !$("#cleanWarn").hidden; // cleaning up closes it too
   $("#scanWarnText").textContent = tried ?
     `Repair couldn't close every hole in this scan (${info.open_edges} open edges left). Fix it in your scan software, then load it again. The shell can't be built until then.` :
     `This scan has holes in its surface (${info.open_edges} open edges). The shell can't be carved around it properly until they're closed.`;
