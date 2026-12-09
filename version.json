@@ -1,4 +1,4 @@
 {
-  "version": "0.17.13",
-  "notes": "- GnomeShell starts again when an earlier one is still running. If a GnomeShell from before was still finishing a job (or was stuck), starting a new one could sit on the loading screen until it said it was taking too long, because the earlier one still had the log file open and Windows then wouldn't start Blender. The new one now writes to GnomeShell-2.log instead and starts as usual.\n- The loading screen finds the engine on any of the ports it can use, and its too-long message says to end a leftover blender.exe in Task Manager."
+  "version": "0.17.14",
+  "notes": "- GnomeShell starts when another program is using its port. If something else on the PC was already listening on port 8765 (a test web server left running, say), GnomeShell used to share the port with it without noticing, and the loading screen talked to the other program until it said GnomeShell was taking too long to start. Now GnomeShell sees the port is taken and uses the next free one."
 }
