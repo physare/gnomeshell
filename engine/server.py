@@ -35,6 +35,7 @@ from mathutils import Matrix, Vector  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import insert as ins  # noqa: E402
 import split as sp  # noqa: E402
+import pour  # noqa: E402
 import web as gapweb  # noqa: E402
 import seam  # noqa: E402
 import photoscan  # noqa: E402
@@ -50,7 +51,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.13"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.14"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -82,6 +83,16 @@ DEFAULT_SETTINGS = {
     "peg_d_mm": 8.0,
     "peg_len_mm": 10.0,
     "peg_clear_mm": 0.2,
+    "pegs_on": True,
+    "peg_count": 1,
+    "peg_style": "round",
+    "pour_from": "base",
+    "vent_d_mm": 6.0,
+    "vent_h_mm": 20.0,
+    "vent_min_mm3": 100.0,
+    "vent_rise": False,
+    "pour_d_mm": 20.0,
+    "pour_h_mm": 30.0,
     "split_big_pieces": True,
     "seam_t_mm": 0.56,
     "seam_w_mm": 50.0,
@@ -133,6 +144,12 @@ LIMITS = {
     "peg_d_mm": ("Peg diameter", 2, 30, False),
     "peg_len_mm": ("Peg length", 3, 60, False),
     "peg_clear_mm": ("Peg clearance", 0, 2, False),
+    "peg_count": ("Pegs per cut", 1, 3, True),
+    "vent_d_mm": ("Vent diameter", 3, 30, False),
+    "vent_h_mm": ("Vent height", 3, 200, False),
+    "vent_min_mm3": ("Smallest air pocket to vent", 1, 100000, False),
+    "pour_d_mm": ("Pour spout diameter", 5, 100, False),
+    "pour_h_mm": ("Pour spout height", 5, 200, False),
     "seam_t_mm": ("Seam card thickness", 0.1, 5, False),
     "mask_t_mm": ("Paint mask thickness", 0.4, 10, False),
     "mask_gap_mm": ("Paint mask gap", -10, 5, False),
@@ -193,6 +210,10 @@ def check_settings(s):
     problems = [m for m in (bad_setting(k, s.get(k)) for k in LIMITS) if m]
     if str(s.get("shell_style", "BOX")).upper() not in SHELL_STYLES:
         problems.append("Shell style must be Box or Contour.")
+    if str(s.get("peg_style", "round")) not in sp.PEG_STYLES:
+        problems.append("Peg style must be Round, Square key or Dowel pins.")
+    if str(s.get("pour_from", "base")) not in ("base", "top"):
+        problems.append("Pour from must be the base or the top.")
     if str(s.get("shell_printer", "A2L")) not in SHELL_PRINTERS:
         problems.append("Shell printer must be an A2L or an A1.")
     if str(s.get("shell_nozzle", "0.4")) not in SHELL_NOZZLES:
@@ -214,6 +235,10 @@ def load_settings():
     for k in LIMITS:  # a value saved by an older version that it shouldn't have taken
         if bad_setting(k, s.get(k)):
             s[k] = DEFAULT_SETTINGS[k]
+    if str(s.get("peg_style")) not in sp.PEG_STYLES:
+        s["peg_style"] = DEFAULT_SETTINGS["peg_style"]
+    if str(s.get("pour_from")) not in ("base", "top"):
+        s["pour_from"] = DEFAULT_SETTINGS["pour_from"]
     if s.get("test_slice_mm") == 0.4:  # the old default (2 layers at 0.2 mm): test slices are 2 at 0.28 mm now
         s["test_slice_mm"] = DEFAULT_SETTINGS["test_slice_mm"]
     for k in ("gnomework_url", "gnomework_token", "bambu_path", "print_filament"):
@@ -992,8 +1017,8 @@ def _layer_for(thick_mm):
 PRINT_PARTS = "print parts"
 
 
-def _keep_print_parts(folder, main):
-    d = os.path.join(folder, PRINT_PARTS)
+def _keep_print_parts(folder, main, sub=PRINT_PARTS):
+    d = os.path.join(folder, sub)
     shutil.rmtree(d, ignore_errors=True)
     if not main:
         return
@@ -1006,9 +1031,9 @@ def _keep_print_parts(folder, main):
     _write_json(os.path.join(d, "parts.json"), [{"name": n, "label": part_label(n)} for n, _, _, _ in main])
 
 
-def _print_parts(folder):
-    parts = _read_json(os.path.join(folder, PRINT_PARTS, "parts.json"), None)
-    path = os.path.join(folder, PRINT_PARTS, "parts.npz")
+def _print_parts(folder, sub=PRINT_PARTS):
+    parts = _read_json(os.path.join(folder, sub, "parts.json"), None)
+    path = os.path.join(folder, sub, "parts.npz")
     if not parts or not os.path.isfile(path):
         return None
     with np.load(path) as z:
@@ -1045,6 +1070,24 @@ def job_send_shell(settings):
     parts = _print_parts(folder) if folder else None
     if not parts:
         raise RuntimeError("Build the shell again, then send it. A build from before GnomeShell 0.17.12 can't be sent.")
+    return _send_plates(parts, settings, "shell", "Turn on Split big pieces (or set the plate to the printer's) and build again.")
+
+
+def job_send_parts(settings):
+    """Send parts to printers: the parts of the last Split and save parts
+    (dowel pins too), sent the way Send shell to printers sends a shell."""
+    folder = STATE["folder"]
+    parts = _print_parts(folder, SPLIT_PARTS) if folder else None
+    if not parts:
+        raise RuntimeError("Press Split and save parts first, then send them.")
+    return _send_plates(parts, settings, "parts", "Set your printer under Settings, then Suggest cuts and Split and save parts again.")
+
+
+def _send_plates(parts, settings, kind, too_big_fix):
+    """parts (name, label, points, triangles) laid out for the printer model
+    in Settings, sliced in Bambu Studio and spread over GnomeWork's printers
+    of that model. kind ("shell" or "parts") names them in files and titles."""
+    folder = STATE["folder"]
     check_settings(settings)
     t0 = time.time()
     url = settings.get("gnomework_url") or gw.DEFAULT_URL
@@ -1064,20 +1107,19 @@ def job_send_shell(settings):
     if not (W and D):
         raise RuntimeError(f"Bambu Studio's {model} profile doesn't say how big its plate is.")
 
-    progress(f"Setting the shell out on the {model}'s plates")
+    progress(f"Setting the {kind} out on the {model}'s plates")
     got = {n: (lab, co, tris) for n, lab, co, tris in parts}
     plan = ms.plan_plates([(n, co) for n, _, co, _ in parts], W, D, H)
     big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
     if big:
-        raise RuntimeError(f"{', '.join(big)} won't fit on the {model}'s plate ({W:g} × {D:g} mm). "
-                           "Turn on Split big pieces (or set the plate to the printer's) and build again.")
+        raise RuntimeError(f"{', '.join(big)} won't fit on the {model}'s plate ({W:g} × {D:g} mm). " + too_big_fix)
     who = spread_plates(mine, len(plan))
     if who is None:
         why = "; ".join(f"{r['name']}: {r.get('problem')}" for r in mine if r.get("problem"))
         raise RuntimeError(f"No {model} can take prints now." + (" " + why if why else ""))
 
     name = STATE.get("name") or "Scan"
-    send_dir = os.path.join(folder, "shell prints")
+    send_dir = os.path.join(folder, f"{kind} prints")
     os.makedirs(send_dir, exist_ok=True)
     n = len(plan)
     extra = {"sparse_infill_density": f"{infill:g}%", "sparse_infill_pattern": "adaptivecubic"}
@@ -1088,17 +1130,18 @@ def job_send_shell(settings):
             lab, co, tris = got[it["name"]]
             named.append((lab, co @ ms._turn_z(it["turn"]).T + np.array(it["off"]), tris))
         what = f"plate {k} of {n}" if n > 1 else "plate"
-        src = os.path.join(send_dir, f"{name} shell {what}.3mf")
-        dst = os.path.join(send_dir, f"{name} shell {what}.gcode.3mf")
+        src = os.path.join(send_dir, f"{name} {kind} {what}.3mf")
+        dst = os.path.join(send_dir, f"{name} {kind} {what}.gcode.3mf")
         ms.write_3mf(src, named, W, arrange=False, keep=True)
-        progress(f"Slicing the shell's {what} in Bambu Studio for the {model}")
+        whose = "the parts'" if kind == "parts" else "the shell's"
+        progress(f"Slicing {whose} {what} in Bambu Studio for the {model}")
         bambu.slice_plate(studio, src, dst, model, layer_mm=layer, filament=settings.get("print_filament") or "Bambu PLA Basic",
-                          nozzle=nozzle, process_extra=extra, what=f"the shell's {what}", timeout=1800)
+                          nozzle=nozzle, process_extra=extra, what=f"{whose} {what}", timeout=1800)
         sliced.append((k, dst, [got[it["name"]][0] for it in pl]))
 
     sent = []
     for (k, dst, labels), row in zip(sliced, who):
-        title = f"{name} shell" + (f" plate {k} of {n}" if n > 1 else "")
+        title = f"{name} {kind}" + (f" plate {k} of {n}" if n > 1 else "")
         progress(f"Putting plate {k} in {row['name']}'s queue")
         try:
             ans = gw.queue_file(url, token, row["id"], dst, title)
@@ -1111,7 +1154,7 @@ def job_send_shell(settings):
         sent.append({"plate": k, "parts": labels, "printer": row["name"], "file": os.path.basename(dst), "id": ans.get("id"),
                      "ready": bool(ans.get("ready")), "ahead": int(ans.get("ahead") or 0), "problem": ans.get("problem")})
     progress("Done")
-    return {"send": {"kind": "shell", "model": model, "nozzle": nozzle, "layer_mm": layer, "infill_pct": infill,
+    return {"send": {"kind": kind, "model": model, "nozzle": nozzle, "layer_mm": layer, "infill_pct": infill,
                      "plates": n, "prints": sent, "folder": send_dir, "gnomework": url.rstrip("/")},
             "name": STATE.get("name"), "folder": folder, "seconds": round(time.time() - t0), "slices_only": True}
 
@@ -1532,7 +1575,19 @@ def job_prep(op, value=None):
         ms._remove(obj)
         if old.users == 0:
             bpy.data.meshes.remove(old)
+        rec["kind"] = "vent" if v.get("kind") == "vent" else "pour"
         _set_spouts(latex, _spouts(latex) + [rec])
+    elif op == "add_spouts":
+        for k, v in enumerate((value or {}).get("spouts") or [], 1):
+            progress(f"Joining spout {k} onto the model")
+            obj, rec = ms.add_spout(latex, v["point"], v.get("dir") or (0, 0, 1), float(v.get("d", 6)), float(v.get("h", 20)))
+            old = latex.data
+            latex.data = obj.data
+            ms._remove(obj)
+            if old.users == 0:
+                bpy.data.meshes.remove(old)
+            rec["kind"] = "vent" if v.get("kind") == "vent" else "pour"
+            _set_spouts(latex, _spouts(latex) + [rec])
     elif op == "add_webs":
         for k, (w, t) in enumerate(_web_list((value or {}).get("webs")), 1):
             progress(f"Joining gap web {k} onto the model")
@@ -1890,6 +1945,40 @@ def job_spout_preview(v):
     return {"url": f"/api/preview/SPOUT.stl?rev={STATE['spout_rev']}"}
 
 
+def job_pour_check(settings=None):
+    """Where air gets stuck in the pour, and the spouts that would fix it:
+    a vent at the top of each air pocket, a pour spout when there's no good
+    way in, and a check of every spout already on the model (does it point
+    up, does its end clear the pour line, does it run into the model)."""
+    latex = _latex()
+    s = load_settings()
+    s.update({k: v for k, v in (settings or {}).items() if k in DEFAULT_SETTINGS})
+    progress("Finding where air gets stuck")
+    co, tris = ms._world_tris(latex)
+    tris = np.asarray(tris)
+    have = _spouts(latex)
+    pour_from = str(s.get("pour_from", "base"))
+    vmin = float(s["vent_min_mm3"])
+    sug, info = pour.suggest(co, tris, have, pour_from, float(s["vent_d_mm"]), float(s["vent_h_mm"]), vmin,
+                             float(s["pour_d_mm"]), float(s["pour_h_mm"]), bool(s.get("vent_rise")))
+    # the map: every pocket big enough to matter (a fifth of what gets a vent, and more than a couple of cells)
+    small = max(2.5 * info["cell"] ** 3, 0.2 * vmin)
+    show = [k for k, p in enumerate(info["pockets"]) if p["volume"] >= small]
+    tco, ttris = pour.trap_surface(co, tris, info, show)
+    STATE["air_rev"] = STATE.get("air_rev", 0) + 1
+    url = None
+    if len(ttris):
+        ms._write_stl(os.path.join(PREVIEW_DIR, "AIR.stl"), tco, ttris)
+        url = f"/api/preview/AIR.stl?rev={STATE['air_rev']}"
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons([tuple(x) for x in co], [tuple(t) for t in tris])
+    checks = [dict(pour.spout_check(x, co, tris, have, pour_from, tree), kind=x.get("kind", "pour"), d=x.get("d"), h=x.get("h"))
+              for x in have]
+    pockets = [{"top": info["pockets"][k]["top"], "volume": round(info["pockets"][k]["volume"])} for k in show]
+    return {"suggested": sug, "pockets": pockets, "air_url": url, "air_mm3": round(sum(p["volume"] for p in pockets)),
+            "open_area_mm2": round(info["open_area"]), "pour_from": pour_from, "spouts": checks, "cell": round(info["cell"], 2)}
+
+
 def job_split_plan(cuts=None, suggest=False):
     """How the model sits in the printer, and the parts these cuts (or the
     suggested ones) would make."""
@@ -1922,12 +2011,17 @@ def job_cut_check(cuts):
         got = sp.graze_check(co, tris, c["point"], c["normal"], c.get("scope") or [])
         if got:
             risky[key] = dict(got, id=key, normal=[float(x) for x in c["normal"]])
-    return {"risky": list(risky.values())}
+    return {"risky": list(risky.values()), "spouts": pour.cut_through_spouts(cuts, _spouts(latex))}
+
+
+SPLIT_PARTS = "split parts"  # the last Split and save parts, kept for Send parts to printers
 
 
 def job_split(cuts, open_folder=False, save=True):
-    """Cut the model into the parts, with pegs and holes, and save each one.
-    With save off, the parts are only made for the view (Pull the parts apart)."""
+    """Cut the model into the parts, with pegs and holes (or dowel pins, or
+    none, as Settings say), and save each one, and the parts set out on
+    printer plates as 3MFs. With save off, the parts are only made for the
+    view (Pull the parts apart)."""
     latex = _latex()
     settings = load_settings()
     if not cuts:
@@ -1935,37 +2029,79 @@ def job_split(cuts, open_folder=False, save=True):
     t0 = time.time()
     progress("Splitting the model")
     report = {}
-    parts = sp.split(latex, cuts, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]),
-                     report=report, progress=progress)
+    vol = _printer(settings)
+    peg_d = float(settings["peg_d_mm"])
+    parts = sp.split_model(latex, cuts, vol, peg_d, float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]),
+                           report=report, progress=progress, pegs_on=bool(settings.get("pegs_on", True)),
+                           peg_count=int(settings.get("peg_count", 1)), peg_style=str(settings.get("peg_style", "round")))
     folder = STATE["folder"]
     for f in os.listdir(folder) if save else []:
-        if " - part " in f and f.lower().endswith(".stl"):
+        if " - part " in f and f.lower().endswith((".stl", ".3mf")):
             os.remove(os.path.join(folder, f))
     # bottom part first, then up
     parts.sort(key=lambda o: (round(float(ms._world_tris(o)[0][:, 2].min()) / 5), float(ms._world_tris(o)[0][:, 0].min())))
-    vol = _printer(settings)
-    out = []
+    out, keep = [], []
     for f in os.listdir(PREVIEW_DIR):
         if f.startswith("PART_"):
             os.remove(os.path.join(PREVIEW_DIR, f))
     STATE["split_rev"] = STATE.get("split_rev", 0) + 1
+    rev = STATE["split_rev"]
+    name = STATE["name"]
     for k, o in enumerate(parts, 1):
         co, tris = ms._world_tris(o)
-        name = f"{STATE['name']} - part {k}.stl"
+        fname = f"{name} - part {k}.stl"
         if save:
-            ms._write_stl(os.path.join(folder, name), co, tris)
+            ms._write_stl(os.path.join(folder, fname), co, tris)
         ms._write_stl(os.path.join(PREVIEW_DIR, f"PART_{k}.stl"), co, tris)
         dims = [round(float(x), 1) for x in np.ptp(co, axis=0)]
         fx, fy = sp._footprint(co[::max(1, len(co) // 20000)], vol=vol)
         fit, over = sp.fits((fx, fy, dims[2]), vol)
-        out.append({"file": name if save else None, "dims": [round(fx, 1), round(fy, 1), dims[2]], "fits": fit, "over": over,
-                    "closed": not ms._open_edges(o.data), "url": f"/api/preview/PART_{k}.stl?rev={STATE['split_rev']}"})
+        out.append({"file": fname if save else None, "dims": [round(fx, 1), round(fy, 1), dims[2]], "fits": fit, "over": over,
+                    "closed": not ms._open_edges(o.data), "url": f"/api/preview/PART_{k}.stl?rev={rev}"})
+        keep.append((f"Part {k}", co - np.array([0.0, 0.0, co[:, 2].min()]), tris, None))
         ms._remove(o)
+    # dowel pins: where they go for the view, standing in a row for printing
+    pins = report.get("pins") or []
+    pins_url = pins_file = None
+    if pins:
+        r = peg_d / 2
+        co, tris = sp.pin_meshes(pins, r)
+        ms._write_stl(os.path.join(PREVIEW_DIR, "PART_pins.stl"), co, tris)
+        pins_url = f"/api/preview/PART_pins.stl?rev={rev}"
+        co, tris = sp.pin_meshes(pins, r, laid_out=True)
+        if save:
+            pins_file = f"{name} - part dowel pins.stl"
+            ms._write_stl(os.path.join(folder, pins_file), co, tris)
+        keep.append(("Dowel pins", co, tris, None))
+    plates = []
+    if save:
+        plates = _part_plates(folder, name, keep, vol)
+        _keep_print_parts(folder, keep, SPLIT_PARTS)
     if save and open_folder and out:
         _show_in_folder(os.path.join(folder, out[0]["file"]))
     progress("Done")
     return {"parts": out, "pegs": report.get("pegs", 0), "no_room": report.get("no_room", []),
-            "too_thin": report.get("too_thin", []), "folder": folder, "seconds": round(time.time() - t0)}
+            "too_thin": report.get("too_thin", []), "pins": len(pins), "pins_url": pins_url, "pins_file": pins_file,
+            "joined": report.get("joined", 0), "nudged_mm": report.get("nudged_mm", 0), "open_parts": report.get("open_parts", 0),
+            "plates": plates, "folder": folder, "seconds": round(time.time() - t0)}
+
+
+def _part_plates(folder, name, items, vol):
+    """The split parts set out on plates the size of the printer, each plate
+    saved as a 3MF ready to slice. Returns the file names."""
+    W, D, H = vol
+    got = {n: (co, tris) for n, co, tris, _ in items}
+    plan = ms.plan_plates([(n, co) for n, co, _, _ in items], W, D, H)
+    files = []
+    for k, pl in enumerate(plan, 1):
+        named = []
+        for it in pl:
+            co, tris = got[it["name"]]
+            named.append((it["name"], co @ ms._turn_z(it["turn"]).T + np.array(it["off"]), tris))
+        fname = f"{name} - part plate {k}.3mf" if len(plan) > 1 else f"{name} - part plate.3mf"
+        ms.write_3mf(os.path.join(folder, fname), named, W, arrange=False, keep=True)
+        files.append(fname)
+    return files
 
 
 def job_pour(extend_mm, flare_deg):
@@ -2170,6 +2306,8 @@ def worker_main(job_path):
             latex["spouts"] = json.dumps(job["spouts"])
         if a.get("send") == "shell":
             res = job_send_shell(a["settings"])
+        elif a.get("send") == "parts":
+            res = job_send_parts(a["settings"])
         elif a.get("send"):
             res = job_send_test(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"))
         else:
@@ -2433,6 +2571,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_seam_suggest))
             if p == "/api/seam_save":
                 return self._send(200, self._busy(job_seam_save, data.get("cards") or [], bool(data.get("open"))))
+            if p == "/api/pour_check":
+                return self._send(200, self._busy(job_pour_check, data.get("settings")))
             if p == "/api/spout":
                 return self._send(200, self._busy(job_spout_preview, data))
             if p == "/api/split_plan":
@@ -2458,7 +2598,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, build_enqueue({"cuts": data["cuts"], "settings": settings, "pieces": data.get("pieces"),
                                                       "frame": data.get("frame"), "slices_only": bool(data.get("slices_only")),
                                                       "insert": data.get("insert"), "seam_cards": data.get("seam_cards"),
-                                                      "send": "shell" if data.get("send") == "shell" else "test" if data.get("send") else False}, snap))
+                                                      "send": data.get("send") if data.get("send") in ("shell", "parts") else "test" if data.get("send") else False}, snap))
             if p == "/api/build_cancel":
                 return self._send(200, build_cancel(int(data.get("id") or 0)))
             if p == "/api/tabs":

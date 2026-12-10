@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.13"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.14"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -80,7 +80,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -1670,6 +1670,7 @@ function fillSettings() {
   });
   $("#pair_gap_mm").disabled = !S.settings.channel_pairs;
   $("#maskLipFields").hidden = !S.settings.mask_lip;
+  pegFields();
   $$("#sliceStyle button").forEach((b) => b.classList.toggle("on", b.dataset.style === S.settings.test_slice_style));
   const hug = contourStyle();
   $$("#shellStyle button").forEach((b) => b.classList.toggle("on", b.dataset.style === (hug ? "CONTOUR" : "BOX")));
@@ -1850,6 +1851,7 @@ $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") sav
 
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
+  if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   $("#fileName").textContent = info.file || info.name;
   $("#fileMeta").textContent = `${info.dims.join(" × ")} mm · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
   $("#fileMeta").classList.toggle("bad", !info.watertight);
@@ -2170,7 +2172,7 @@ function drawSplitApart() {
   if (!on) return;
   const parts = splitPartOf(); if (!parts) return;
   const { dirs, mids } = splitPartCache;
-  const key = SPLIT.parts.map((p) => p.url).join();
+  const key = SPLIT.parts.map((p) => p.url).join() + (SPLIT.pins || "");
   if (splitApartKey !== key) {
     splitApartKey = key;
     splitApart.children.forEach((m) => { m.geometry.dispose(); m.material.dispose(); });
@@ -2188,6 +2190,11 @@ function drawSplitApart() {
         mesh.userData.dir = dirs[best] || [0, 0, 0];
         splitApart.add(mesh);
       });
+      if (SPLIT.pins) loadSTL(SPLIT.pins).then((g) => {  // dowel pins stay where they go, between the parts
+        if (tok !== splitApartTok) { g.dispose(); return; }
+        const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: "#d8c8a8", roughness: 0.6, metalness: 0 }));
+        m.userData.dir = [0, 0, 0]; splitApart.add(m); drawSplitApart();
+      });
       drawSplitApart();
     });
     return;
@@ -2201,7 +2208,7 @@ async function splitMakeParts() {
   await withBusy("Cutting the parts with their pegs", async () => {
     const r = await api("/api/split", { cuts: SPLIT.cuts, preview: true });
     if (JSON.stringify(SPLIT.cuts) !== cuts) return;
-    SPLIT.parts = r.parts; renderSplitParts();
+    SPLIT.parts = r.parts; SPLIT.pins = r.pins_url; renderSplitParts();
   }, true);
   drawSplitApart();
 }
@@ -2352,7 +2359,7 @@ let splitT = null;
 function splitChanged() {
   $("#splitSpread").value = 0; // the parts no longer match the cuts
   drawPrinter();
-  SPLIT.parts = []; renderSplitParts();
+  SPLIT.parts = []; SPLIT.pins = null; renderSplitParts();
   clearTimeout(splitT);
   splitT = setTimeout(async () => {
     if (!SPLIT.cuts.length) return;
@@ -2363,6 +2370,8 @@ function splitChanged() {
 function renderSplitParts() {
   $("#splitParts").innerHTML = SPLIT.parts.map((p, k) => `<div><i class="sw" style="background:${pieceColor(k)}"></i> Part ${k + 1}: <span class="mono">${p.dims.map((x) => Math.round(x)).join(" × ")} mm</span> · <span class="${p.fits ? "ok" : "bad"}">${p.fits ? "fits" : `${p.over} mm too big`}</span>${Math.min(...p.dims) < 20 ? ` · <span class="bad">a thin sliver: move or remove a cut</span>` : ""}${p.file ? ` · ${p.file}` : ""}</div>`).join("");
   $("#splitGo").disabled = !SPLIT.cuts.length;
+  $("#splitSend").hidden = SPLIT.saved !== SPLIT.for || !SPLIT.parts.some((p) => p.file);
+  pegFields();
 }
 $("#splitCuts").addEventListener("input", (e) => {
   const row = e.target.closest(".split-cut"); if (!row) return;
@@ -2430,15 +2439,42 @@ $("#splitSuggest").onclick = () => withBusy("Finding cuts that fit your printer"
 });
 $("#splitGo").onclick = () => withBusy("Splitting the model", async () => {
   const r = await api("/api/split", { cuts: SPLIT.cuts, open: true });
-  SPLIT.parts = r.parts; renderSplitParts(); drawSplitApart();
-  const warn = [...r.no_room.map((k) => `cut ${k} has no room for a peg`), ...r.too_thin.map((k) => `cut ${k} is too thin for a peg`)];
-  toast(`Saved ${r.parts.length} parts with ${r.pegs} ${r.pegs === 1 ? "peg" : "pegs"} in the scan's folder${warn.length ? ` (${warn.join(", ")})` : ""}. The folder is opening.`, !warn.length);
+  SPLIT.parts = r.parts; SPLIT.pins = r.pins_url; SPLIT.saved = SPLIT.for; renderSplitParts(); drawSplitApart();
+  const st = S.settings.peg_style, on = S.settings.pegs_on !== false;
+  const what = !on ? "" : st === "dowel" ? `, ${r.pins} dowel ${r.pins === 1 ? "pin" : "pins"} to print with them (${r.pins_file})`
+    : ` with ${r.pegs} ${st === "square" ? (r.pegs === 1 ? "square key" : "square keys") : (r.pegs === 1 ? "peg" : "pegs")}`;
+  const warn = on ? [...r.no_room.map((k) => `cut ${k} has no room for a peg`), ...r.too_thin.map((k) => `cut ${k} is too thin for a peg`)] : [];
+  if (r.joined) warn.push(`${r.joined} ${r.joined === 1 ? "sliver was" : "slivers were"} joined back onto the part beside ${r.joined === 1 ? "it" : "them"}`);
+  if (r.nudged_mm) warn.push(`the cuts moved ${Math.abs(r.nudged_mm)} mm so every part comes out closed`);
+  if (r.open_parts) warn.push(`${r.open_parts} ${r.open_parts === 1 ? "part isn't" : "parts aren't"} a closed solid: move that cut a little and split again`);
+  const pl = r.plates.length ? ` Laid out on ${r.plates.length} ${r.plates.length === 1 ? "plate" : "plates"} too (${r.plates.join(", ")}).` : "";
+  toast(`Saved ${r.parts.length} parts${what} in the scan's folder${warn.length ? ` (${warn.join("; ")})` : ""}.${pl} The folder is opening.`, !r.open_parts && !warn.some((w) => w.includes("peg")));
 });
+$("#splitSend").onclick = () => {
+  if (SPLIT.saved !== SPLIT.for) { toast("Press Split and save parts first, then send them."); return; }
+  if (!String(S.settings.gnomework_token || "").trim()) {
+    toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
+    showTab("settings"); return;
+  }
+  const tab = tabNow();
+  api("/api/build", { cuts: [], settings: S.settings, send: "parts" })
+    .then((j) => {
+      if (tab) { tab.job = j; tab.unseen = false; }
+      renderTabs(); pollBuilds();
+      toast(`Slicing the parts for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
+    })
+    .catch((e) => toast(e.message));
+};
+// peg settings greyed out while pegs are off
+function pegFields() {
+  const on = S.settings.pegs_on !== false;
+  $$("#pegFields input, #pegFields select").forEach((el) => { if (el.id !== "pegs_on") el.disabled = !on; });
+}
 $("#showPrinter").onchange = () => drawPrinter();
 
 function drawSizer() {
   const g = groups.sizer;
-  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; $("#splitSpread").value = 0; spoutReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
+  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; $("#splitSpread").value = 0; spoutReset(); airReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
   groups.base.visible = !!(S.step === "cut" && S.scan && curTab() === "scan" && !insViewOn());
   g.clear();
   g.visible = sizerOn();
@@ -2752,6 +2788,7 @@ function spoutDir() {
 function drawSpout() {
   const g = groups.spout; g.clear();
   g.visible = !!(S.scan && curTab() === "scan" && S.step === "cut");
+  groups.air.visible = g.visible;
   $("#spoutAdd").disabled = !SPOUT.at;
   if (!SPOUT.at || !g.visible) return;
   const d = Math.max(3, +$("#spoutD").value || 20), h = Math.max(2, +$("#spoutH").value || 30), sink = Math.max(d, 5);
@@ -2797,6 +2834,89 @@ $("#spoutAdd").onclick = () => {
     const info = await api("/api/prep", { op: "add_spout", value: { point: SPOUT.at.toArray(), dir: dir.toArray(), d, h } });
     spoutReset(); await showScan(info, true); drawSizer();
     toast(`Added a ${d} mm spout, ${h} mm tall. The shell will be left open where it comes out. Reset scan takes it off.`, true);
+  });
+};
+
+// ---- air vents and pour spouts: where air gets stuck, and spouts suggested to let it out
+var AIR = { sug: [], on: [], spouts: [], r: null }; // var: drawSizer may run before this line
+function airReset() { AIR.sug = []; AIR.on = []; AIR.spouts = []; AIR.r = null; groups.air.clear(); renderAir(); }
+// what's wrong with a spout, in words (empty when it's fine)
+function spoutTrouble(c, kind) {
+  const out = [];
+  if (c.up <= 0.05) out.push(`points ${c.up < -0.05 ? "down" : "sideways"} in the pour, so air can't get out through it`);
+  else if (!c.rises) out.push(kind === "pour" ? "doesn't reach above the rest of the pour"
+    : `is short of the pour line, so concrete comes out of it before the mold is full: plug it when it shows${c.need_h != null ? `, or make it ${Math.ceil(c.need_h)} mm to rise above the pour line` : ""}`);
+  if (c.blocked) out.push("runs into the model, so move it or turn it");
+  return out;
+}
+function renderAir() {
+  const r = AIR.r;
+  if (!r) { $("#airList").innerHTML = ""; $("#airAdd").hidden = true; return; }
+  const cm3 = (v) => v >= 1000 ? `${f1(v / 1000)} cm³` : `${v} mm³`;
+  const lines = [];
+  lines.push(r.pockets.length ? `<div>${r.pockets.length} air ${r.pockets.length === 1 ? "pocket" : "pockets"}, about ${cm3(r.air_mm3)} in all (red on the model).</div>`
+    : "<div class=\"ok\">No air gets stuck: every pocket has a way out.</div>");
+  if (r.pour_from === "base") lines.push(`<div class="muted">Pouring through the base: ${f1(r.open_area_mm2 / 100)} cm² open where it meets the floor.</div>`);
+  r.spouts.forEach((c, k) => {
+    const t = spoutTrouble(c, c.kind);
+    lines.push(`<div>${c.kind === "vent" ? "Vent" : "Spout"} ${k + 1} on the model (${c.d} mm): ${t.length ? `<span class="bad">${t.join("; ")}</span>` : "<span class=\"ok\">fine</span>"}</div>`);
+  });
+  AIR.sug.forEach((x, k) => {
+    const t = spoutTrouble(x.check, x.kind);
+    lines.push(`<label class="check"><input type="checkbox" data-air="${k}"${AIR.on[k] ? " checked" : ""}> ${x.kind === "pour" ? "Pour spout" : "Vent"} ${x.d} mm × ${Math.round(x.h)} mm: ${x.why}${t.length ? ` <span class="bad">(${t.join("; ")})</span>` : ""}</label>`);
+  });
+  $("#airList").innerHTML = lines.join("");
+  const n = AIR.on.filter(Boolean).length;
+  $("#airAdd").hidden = !AIR.sug.length;
+  $("#airAdd").disabled = !n;
+  $("#airAdd").textContent = n === 1 ? "Add 1 spout" : `Add ${n} spouts`;
+}
+function drawAir() {
+  // the suggested spouts as see-through ghosts: orange vents, green pour spouts; dim when unticked
+  groups.air.children.filter((m) => m.userData.ghost).forEach((m) => { m.geometry.dispose(); m.material.dispose(); groups.air.remove(m); });
+  AIR.sug.forEach((x, k) => {
+    const dir = new V3(...x.dir).normalize(), sink = Math.max(x.d, 5);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(x.d / 2, x.d / 2, x.h + sink, 32),
+      new THREE.MeshStandardMaterial({ color: x.kind === "pour" ? "#7fd89a" : "#f0a040", transparent: true, opacity: AIR.on[k] ? 0.8 : 0.25, roughness: 0.6, depthWrite: false }));
+    m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir);
+    m.position.copy(new V3(...x.point).add(dir.clone().multiplyScalar((x.h - sink) / 2)));
+    m.userData.ghost = true; m.renderOrder = 3;
+    groups.air.add(m);
+  });
+}
+async function findAir() {
+  const r = await api("/api/pour_check", { settings: S.settings });
+  AIR.r = r; AIR.sug = r.suggested; AIR.on = r.suggested.map(() => true);
+  groups.air.children.forEach((m) => { m.geometry.dispose(); m.material.dispose(); });
+  groups.air.clear();
+  if (r.air_url) {
+    const g = await loadSTL(r.air_url);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: "#e0453a", transparent: true, opacity: 0.85, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }));
+    m.renderOrder = 2; groups.air.add(m);
+  }
+  drawAir(); renderAir(); drawSpout();
+  return r;
+}
+$("#airFind").onclick = () => withBusy("Finding where air gets stuck", async () => {
+  const r = await findAir();
+  const nv = r.suggested.filter((x) => x.kind === "vent").length, np = r.suggested.length - nv;
+  toast(r.pockets.length || np ? `${r.pockets.length} air ${r.pockets.length === 1 ? "pocket" : "pockets"} (red).${nv ? ` ${nv} ${nv === 1 ? "vent" : "vents"} suggested.` : ""}${np ? " A pour spout is suggested too." : ""} Untick any you don't want, then Add spouts.`
+    : "No air gets stuck and the way in is fine: no spouts needed.", true);
+});
+$("#airList").addEventListener("change", (e) => {
+  const k = e.target.dataset.air; if (k == null) return;
+  AIR.on[+k] = e.target.checked; drawAir(); renderAir();
+});
+$("#airAdd").onclick = () => {
+  const pick = AIR.sug.filter((x, k) => AIR.on[k]);
+  if (!pick.length) return;
+  withBusy("Adding the spouts", async () => {
+    const info = await api("/api/prep", { op: "add_spouts", value: { spouts: pick.map((x) => ({ point: x.point, dir: x.dir, d: x.d, h: x.h, kind: x.kind })) } });
+    await showScan(info, true); drawSizer();
+    const r = await findAir(); // check again with them on
+    const left = r.pockets.length;
+    toast(`Added ${pick.length} ${pick.length === 1 ? "spout" : "spouts"}. The shell will be left open where each comes out.${left ? ` ${left} small ${left === 1 ? "pocket is" : "pockets are"} still red.` : " No air gets stuck now."} Reset scan takes them off.`, true);
   });
 };
 
@@ -3194,7 +3314,7 @@ async function startBuild(slicesOnly, send, checked) {
   const tab = tabNow(); // the tab this build belongs to, even if another is picked while the cuts are checked
   if (!slicesOnly && !checked) {
     const r = await api("/api/cut_check", { cuts }).catch(() => null);
-    if (r && r.risky && r.risky.length) { askRiskyCuts(r.risky, send); return; }
+    if (r && ((r.risky && r.risky.length) || (r.spouts && r.spouts.length))) { askRiskyCuts(r.risky || [], send, r.spouts || []); return; }
   }
   const plans = T.slicePlans || slicePlans(T);
   const pieces = T.pieces.map((P, i) => ({ id: P.id, ...pieceSpec(T, P), pull: T.pull[i].toArray(), order: T.order[i], slice: planJSON(plans[i]) }));
@@ -3207,13 +3327,18 @@ async function startBuild(slicesOnly, send, checked) {
     })
     .catch((e) => toast(e.message));
 }
-function askRiskyCuts(risky, send) {
+function askRiskyCuts(risky, send, spouts = []) {
   const name = (x) => `Cut ${cutIndex(x.id) + 1}`;
   const what = (x) => x.why === "flat" ? "runs right along a flat bit of the scan" : "only just catches the tip of a bump";
-  const movable = risky.filter((x) => x.move_mm != null && cutById(x.id));
-  $("#cutAskTitle").textContent = risky.length === 1 ? `${name(risky[0])} may leave a piece that isn't closed` : "Some cuts may leave pieces that aren't closed";
-  $("#cutAskText").textContent = risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
-    (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")).join(" ");
+  // one move per cut: a cut through a spout as well as risky moves for the first reason found
+  const byCut = new Map();
+  for (const x of [...risky, ...spouts]) if (x.move_mm != null && cutById(x.id) && !byCut.has(x.id)) byCut.set(x.id, x);
+  const movable = [...byCut.values()];
+  $("#cutAskTitle").textContent = !risky.length ? (spouts.length === 1 ? `${name(spouts[0])} runs through a spout` : "Some cuts run through spouts")
+    : risky.length === 1 && !spouts.length ? `${name(risky[0])} may leave a piece that isn't closed` : "Some cuts may leave pieces that aren't closed";
+  $("#cutAskText").textContent = [...risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
+    (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")),
+  ...spouts.map((x) => `${name(x)} runs through ${x.kind === "vent" ? "a vent" : "the pour spout"}, so its opening would be split between two pieces. Moving it ${f1(Math.abs(x.move_mm))} mm clears it.`)].join(" ");
   $("#cutAskYes").hidden = !movable.length;
   $("#cutAskYes").textContent = movable.length === 1 ? `Move it ${f1(Math.abs(movable[0].move_mm))} mm and build` : "Move them and build";
   $("#cutAsk").hidden = false; (movable.length ? $("#cutAskYes") : $("#cutAskNo")).focus();
@@ -3582,7 +3707,7 @@ async function unstashTab(t, info) {
   if (u && !fresh) { camera.position.fromArray(u.cam[0]); orbit.target.fromArray(u.cam[1]); orbit.update(); }
   else if (kept && S.show === "plates") framePlates();
   else viewFrom("fit");
-  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "shell" ? "shell" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
+  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "shell" ? "shell" : t.job.send === "parts" ? "parts" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
   t.unseen = false;
 }
 // A scan's last build, kept in its folder, comes back when the scan is opened again.
@@ -3755,9 +3880,9 @@ function buildBar() {
   const on = st === "running" || st === "queued";
   $("#buildBar").hidden = !on;
   if (!on) return;
-  const what = j.send === "shell" ? "shell for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
+  const what = j.send === "shell" ? "shell for the printers" : j.send === "parts" ? "parts for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
   $("#buildBar").classList.toggle("queued", st === "queued");
-  $("#bbTitle").textContent = st === "running" ? (j.send === "shell" ? "Sending the shell to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
+  $("#bbTitle").textContent = st === "running" ? (j.send === "shell" ? "Sending the shell to the printers…" : j.send === "parts" ? "Sending the parts to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
     `Waiting to build the ${what}: ${j.place === 1 ? "1 build" : `${j.place} builds`} ahead`;
   $("#bbSub").textContent = st === "running" ? (j.progress || "") + " · you can keep working, or open another tab" : "It starts by itself when the one before it is done.";
   $("#bbStop").textContent = st === "running" ? "Stop" : "Take it out";
@@ -3788,7 +3913,7 @@ async function pollBuilds() {
 async function buildFinished(t) {
   const j = t.job, here = t.key === TABS.active && S.scan && S.scan.name === t.name && !busyNow();
   if (j.state === "failed") {
-    if (j.send) { toast(`${t.name}: the ${j.send === "shell" ? "shell wasn't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
+    if (j.send) { toast(`${t.name}: the ${j.send === "shell" ? "shell wasn't" : j.send === "parts" ? "parts weren't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
     if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build didn't finish. ${j.error}`); }
     return;
   }
@@ -3799,7 +3924,7 @@ async function buildFinished(t) {
 // what Send test slices did, in words
 function sentText(name, r) {
   if (!r) return `${name}: it was sent.`;
-  if (r.kind === "shell") return shellSentText(name, r);
+  if (r.kind === "shell" || r.kind === "parts") return shellSentText(name, r);
   const sizes = "for " + r.sizes.map((x) => `${x}`).join(" and ") + " mm tall";
   const n = r.prints.length;
   const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they didn't fit on one plate)` : `${r.printer}'s queue`;
@@ -3814,7 +3939,7 @@ function shellSentText(name, r) {
   const n = r.prints.length;
   const where = r.prints.map((p) => `${n > 1 ? `plate ${p.plate} → ` : ""}${p.printer}${p.ready ? " (free now)" : p.ahead ? ` (behind ${p.ahead})` : ""}`).join(", ");
   const probs = r.prints.filter((p) => p.problem).map((p) => `${p.printer}: ${p.problem}`).join(" ");
-  return `${name}: the shell is in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
+  return `${name}: the ${r.kind === "parts" ? "parts are" : "shell is"} in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
     `Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear.${probs ? " GnomeWork says: " + probs : ""}`;
 }
 // Send shell to printers: the last build's plates, sliced and queued in the background
