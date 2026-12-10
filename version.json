@@ -1,4 +1,4 @@
 {
   "version": "0.17.18",
-  "notes": "- The Scan panel shows how much concrete the mold takes: the model with its spouts and webs, with a rough weight (about 2.3 kg per liter). Pick liters, cm³, US gallons, US quarts, cubic inches or cubic feet next to it. Small amounts drop to mL, quarts or cups. It shows once the scan is closed."
+  "notes": "- The Scan panel shows how much concrete the mold takes: the model with its spouts and webs, with a rough weight (about 2.3 kg per liter). Pick liters, cm³, US gallons, US quarts, cubic inches or cubic feet next to it. Small amounts drop to mL, quarts or cups. It shows once the scan is closed.\n- The pour spout you place by hand and the one Find air traps suggests now use the same size. Diameter and Height at the top of the Pour spout panel are the same setting as Pour spout diameter and height further down, so changing either one changes both."
 }

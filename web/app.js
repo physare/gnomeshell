@@ -1669,6 +1669,10 @@ function fillSettings() {
     if (el.type === "checkbox") el.checked = !!S.settings[el.id]; else el.value = "pct" in el.dataset ? Math.round(S.settings[el.id] * 100) : S.settings[el.id];
   });
   $("#pair_gap_mm").disabled = !S.settings.channel_pairs;
+  // one pour spout size: the spout you place by hand is the one Find air traps suggests
+  if (S.settings.pour_d_mm != null) $("#spoutD").value = S.settings.pour_d_mm;
+  if (S.settings.pour_h_mm != null) $("#spoutH").value = S.settings.pour_h_mm;
+  if (typeof SPOUT === "object" && SPOUT) drawSpout();
   $("#maskLipFields").hidden = !S.settings.mask_lip;
   pegFields();
   $$("#sliceStyle button").forEach((b) => b.classList.toggle("on", b.dataset.style === S.settings.test_slice_style));
@@ -2862,6 +2866,13 @@ $("#spoutTop").onclick = () => {
 };
 $$("#spoutDir button").forEach((b) => b.onclick = () => { $$("#spoutDir button").forEach((x) => x.classList.toggle("on", x === b)); drawSpout(); });
 ["spoutD", "spoutH"].forEach((id) => $("#" + id).addEventListener("input", drawSpout));
+// and back: the hand-placed spout's size is the Pour spout diameter and height below
+[["spoutD", "pour_d_mm"], ["spoutH", "pour_h_mm"]].forEach(([a, b]) => $("#" + a).addEventListener("change", () => {
+  const v = $("#" + a).value;
+  if (v === "" || $("#" + b).value === v) return;
+  $("#" + b).value = v;
+  $("#" + b).dispatchEvent(new Event("change"));
+}));
 $("#spoutAdd").onclick = () => {
   if (!SPOUT.at) return;
   const d = +$("#spoutD").value, h = +$("#spoutH").value, dir = spoutDir();
