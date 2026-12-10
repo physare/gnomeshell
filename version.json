@@ -1,4 +1,4 @@
 {
-  "version": "0.17.15",
-  "notes": "- Gap webs on a scaled-up model no longer leave a hole at the top. On a bigger model (like a statue scaled to 600 mm), the web stopped short of the air that runs up behind the front leg to the crotch, so you could see through a slot there from the side. How far the web follows that air now grows with the size of the gap."
+  "version": "0.17.16",
+  "notes": "- A gap web's edge where it meets the base and the feet is smooth now, without the jagged teeth. The edge used to be set inside the model cell by cell on its own, so neighbouring bits could sit far apart in depth (on the football player up to 79 mm). Now the edge slides along inside the model to line up with the web around it, and a bit that would only stick out as a spike is left off. The web still seals the gap all round."
 }

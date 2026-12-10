@@ -17,6 +17,9 @@ import split as sp
 
 EZ = np.array((0.0, 0.0, 1.0))
 MARGIN = 3.0  # how far the web reaches into the model all round, so it joins
+EDGE_PASSES = 4  # rounds of letting the web's edge settle smoothly inside the model
+EDGE_STEPS = 60  # smoothing steps along the edge in each round
+EDGE_SPIKE_MM = 6.0  # an edge cell this far off the cells round it is left out
 FILL_MM = 60.0  # how far past the see-through part the web may spread to meet the model at its own depth
 FILL_LEAK_MM = 8.0  # how far it spreads when the air at its depth isn't closed in
 FILL_GAP_MM = 40.0  # both are for a gap about this wide (square root of its area), and grow with a bigger one
@@ -376,44 +379,55 @@ def _spans(tree, view, j, i):
     return spans
 
 
-def _edge_depths(view, band, depth, tree, thick):
-    """Where the web meets the model in each cell of the band round it: at the
-    web's own depth where the model is there, otherwise bent to the stretch of
-    model nearest that depth (a leg that runs in front of or behind the web),
-    well inside it. NaN where the line misses the model."""
-    z = np.full(band.shape, np.nan)
+def _edge_room(view, band, tree, thick):
+    """Where the web may go in each cell of the band round it: the depths
+    inside each stretch of model along the line (thick/2 in from its
+    surfaces), as {(j, i): [(near, far), ...]}. Cells whose line misses the
+    model are left out."""
+    room = {}
     for j, i in zip(*np.nonzero(band)):
-        best = None
+        r = []
         for lo, hi in _spans(tree, view, j, i):
             if hi - lo <= thick:
-                t = (lo + hi) / 2
+                r.append(((lo + hi) / 2, (lo + hi) / 2))
             else:
-                t = min(max(depth, lo + thick / 2), hi - thick / 2)
-            if best is None or abs(t - depth) < abs(best - depth):
-                best = t
-        if best is not None:
-            z[j, i] = best
-    return z
+                r.append((lo + thick / 2, hi - thick / 2))
+        if r:
+            room[(int(j), int(i))] = r
+    return room
 
 
-def _membrane(mask, fixed, z0, depth, iters=600):
+def _nbrs(a):
+    """Sum of each cell's four neighbours."""
+    s = np.zeros_like(a)
+    s[1:] += a[:-1]
+    s[:-1] += a[1:]
+    s[:, 1:] += a[:, :-1]
+    s[:, :-1] += a[:, 1:]
+    return s
+
+
+def _membrane(mask, fixed, z0, depth, iters=600, warm=False):
     """Depth in every cell of mask: the fixed cells keep theirs, the rest are
     filled in smoothly between them (a soap film stretched across the gap), so
     the web meets the model all round without a hole or a step."""
+    ys, xs = np.nonzero(mask)
+    if not len(ys):
+        return np.array(z0, float) if warm else np.where(fixed, z0, depth).astype(float)
+    j0, j1, i0, i1 = max(0, ys.min() - 1), ys.max() + 2, max(0, xs.min() - 1), xs.max() + 2
+    out = (np.array(z0, float) if warm else np.where(fixed, z0, depth)).astype(float)
+    win = (slice(j0, j1), slice(i0, i1))
+    out[win] = _film(mask[win], fixed[win], np.asarray(z0, float)[win], depth, iters, warm)
+    return out
+
+
+def _film(mask, fixed, z0, depth, iters, warm):
     free = mask & ~fixed
-    z = np.where(fixed, z0, depth).astype(float)
+    z = (np.array(z0, float) if warm else np.where(fixed, z0, depth)).astype(float)
     if not free.any():
         return z
     m = mask.astype(float)
-
-    def nbrs(a):
-        s = np.zeros_like(a)
-        s[1:] += a[:-1]
-        s[:-1] += a[1:]
-        s[:, 1:] += a[:, :-1]
-        s[:, :-1] += a[:, 1:]
-        return s
-
+    nbrs = _nbrs
     deg = nbrs(m)
 
     def A(x):  # the graph Laplacian of the free cells (fixed and outside cells as zero)
@@ -469,13 +483,57 @@ def web_solid(latex_obj, point, az, tilt, thick=1.0, name="ms_tmp_web"):
     m = max(1, int(round(MARGIN / cell)))
     reg = _web_area(view, hole, depth, tree)
     band = _grow(reg, m) & ~reg & view.solid
-    edge = _edge_depths(view, band, depth, tree, thick)
-    area = reg | np.isfinite(edge)
+    room = _edge_room(view, band, tree, thick)
+    area = reg.copy()
+    for j, i in room:
+        area[j, i] = True
     mask = _grow(area, 1)
     mask = ~_grow(~mask, 1)  # close small notches
     mask = _clean(mask & _grow(area, 1))
-    fixed = mask & np.isfinite(edge)
-    zc = _membrane(mask, fixed, np.nan_to_num(edge), depth)
+    # the edge is held inside the model, and the rest filled in smoothly
+    # between (a soap film). Each edge cell starts at the web's own depth (or
+    # the model nearest it), then is let slide along its line, anywhere
+    # inside the model, toward the cells round it: so the edge follows the
+    # model smoothly instead of jumping from cell to cell
+    held = np.array([(j, i) for j, i in room if mask[j, i]], int).reshape(-1, 2)
+    K = max((len(room[(j, i)]) for j, i in held), default=1)
+    lo = np.full((len(held), K), np.nan)
+    hi = np.full((len(held), K), np.nan)
+    for n, (j, i) in enumerate(held):
+        for k, (a_, b_) in enumerate(room[(j, i)]):
+            lo[n, k], hi[n, k] = a_, b_
+
+    def into(z):
+        t = np.clip(z[:, None], lo, hi)
+        d = np.where(np.isnan(t), np.inf, np.abs(t - z[:, None]))
+        return t[np.arange(len(z)), np.argmin(d, 1)]
+
+    fixed = np.zeros_like(mask)
+    hj, hi_ = held[:, 0], held[:, 1]
+    fixed[hj, hi_] = True
+    vals = np.zeros(mask.shape)
+    vals[hj, hi_] = into(np.full(len(held), depth))
+    zc = _membrane(mask, fixed, vals, depth)
+    ys, xs = np.nonzero(mask)
+    j0, i0 = max(0, ys.min() - 1), max(0, xs.min() - 1)
+    win = (slice(j0, ys.max() + 2), slice(i0, xs.max() + 2))
+    m_ = mask[win].astype(float)
+    deg = np.maximum(_nbrs(m_), 1)
+    for _ in range(EDGE_PASSES):
+        zw = zc[win]
+        for _ in range(EDGE_STEPS):
+            avg = _nbrs(zw * m_) / deg
+            zw[hj - j0, hi_ - i0] = into(avg[hj - j0, hi_ - i0])
+        zc = _membrane(mask, fixed, zc, depth, warm=True)
+    # an edge cell whose line only catches the model far off from where the
+    # web is round it (a toe's tip, the far side of the base) would stick out
+    # as a spike: leave it out, the cells round it hold the web in the model
+    avg = _nbrs(zc[win] * m_) / deg
+    far = np.abs(zc[hj, hi_] - avg[hj - j0, hi_ - i0]) > max(EDGE_SPIKE_MM, 4 * cell)
+    if far.any():
+        mask[hj[far], hi_[far]] = False
+        fixed[hj[far], hi_[far]] = False
+        zc = _membrane(mask, fixed, zc, depth, warm=True)
     H, W = mask.shape
     ys, xs = np.nonzero(mask)
     # one vertex per used grid corner, on each face of the sheet, at the depth
