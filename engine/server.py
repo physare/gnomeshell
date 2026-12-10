@@ -51,7 +51,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.16"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.17"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1491,7 +1491,14 @@ def _scan_hist(op):
         raise RuntimeError("There's no scan change to " + op + ".")
     latex = _latex()
     STATE.setdefault(dst, []).append(_scan_snap(latex))
-    co, tris, spouts = STATE[src].pop()
+    co, tris = _scan_put(latex, STATE[src].pop())
+    ms._write_stl(os.path.join(STATE["folder"], "prepared.stl"), co, tris)
+    return _scan_info(latex)
+
+
+def _scan_put(latex, snap):
+    """Put a snapshot from _scan_snap back on the scan. Returns (co, tris)."""
+    co, tris, spouts = snap
     me = bpy.data.meshes.new("LATEX")
     me.from_pydata(co.tolist(), [], tris.tolist())
     me.update()
@@ -1504,8 +1511,7 @@ def _scan_hist(op):
         _set_spouts(latex, json.loads(spouts or "[]"))
     except (TypeError, ValueError):
         _set_spouts(latex, [])
-    ms._write_stl(os.path.join(STATE["folder"], "prepared.stl"), co, tris)
-    return _scan_info(latex)
+    return co, tris
 
 
 def _scan_push(snap):
@@ -1578,9 +1584,15 @@ def job_prep(op, value=None):
         rec["kind"] = "vent" if v.get("kind") == "vent" else "pour"
         _set_spouts(latex, _spouts(latex) + [rec])
     elif op == "add_spouts":
-        for k, v in enumerate((value or {}).get("spouts") or [], 1):
+        todo = (value or {}).get("spouts") or []
+        for k, v in enumerate(todo, 1):
             progress(f"Joining spout {k} onto the model")
-            obj, rec = ms.add_spout(latex, v["point"], v.get("dir") or (0, 0, 1), float(v.get("d", 6)), float(v.get("h", 20)))
+            try:
+                obj, rec = ms.add_spout(latex, v["point"], v.get("dir") or (0, 0, 1), float(v.get("d", 6)), float(v.get("h", 20)))
+            except RuntimeError as e:
+                _scan_put(latex, snap)  # all or none: not the ones before it, left on but never saved
+                what = "The pour spout" if v.get("kind") != "vent" else f"Vent {sum(1 for x in todo[:k] if x.get('kind') == 'vent')}"
+                raise RuntimeError(f"{what} didn't join the model, so none were added. Untick it and add the rest. ({e})")
             old = latex.data
             latex.data = obj.data
             ms._remove(obj)
@@ -1591,7 +1603,11 @@ def job_prep(op, value=None):
     elif op == "add_webs":
         for k, (w, t) in enumerate(_web_list((value or {}).get("webs")), 1):
             progress(f"Joining gap web {k} onto the model")
-            obj, _ = gapweb.add_web(latex, w["point"], float(w["az"]), float(w["tilt"]), t)
+            try:
+                obj, _ = gapweb.add_web(latex, w["point"], float(w["az"]), float(w["tilt"]), t)
+            except RuntimeError as e:
+                _scan_put(latex, snap)  # all or none
+                raise RuntimeError(f"Web {k}: {e} None were added.")
             old = latex.data
             latex.data = obj.data
             ms._remove(obj)
