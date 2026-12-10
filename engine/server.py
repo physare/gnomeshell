@@ -51,7 +51,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.17"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.17.18"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1360,6 +1360,8 @@ def _scan_info(latex):
         "triangles": len(latex.data.polygons),
         "watertight": open_edges == 0,
         "open_edges": open_edges,
+        # what it holds, spouts and webs included: the concrete it takes (only when it's closed)
+        "volume_mm3": round(ms._volume(latex)) if open_edges == 0 else None,
         "center": [float(x) for x in (co.min(0) + co.max(0)) / 2],
         "size": [round(float(x), 3) for x in latex.dimensions],
         "loaded_dims": (_read_json(os.path.join(STATE["folder"], "prep.json"), {}) or {}).get("loaded_dims"),

@@ -403,6 +403,17 @@
                 <button type="button" class="btn" data-keepbox title="Set a box round the latex mold: everything outside it (a bench, a table, the floor) is cut away and the cut closed flat. Ctrl+Z puts it back. (K)">Keep box</button>
               </div>
               <p class="muted small" id="scanHealth"></p>
+              <div class="fill-row" id="fillRow" hidden>
+                <span title="What the mold holds: the model with its spouts and webs. Concrete weighed at about 2.3 kg per liter (144 lb per cubic foot); a mix with sand or light aggregate weighs less.">Concrete to fill: <b class="mono" id="fillVol"></b> <span class="muted" id="fillKg"></span></span>
+                <select id="volUnit" aria-label="Volume units" data-raw>
+                  <option value="l">liters</option>
+                  <option value="cm3">cm³</option>
+                  <option value="usgal">US gallons</option>
+                  <option value="qt">US quarts</option>
+                  <option value="in3">cubic inches</option>
+                  <option value="ft3">cubic feet</option>
+                </select>
+              </div>
             
             </div>
           </details>

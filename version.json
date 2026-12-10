@@ -1,4 +1,4 @@
 {
-  "version": "0.17.17",
-  "notes": "- Vents join a big model. Add spouts said a vent \"didn't join the model cleanly\" when it had: the check wanted the model to grow by a ten-thousandth, and a 6 mm vent on a 600 mm statue adds less than that. Now a spout only has to add a tenth of its own volume.\n- If a spout or gap web does fail to join, none from that batch are added and the model is left as it was. Before, the ones joined before it stayed on the model without being saved, so a pour spout could vanish later."
+  "version": "0.17.18",
+  "notes": "- The Scan panel shows how much concrete the mold takes: the model with its spouts and webs, with a rough weight (about 2.3 kg per liter). Pick liters, cm³, US gallons, US quarts, cubic inches or cubic feet next to it. Small amounts drop to mL, quarts or cups. It shows once the scan is closed.\n- The pour spout you place by hand and the one Find air traps suggests now use the same size. Diameter and Height at the top of the Pour spout panel are the same setting as Pour spout diameter and height further down, so changing either one changes both."
 }
