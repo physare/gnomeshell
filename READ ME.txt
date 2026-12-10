@@ -185,6 +185,23 @@ USE
          where it goes) or At the top. It shows in green; Add spout joins it
          onto the model. The shell is left open where the spout comes out,
          so you can pour through it. Reset scan takes it off.
+         Air vents and where to pour (same panel): Find air traps turns the
+         model the way it's poured (Pour from: the base, upside down, or a
+         spout on top) and shows in red where air gets stuck, like under a
+         fist that hangs down. It suggests a vent (Vent diameter, 6 mm, and
+         Vent height) at the top of each pocket bigger than Smallest pocket
+         to vent, going as straight up in the pour as it can without
+         running into the model, and a pour spout when the base is too
+         small to pour into (smaller than a Pour spout diameter circle) or
+         when pouring from the top. They show as ghosts, orange vents and
+         green pour spouts: untick any you don't want, then Add spouts. It
+         checks again with them on, and checks every spout on the model:
+         one pointing down or sideways in the pour, one that runs into the
+         model, and a vent short of the pour line (concrete comes out of it
+         before the mold is full, so plug it when it shows, or tick Vents
+         rise above the pour line to make them long enough). Before a
+         build, a cut that runs through a spout is flagged with how far to
+         move it, the same way a risky cut is.
        - Seam card (Scan tab): a thin card (0.56 mm) that stands straight
          out from the model, its inner edge shaped to sit against it, from
          the bottom up. Latex over it to get a flap that opens so the skin

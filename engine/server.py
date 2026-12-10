@@ -35,6 +35,7 @@ from mathutils import Matrix, Vector  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import insert as ins  # noqa: E402
 import split as sp  # noqa: E402
+import pour  # noqa: E402
 import web as gapweb  # noqa: E402
 import seam  # noqa: E402
 import photoscan  # noqa: E402
@@ -85,6 +86,13 @@ DEFAULT_SETTINGS = {
     "pegs_on": True,
     "peg_count": 1,
     "peg_style": "round",
+    "pour_from": "base",
+    "vent_d_mm": 6.0,
+    "vent_h_mm": 20.0,
+    "vent_min_mm3": 100.0,
+    "vent_rise": False,
+    "pour_d_mm": 20.0,
+    "pour_h_mm": 30.0,
     "split_big_pieces": True,
     "seam_t_mm": 0.56,
     "seam_w_mm": 50.0,
@@ -137,6 +145,11 @@ LIMITS = {
     "peg_len_mm": ("Peg length", 3, 60, False),
     "peg_clear_mm": ("Peg clearance", 0, 2, False),
     "peg_count": ("Pegs per cut", 1, 3, True),
+    "vent_d_mm": ("Vent diameter", 3, 30, False),
+    "vent_h_mm": ("Vent height", 3, 200, False),
+    "vent_min_mm3": ("Smallest air pocket to vent", 1, 100000, False),
+    "pour_d_mm": ("Pour spout diameter", 5, 100, False),
+    "pour_h_mm": ("Pour spout height", 5, 200, False),
     "seam_t_mm": ("Seam card thickness", 0.1, 5, False),
     "mask_t_mm": ("Paint mask thickness", 0.4, 10, False),
     "mask_gap_mm": ("Paint mask gap", -10, 5, False),
@@ -199,6 +212,8 @@ def check_settings(s):
         problems.append("Shell style must be Box or Contour.")
     if str(s.get("peg_style", "round")) not in sp.PEG_STYLES:
         problems.append("Peg style must be Round, Square key or Dowel pins.")
+    if str(s.get("pour_from", "base")) not in ("base", "top"):
+        problems.append("Pour from must be the base or the top.")
     if str(s.get("shell_printer", "A2L")) not in SHELL_PRINTERS:
         problems.append("Shell printer must be an A2L or an A1.")
     if str(s.get("shell_nozzle", "0.4")) not in SHELL_NOZZLES:
@@ -222,6 +237,8 @@ def load_settings():
             s[k] = DEFAULT_SETTINGS[k]
     if str(s.get("peg_style")) not in sp.PEG_STYLES:
         s["peg_style"] = DEFAULT_SETTINGS["peg_style"]
+    if str(s.get("pour_from")) not in ("base", "top"):
+        s["pour_from"] = DEFAULT_SETTINGS["pour_from"]
     if s.get("test_slice_mm") == 0.4:  # the old default (2 layers at 0.2 mm): test slices are 2 at 0.28 mm now
         s["test_slice_mm"] = DEFAULT_SETTINGS["test_slice_mm"]
     for k in ("gnomework_url", "gnomework_token", "bambu_path", "print_filament"):
@@ -1558,7 +1575,19 @@ def job_prep(op, value=None):
         ms._remove(obj)
         if old.users == 0:
             bpy.data.meshes.remove(old)
+        rec["kind"] = "vent" if v.get("kind") == "vent" else "pour"
         _set_spouts(latex, _spouts(latex) + [rec])
+    elif op == "add_spouts":
+        for k, v in enumerate((value or {}).get("spouts") or [], 1):
+            progress(f"Joining spout {k} onto the model")
+            obj, rec = ms.add_spout(latex, v["point"], v.get("dir") or (0, 0, 1), float(v.get("d", 6)), float(v.get("h", 20)))
+            old = latex.data
+            latex.data = obj.data
+            ms._remove(obj)
+            if old.users == 0:
+                bpy.data.meshes.remove(old)
+            rec["kind"] = "vent" if v.get("kind") == "vent" else "pour"
+            _set_spouts(latex, _spouts(latex) + [rec])
     elif op == "add_webs":
         for k, (w, t) in enumerate(_web_list((value or {}).get("webs")), 1):
             progress(f"Joining gap web {k} onto the model")
@@ -1916,6 +1945,40 @@ def job_spout_preview(v):
     return {"url": f"/api/preview/SPOUT.stl?rev={STATE['spout_rev']}"}
 
 
+def job_pour_check(settings=None):
+    """Where air gets stuck in the pour, and the spouts that would fix it:
+    a vent at the top of each air pocket, a pour spout when there's no good
+    way in, and a check of every spout already on the model (does it point
+    up, does its end clear the pour line, does it run into the model)."""
+    latex = _latex()
+    s = load_settings()
+    s.update({k: v for k, v in (settings or {}).items() if k in DEFAULT_SETTINGS})
+    progress("Finding where air gets stuck")
+    co, tris = ms._world_tris(latex)
+    tris = np.asarray(tris)
+    have = _spouts(latex)
+    pour_from = str(s.get("pour_from", "base"))
+    vmin = float(s["vent_min_mm3"])
+    sug, info = pour.suggest(co, tris, have, pour_from, float(s["vent_d_mm"]), float(s["vent_h_mm"]), vmin,
+                             float(s["pour_d_mm"]), float(s["pour_h_mm"]), bool(s.get("vent_rise")))
+    # the map: every pocket big enough to matter (a fifth of what gets a vent, and more than a couple of cells)
+    small = max(2.5 * info["cell"] ** 3, 0.2 * vmin)
+    show = [k for k, p in enumerate(info["pockets"]) if p["volume"] >= small]
+    tco, ttris = pour.trap_surface(co, tris, info, show)
+    STATE["air_rev"] = STATE.get("air_rev", 0) + 1
+    url = None
+    if len(ttris):
+        ms._write_stl(os.path.join(PREVIEW_DIR, "AIR.stl"), tco, ttris)
+        url = f"/api/preview/AIR.stl?rev={STATE['air_rev']}"
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons([tuple(x) for x in co], [tuple(t) for t in tris])
+    checks = [dict(pour.spout_check(x, co, tris, have, pour_from, tree), kind=x.get("kind", "pour"), d=x.get("d"), h=x.get("h"))
+              for x in have]
+    pockets = [{"top": info["pockets"][k]["top"], "volume": round(info["pockets"][k]["volume"])} for k in show]
+    return {"suggested": sug, "pockets": pockets, "air_url": url, "air_mm3": round(sum(p["volume"] for p in pockets)),
+            "open_area_mm2": round(info["open_area"]), "pour_from": pour_from, "spouts": checks, "cell": round(info["cell"], 2)}
+
+
 def job_split_plan(cuts=None, suggest=False):
     """How the model sits in the printer, and the parts these cuts (or the
     suggested ones) would make."""
@@ -1948,7 +2011,7 @@ def job_cut_check(cuts):
         got = sp.graze_check(co, tris, c["point"], c["normal"], c.get("scope") or [])
         if got:
             risky[key] = dict(got, id=key, normal=[float(x) for x in c["normal"]])
-    return {"risky": list(risky.values())}
+    return {"risky": list(risky.values()), "spouts": pour.cut_through_spouts(cuts, _spouts(latex))}
 
 
 SPLIT_PARTS = "split parts"  # the last Split and save parts, kept for Send parts to printers
@@ -2508,6 +2571,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_seam_suggest))
             if p == "/api/seam_save":
                 return self._send(200, self._busy(job_seam_save, data.get("cards") or [], bool(data.get("open"))))
+            if p == "/api/pour_check":
+                return self._send(200, self._busy(job_pour_check, data.get("settings")))
             if p == "/api/spout":
                 return self._send(200, self._busy(job_spout_preview, data))
             if p == "/api/split_plan":

@@ -80,7 +80,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -1851,6 +1851,7 @@ $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") sav
 
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
+  if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   $("#fileName").textContent = info.file || info.name;
   $("#fileMeta").textContent = `${info.dims.join(" × ")} mm · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
   $("#fileMeta").classList.toggle("bad", !info.watertight);
@@ -2473,7 +2474,7 @@ $("#showPrinter").onchange = () => drawPrinter();
 
 function drawSizer() {
   const g = groups.sizer;
-  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; $("#splitSpread").value = 0; spoutReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
+  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; $("#splitSpread").value = 0; spoutReset(); airReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
   groups.base.visible = !!(S.step === "cut" && S.scan && curTab() === "scan" && !insViewOn());
   g.clear();
   g.visible = sizerOn();
@@ -2787,6 +2788,7 @@ function spoutDir() {
 function drawSpout() {
   const g = groups.spout; g.clear();
   g.visible = !!(S.scan && curTab() === "scan" && S.step === "cut");
+  groups.air.visible = g.visible;
   $("#spoutAdd").disabled = !SPOUT.at;
   if (!SPOUT.at || !g.visible) return;
   const d = Math.max(3, +$("#spoutD").value || 20), h = Math.max(2, +$("#spoutH").value || 30), sink = Math.max(d, 5);
@@ -2832,6 +2834,89 @@ $("#spoutAdd").onclick = () => {
     const info = await api("/api/prep", { op: "add_spout", value: { point: SPOUT.at.toArray(), dir: dir.toArray(), d, h } });
     spoutReset(); await showScan(info, true); drawSizer();
     toast(`Added a ${d} mm spout, ${h} mm tall. The shell will be left open where it comes out. Reset scan takes it off.`, true);
+  });
+};
+
+// ---- air vents and pour spouts: where air gets stuck, and spouts suggested to let it out
+var AIR = { sug: [], on: [], spouts: [], r: null }; // var: drawSizer may run before this line
+function airReset() { AIR.sug = []; AIR.on = []; AIR.spouts = []; AIR.r = null; groups.air.clear(); renderAir(); }
+// what's wrong with a spout, in words (empty when it's fine)
+function spoutTrouble(c, kind) {
+  const out = [];
+  if (c.up <= 0.05) out.push(`points ${c.up < -0.05 ? "down" : "sideways"} in the pour, so air can't get out through it`);
+  else if (!c.rises) out.push(kind === "pour" ? "doesn't reach above the rest of the pour"
+    : `is short of the pour line, so concrete comes out of it before the mold is full: plug it when it shows${c.need_h != null ? `, or make it ${Math.ceil(c.need_h)} mm to rise above the pour line` : ""}`);
+  if (c.blocked) out.push("runs into the model, so move it or turn it");
+  return out;
+}
+function renderAir() {
+  const r = AIR.r;
+  if (!r) { $("#airList").innerHTML = ""; $("#airAdd").hidden = true; return; }
+  const cm3 = (v) => v >= 1000 ? `${f1(v / 1000)} cm³` : `${v} mm³`;
+  const lines = [];
+  lines.push(r.pockets.length ? `<div>${r.pockets.length} air ${r.pockets.length === 1 ? "pocket" : "pockets"}, about ${cm3(r.air_mm3)} in all (red on the model).</div>`
+    : "<div class=\"ok\">No air gets stuck: every pocket has a way out.</div>");
+  if (r.pour_from === "base") lines.push(`<div class="muted">Pouring through the base: ${f1(r.open_area_mm2 / 100)} cm² open where it meets the floor.</div>`);
+  r.spouts.forEach((c, k) => {
+    const t = spoutTrouble(c, c.kind);
+    lines.push(`<div>${c.kind === "vent" ? "Vent" : "Spout"} ${k + 1} on the model (${c.d} mm): ${t.length ? `<span class="bad">${t.join("; ")}</span>` : "<span class=\"ok\">fine</span>"}</div>`);
+  });
+  AIR.sug.forEach((x, k) => {
+    const t = spoutTrouble(x.check, x.kind);
+    lines.push(`<label class="check"><input type="checkbox" data-air="${k}"${AIR.on[k] ? " checked" : ""}> ${x.kind === "pour" ? "Pour spout" : "Vent"} ${x.d} mm × ${Math.round(x.h)} mm: ${x.why}${t.length ? ` <span class="bad">(${t.join("; ")})</span>` : ""}</label>`);
+  });
+  $("#airList").innerHTML = lines.join("");
+  const n = AIR.on.filter(Boolean).length;
+  $("#airAdd").hidden = !AIR.sug.length;
+  $("#airAdd").disabled = !n;
+  $("#airAdd").textContent = n === 1 ? "Add 1 spout" : `Add ${n} spouts`;
+}
+function drawAir() {
+  // the suggested spouts as see-through ghosts: orange vents, green pour spouts; dim when unticked
+  groups.air.children.filter((m) => m.userData.ghost).forEach((m) => { m.geometry.dispose(); m.material.dispose(); groups.air.remove(m); });
+  AIR.sug.forEach((x, k) => {
+    const dir = new V3(...x.dir).normalize(), sink = Math.max(x.d, 5);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(x.d / 2, x.d / 2, x.h + sink, 32),
+      new THREE.MeshStandardMaterial({ color: x.kind === "pour" ? "#7fd89a" : "#f0a040", transparent: true, opacity: AIR.on[k] ? 0.8 : 0.25, roughness: 0.6, depthWrite: false }));
+    m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir);
+    m.position.copy(new V3(...x.point).add(dir.clone().multiplyScalar((x.h - sink) / 2)));
+    m.userData.ghost = true; m.renderOrder = 3;
+    groups.air.add(m);
+  });
+}
+async function findAir() {
+  const r = await api("/api/pour_check", { settings: S.settings });
+  AIR.r = r; AIR.sug = r.suggested; AIR.on = r.suggested.map(() => true);
+  groups.air.children.forEach((m) => { m.geometry.dispose(); m.material.dispose(); });
+  groups.air.clear();
+  if (r.air_url) {
+    const g = await loadSTL(r.air_url);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: "#e0453a", transparent: true, opacity: 0.85, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }));
+    m.renderOrder = 2; groups.air.add(m);
+  }
+  drawAir(); renderAir(); drawSpout();
+  return r;
+}
+$("#airFind").onclick = () => withBusy("Finding where air gets stuck", async () => {
+  const r = await findAir();
+  const nv = r.suggested.filter((x) => x.kind === "vent").length, np = r.suggested.length - nv;
+  toast(r.pockets.length || np ? `${r.pockets.length} air ${r.pockets.length === 1 ? "pocket" : "pockets"} (red).${nv ? ` ${nv} ${nv === 1 ? "vent" : "vents"} suggested.` : ""}${np ? " A pour spout is suggested too." : ""} Untick any you don't want, then Add spouts.`
+    : "No air gets stuck and the way in is fine: no spouts needed.", true);
+});
+$("#airList").addEventListener("change", (e) => {
+  const k = e.target.dataset.air; if (k == null) return;
+  AIR.on[+k] = e.target.checked; drawAir(); renderAir();
+});
+$("#airAdd").onclick = () => {
+  const pick = AIR.sug.filter((x, k) => AIR.on[k]);
+  if (!pick.length) return;
+  withBusy("Adding the spouts", async () => {
+    const info = await api("/api/prep", { op: "add_spouts", value: { spouts: pick.map((x) => ({ point: x.point, dir: x.dir, d: x.d, h: x.h, kind: x.kind })) } });
+    await showScan(info, true); drawSizer();
+    const r = await findAir(); // check again with them on
+    const left = r.pockets.length;
+    toast(`Added ${pick.length} ${pick.length === 1 ? "spout" : "spouts"}. The shell will be left open where each comes out.${left ? ` ${left} small ${left === 1 ? "pocket is" : "pockets are"} still red.` : " No air gets stuck now."} Reset scan takes them off.`, true);
   });
 };
 
@@ -3229,7 +3314,7 @@ async function startBuild(slicesOnly, send, checked) {
   const tab = tabNow(); // the tab this build belongs to, even if another is picked while the cuts are checked
   if (!slicesOnly && !checked) {
     const r = await api("/api/cut_check", { cuts }).catch(() => null);
-    if (r && r.risky && r.risky.length) { askRiskyCuts(r.risky, send); return; }
+    if (r && ((r.risky && r.risky.length) || (r.spouts && r.spouts.length))) { askRiskyCuts(r.risky || [], send, r.spouts || []); return; }
   }
   const plans = T.slicePlans || slicePlans(T);
   const pieces = T.pieces.map((P, i) => ({ id: P.id, ...pieceSpec(T, P), pull: T.pull[i].toArray(), order: T.order[i], slice: planJSON(plans[i]) }));
@@ -3242,13 +3327,18 @@ async function startBuild(slicesOnly, send, checked) {
     })
     .catch((e) => toast(e.message));
 }
-function askRiskyCuts(risky, send) {
+function askRiskyCuts(risky, send, spouts = []) {
   const name = (x) => `Cut ${cutIndex(x.id) + 1}`;
   const what = (x) => x.why === "flat" ? "runs right along a flat bit of the scan" : "only just catches the tip of a bump";
-  const movable = risky.filter((x) => x.move_mm != null && cutById(x.id));
-  $("#cutAskTitle").textContent = risky.length === 1 ? `${name(risky[0])} may leave a piece that isn't closed` : "Some cuts may leave pieces that aren't closed";
-  $("#cutAskText").textContent = risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
-    (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")).join(" ");
+  // one move per cut: a cut through a spout as well as risky moves for the first reason found
+  const byCut = new Map();
+  for (const x of [...risky, ...spouts]) if (x.move_mm != null && cutById(x.id) && !byCut.has(x.id)) byCut.set(x.id, x);
+  const movable = [...byCut.values()];
+  $("#cutAskTitle").textContent = !risky.length ? (spouts.length === 1 ? `${name(spouts[0])} runs through a spout` : "Some cuts run through spouts")
+    : risky.length === 1 && !spouts.length ? `${name(risky[0])} may leave a piece that isn't closed` : "Some cuts may leave pieces that aren't closed";
+  $("#cutAskText").textContent = [...risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
+    (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")),
+  ...spouts.map((x) => `${name(x)} runs through ${x.kind === "vent" ? "a vent" : "the pour spout"}, so its opening would be split between two pieces. Moving it ${f1(Math.abs(x.move_mm))} mm clears it.`)].join(" ");
   $("#cutAskYes").hidden = !movable.length;
   $("#cutAskYes").textContent = movable.length === 1 ? `Move it ${f1(Math.abs(movable[0].move_mm))} mm and build` : "Move them and build";
   $("#cutAsk").hidden = false; (movable.length ? $("#cutAskYes") : $("#cutAskNo")).focus();
