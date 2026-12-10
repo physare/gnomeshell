@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.13"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.14"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1670,6 +1670,7 @@ function fillSettings() {
   });
   $("#pair_gap_mm").disabled = !S.settings.channel_pairs;
   $("#maskLipFields").hidden = !S.settings.mask_lip;
+  pegFields();
   $$("#sliceStyle button").forEach((b) => b.classList.toggle("on", b.dataset.style === S.settings.test_slice_style));
   const hug = contourStyle();
   $$("#shellStyle button").forEach((b) => b.classList.toggle("on", b.dataset.style === (hug ? "CONTOUR" : "BOX")));
@@ -2170,7 +2171,7 @@ function drawSplitApart() {
   if (!on) return;
   const parts = splitPartOf(); if (!parts) return;
   const { dirs, mids } = splitPartCache;
-  const key = SPLIT.parts.map((p) => p.url).join();
+  const key = SPLIT.parts.map((p) => p.url).join() + (SPLIT.pins || "");
   if (splitApartKey !== key) {
     splitApartKey = key;
     splitApart.children.forEach((m) => { m.geometry.dispose(); m.material.dispose(); });
@@ -2188,6 +2189,11 @@ function drawSplitApart() {
         mesh.userData.dir = dirs[best] || [0, 0, 0];
         splitApart.add(mesh);
       });
+      if (SPLIT.pins) loadSTL(SPLIT.pins).then((g) => {  // dowel pins stay where they go, between the parts
+        if (tok !== splitApartTok) { g.dispose(); return; }
+        const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: "#d8c8a8", roughness: 0.6, metalness: 0 }));
+        m.userData.dir = [0, 0, 0]; splitApart.add(m); drawSplitApart();
+      });
       drawSplitApart();
     });
     return;
@@ -2201,7 +2207,7 @@ async function splitMakeParts() {
   await withBusy("Cutting the parts with their pegs", async () => {
     const r = await api("/api/split", { cuts: SPLIT.cuts, preview: true });
     if (JSON.stringify(SPLIT.cuts) !== cuts) return;
-    SPLIT.parts = r.parts; renderSplitParts();
+    SPLIT.parts = r.parts; SPLIT.pins = r.pins_url; renderSplitParts();
   }, true);
   drawSplitApart();
 }
@@ -2352,7 +2358,7 @@ let splitT = null;
 function splitChanged() {
   $("#splitSpread").value = 0; // the parts no longer match the cuts
   drawPrinter();
-  SPLIT.parts = []; renderSplitParts();
+  SPLIT.parts = []; SPLIT.pins = null; renderSplitParts();
   clearTimeout(splitT);
   splitT = setTimeout(async () => {
     if (!SPLIT.cuts.length) return;
@@ -2363,6 +2369,8 @@ function splitChanged() {
 function renderSplitParts() {
   $("#splitParts").innerHTML = SPLIT.parts.map((p, k) => `<div><i class="sw" style="background:${pieceColor(k)}"></i> Part ${k + 1}: <span class="mono">${p.dims.map((x) => Math.round(x)).join(" × ")} mm</span> · <span class="${p.fits ? "ok" : "bad"}">${p.fits ? "fits" : `${p.over} mm too big`}</span>${Math.min(...p.dims) < 20 ? ` · <span class="bad">a thin sliver: move or remove a cut</span>` : ""}${p.file ? ` · ${p.file}` : ""}</div>`).join("");
   $("#splitGo").disabled = !SPLIT.cuts.length;
+  $("#splitSend").hidden = SPLIT.saved !== SPLIT.for || !SPLIT.parts.some((p) => p.file);
+  pegFields();
 }
 $("#splitCuts").addEventListener("input", (e) => {
   const row = e.target.closest(".split-cut"); if (!row) return;
@@ -2430,15 +2438,42 @@ $("#splitSuggest").onclick = () => withBusy("Finding cuts that fit your printer"
 });
 $("#splitGo").onclick = () => withBusy("Splitting the model", async () => {
   const r = await api("/api/split", { cuts: SPLIT.cuts, open: true });
-  SPLIT.parts = r.parts; renderSplitParts(); drawSplitApart();
-  const warn = [...r.no_room.map((k) => `cut ${k} has no room for a peg`), ...r.too_thin.map((k) => `cut ${k} is too thin for a peg`)];
-  toast(`Saved ${r.parts.length} parts with ${r.pegs} ${r.pegs === 1 ? "peg" : "pegs"} in the scan's folder${warn.length ? ` (${warn.join(", ")})` : ""}. The folder is opening.`, !warn.length);
+  SPLIT.parts = r.parts; SPLIT.pins = r.pins_url; SPLIT.saved = SPLIT.for; renderSplitParts(); drawSplitApart();
+  const st = S.settings.peg_style, on = S.settings.pegs_on !== false;
+  const what = !on ? "" : st === "dowel" ? `, ${r.pins} dowel ${r.pins === 1 ? "pin" : "pins"} to print with them (${r.pins_file})`
+    : ` with ${r.pegs} ${st === "square" ? (r.pegs === 1 ? "square key" : "square keys") : (r.pegs === 1 ? "peg" : "pegs")}`;
+  const warn = on ? [...r.no_room.map((k) => `cut ${k} has no room for a peg`), ...r.too_thin.map((k) => `cut ${k} is too thin for a peg`)] : [];
+  if (r.joined) warn.push(`${r.joined} ${r.joined === 1 ? "sliver was" : "slivers were"} joined back onto the part beside ${r.joined === 1 ? "it" : "them"}`);
+  if (r.nudged_mm) warn.push(`the cuts moved ${Math.abs(r.nudged_mm)} mm so every part comes out closed`);
+  if (r.open_parts) warn.push(`${r.open_parts} ${r.open_parts === 1 ? "part isn't" : "parts aren't"} a closed solid: move that cut a little and split again`);
+  const pl = r.plates.length ? ` Laid out on ${r.plates.length} ${r.plates.length === 1 ? "plate" : "plates"} too (${r.plates.join(", ")}).` : "";
+  toast(`Saved ${r.parts.length} parts${what} in the scan's folder${warn.length ? ` (${warn.join("; ")})` : ""}.${pl} The folder is opening.`, !r.open_parts && !warn.some((w) => w.includes("peg")));
 });
+$("#splitSend").onclick = () => {
+  if (SPLIT.saved !== SPLIT.for) { toast("Press Split and save parts first, then send them."); return; }
+  if (!String(S.settings.gnomework_token || "").trim()) {
+    toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
+    showTab("settings"); return;
+  }
+  const tab = tabNow();
+  api("/api/build", { cuts: [], settings: S.settings, send: "parts" })
+    .then((j) => {
+      if (tab) { tab.job = j; tab.unseen = false; }
+      renderTabs(); pollBuilds();
+      toast(`Slicing the parts for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
+    })
+    .catch((e) => toast(e.message));
+};
+// peg settings greyed out while pegs are off
+function pegFields() {
+  const on = S.settings.pegs_on !== false;
+  $$("#pegFields input, #pegFields select").forEach((el) => { if (el.id !== "pegs_on") el.disabled = !on; });
+}
 $("#showPrinter").onchange = () => drawPrinter();
 
 function drawSizer() {
   const g = groups.sizer;
-  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; $("#splitSpread").value = 0; spoutReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
+  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; $("#splitSpread").value = 0; spoutReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
   groups.base.visible = !!(S.step === "cut" && S.scan && curTab() === "scan" && !insViewOn());
   g.clear();
   g.visible = sizerOn();
@@ -3582,7 +3617,7 @@ async function unstashTab(t, info) {
   if (u && !fresh) { camera.position.fromArray(u.cam[0]); orbit.target.fromArray(u.cam[1]); orbit.update(); }
   else if (kept && S.show === "plates") framePlates();
   else viewFrom("fit");
-  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "shell" ? "shell" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
+  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "shell" ? "shell" : t.job.send === "parts" ? "parts" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
   t.unseen = false;
 }
 // A scan's last build, kept in its folder, comes back when the scan is opened again.
@@ -3755,9 +3790,9 @@ function buildBar() {
   const on = st === "running" || st === "queued";
   $("#buildBar").hidden = !on;
   if (!on) return;
-  const what = j.send === "shell" ? "shell for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
+  const what = j.send === "shell" ? "shell for the printers" : j.send === "parts" ? "parts for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
   $("#buildBar").classList.toggle("queued", st === "queued");
-  $("#bbTitle").textContent = st === "running" ? (j.send === "shell" ? "Sending the shell to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
+  $("#bbTitle").textContent = st === "running" ? (j.send === "shell" ? "Sending the shell to the printers…" : j.send === "parts" ? "Sending the parts to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
     `Waiting to build the ${what}: ${j.place === 1 ? "1 build" : `${j.place} builds`} ahead`;
   $("#bbSub").textContent = st === "running" ? (j.progress || "") + " · you can keep working, or open another tab" : "It starts by itself when the one before it is done.";
   $("#bbStop").textContent = st === "running" ? "Stop" : "Take it out";
@@ -3788,7 +3823,7 @@ async function pollBuilds() {
 async function buildFinished(t) {
   const j = t.job, here = t.key === TABS.active && S.scan && S.scan.name === t.name && !busyNow();
   if (j.state === "failed") {
-    if (j.send) { toast(`${t.name}: the ${j.send === "shell" ? "shell wasn't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
+    if (j.send) { toast(`${t.name}: the ${j.send === "shell" ? "shell wasn't" : j.send === "parts" ? "parts weren't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
     if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build didn't finish. ${j.error}`); }
     return;
   }
@@ -3799,7 +3834,7 @@ async function buildFinished(t) {
 // what Send test slices did, in words
 function sentText(name, r) {
   if (!r) return `${name}: it was sent.`;
-  if (r.kind === "shell") return shellSentText(name, r);
+  if (r.kind === "shell" || r.kind === "parts") return shellSentText(name, r);
   const sizes = "for " + r.sizes.map((x) => `${x}`).join(" and ") + " mm tall";
   const n = r.prints.length;
   const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they didn't fit on one plate)` : `${r.printer}'s queue`;
@@ -3814,7 +3849,7 @@ function shellSentText(name, r) {
   const n = r.prints.length;
   const where = r.prints.map((p) => `${n > 1 ? `plate ${p.plate} → ` : ""}${p.printer}${p.ready ? " (free now)" : p.ahead ? ` (behind ${p.ahead})` : ""}`).join(", ");
   const probs = r.prints.filter((p) => p.problem).map((p) => `${p.printer}: ${p.problem}`).join(" ");
-  return `${name}: the shell is in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
+  return `${name}: the ${r.kind === "parts" ? "parts are" : "shell is"} in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
     `Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear.${probs ? " GnomeWork says: " + probs : ""}`;
 }
 // Send shell to printers: the last build's plates, sliced and queued in the background

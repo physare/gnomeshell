@@ -147,6 +147,19 @@ USE
          saves "<name> - part 1.stl" and so on in the scan's folder, with
          one peg on the part below each cut and a matching hole in the part
          above (one per separate bit of the cut). Peg diameter, length and hole clearance are set there too.
+         Untick "Add pegs to line the parts up" for plain flat cuts. Peg
+         style: Round peg, Square key (can't turn in its hole) or Dowel
+         pins (a hole in both parts, and the pins saved as "<name> - part
+         dowel pins.stl" to print with them). Pegs per cut puts up to 3 on
+         each bit of a cut, well apart, when it's big enough, so a round
+         peg can't turn either. A cut that only just catches a bump leaves
+         a sliver: it's joined back onto the part beside it. If a part
+         still doesn't come out a closed solid, the cuts are moved a few mm
+         and the model cut again (the message says so). The parts (and any
+         dowel pins) are also set out on plates the size of your printer,
+         "<name> - part plate.3mf" (part plate 1, 2... when it takes more),
+         and Send parts to printers slices them and puts them in
+         GnomeWork's queues the same way Send shell to printers does.
          Draw a cut: press Free line, Box or Ellipse, then drag on the view
          round the area you want as a part of its own, like a selection in
          a photo editor. The cut goes straight through the model the way

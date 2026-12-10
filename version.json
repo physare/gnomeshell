@@ -1,4 +1,4 @@
 {
-  "version": "0.17.13",
-  "notes": "- GnomeShell starts again when an earlier one is still running. If a GnomeShell from before was still finishing a job (or was stuck), starting a new one could sit on the loading screen until it said it was taking too long, because the earlier one still had the log file open and Windows then wouldn't start Blender. The new one now writes to GnomeShell-2.log instead and starts as usual.\n- The loading screen finds the engine on any of the ports it can use, and its too-long message says to end a leftover blender.exe in Task Manager."
+  "version": "0.17.14",
+  "notes": "- Split and save parts works for any model, not just a mold: pegs can be turned off, Peg style picks round pegs, square keys or dowel pins (holes in both parts and the pins printed separately), and Pegs per cut puts up to 3 on each bit of a cut.\n- A cut that only just catches a bump no longer leaves a loose sliver: it's joined back onto the part beside it, and if a part still isn't closed the cuts are moved a few mm and the model is cut again.\n- The parts are set out on printer plates as 3MFs too, and Send parts to printers slices them and queues them in GnomeWork."
 }

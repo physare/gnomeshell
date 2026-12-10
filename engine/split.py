@@ -6,7 +6,7 @@ import os
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 import mold_shell as ms
@@ -523,16 +523,29 @@ def _axis_cuts(pts, co, tris, W, D, margin, peg_d, band, within, base, lim, axis
     return out
 
 
-def _peg_tool(spots, n, r, length, name):
+PEG_STYLES = ("round", "square", "dowel")
+
+
+def _peg_tool(spots, n, r, length, name, style="round"):
+    """Cylinders (or, style "square", square keys r either side of the
+    middle) along n, one centred on each spot."""
     bm = bmesh.new()
     for q in spots:
-        ms._cylinder(bm, q, n, r, length)
+        if style == "square":
+            rot = Vector((0, 0, 1)).rotation_difference(Vector(n)).to_matrix().to_4x4()
+            mat = Matrix.Translation(Vector(q)) @ rot @ Matrix.Diagonal((2 * r, 2 * r, length, 1.0))
+            bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+        else:
+            ms._cylinder(bm, q, n, r, length)
     return ms._new_obj(name, bm)
 
 
-def _add_pegs(part, up, spots, n, peg_len, r, clear):
+def _add_pegs(part, up, spots, n, peg_len, r, clear, style="round", pins=None):
     """Pegs on part (the - side of the cut) at these spots, holes to match in up
-    (the + side). How many went on, or None when the walls are too thin."""
+    (the + side). How many went on, or None when the walls are too thin.
+    style "square" puts on square keys, which can't turn in their holes.
+    style "dowel" drills a hole into both sides instead, for a separate
+    dowel pin; each pin (spot, direction, length) is added to pins."""
     L = peg_len
     for side, sgn in ((up, 1), (part, -1)):
         sco, stris = ms._world_tris(side)
@@ -544,19 +557,52 @@ def _add_pegs(part, up, spots, n, peg_len, r, clear):
     L = max(0.0, L)
     if L < 3.0:
         return None
-    peg = _peg_tool([q + n * (L / 2 - 1.0) for q in spots], n, r, L + 2.0, "ms_tmp_pegs")
+    if style == "dowel":
+        # half the pin in each side: a hole L + 0.25 deep either way of the cut
+        hole = _peg_tool(spots, n, r + clear, 2 * L + 0.5, "ms_tmp_holes")
+        ms._fast_bool(up, hole, "DIFFERENCE")
+        ms._fast_bool(part, hole, "DIFFERENCE")
+        ms._remove(hole)
+        if pins is not None:
+            pins += [([float(x) for x in q], [float(x) for x in n], 2 * L) for q in spots]
+        return len(spots)
+    peg = _peg_tool([q + n * (L / 2 - 1.0) for q in spots], n, r, L + 2.0, "ms_tmp_pegs", style)
     ms._fast_union(part, peg)
     ms._remove(peg)
-    hole = _peg_tool([q + n * (L / 2 + 0.25) for q in spots], n, r + clear, L + 0.5 + 0.01, "ms_tmp_holes")
+    hole = _peg_tool([q + n * (L / 2 + 0.25) for q in spots], n, r + clear, L + 0.5 + 0.01, "ms_tmp_holes", style)
     ms._fast_bool(up, hole, "DIFFERENCE")
     ms._remove(hole)
     return len(spots)
 
 
-def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=None, pegs_on=True):
+def pin_meshes(pins, r, laid_out=False, gap=4.0):
+    """The dowel pins as one mesh (points, triangles): where they go in the
+    model, or (laid_out) standing up in a row, ready to print."""
+    if not pins:
+        return None
+    bm = bmesh.new()
+    for k, (q, n, length) in enumerate(pins):
+        if laid_out:
+            ms._cylinder(bm, Vector((k * (2 * r + gap), 0.0, length / 2)), Vector((0, 0, 1)), r, length)
+        else:
+            ms._cylinder(bm, Vector(q), Vector(n).normalized(), r, length)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    co = np.array([v.co[:] for v in bm.verts], float)
+    tris = np.array([[v.index for v in f.verts] for f in bm.faces], np.int64)
+    bm.free()
+    return co, tris
+
+
+def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=None, pegs_on=True,
+          peg_count=1, peg_style="round"):
     """The parts, each a new object. Each cut: the piece on the + side of the
-    plane gets the holes, the - side keeps a peg sticking out into them."""
+    plane gets the holes, the - side keeps a peg sticking out into them.
+    peg_count: up to this many pegs on each separate bit of a cut (well
+    apart, on a bit big enough). peg_style: see _add_pegs; dowel pins go in
+    report["pins"]."""
     report = report if report is not None else {}
+    peg_count = max(1, min(3, int(peg_count)))
+    pins = report.setdefault("pins", [])
     me = obj.data.copy()
     me.transform(obj.matrix_world)
     parts = [ms._new_obj("ms_part", me)]
@@ -578,7 +624,7 @@ def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=N
                 if inn.all() or not inn.any():
                     nxt.append(part)  # this drawn cut misses this part
                     continue
-                spots = _shape_spots(co, tris, c, peg_d, most=1) if pegs_on else []
+                spots = _shape_spots(co, tris, c, peg_d, most=peg_count) if pegs_on else []
                 pr = _prism(c, size)
                 inside = part.copy()
                 inside.data = part.data.copy()
@@ -588,7 +634,7 @@ def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=N
                 ms._remove(pr)
                 if pegs_on:
                     # a peg on the part inside the outline, pointing out into a hole in the part round it
-                    done = [_add_pegs(inside, part, [q], m, peg_len, r, clear) for q, m in spots]
+                    done = [_add_pegs(inside, part, [q], m, peg_len, r, clear, peg_style, pins) for q, m in spots]
                     if not spots:
                         report.setdefault("no_room", []).append(k + 1)
                     elif not any(done):
@@ -607,7 +653,7 @@ def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=N
             if d.min() >= -1e-6 or d.max() <= 1e-6 or not _applies(c, co, levels, cuts):
                 nxt.append(part)  # this cut misses this part
                 continue
-            spots = peg_spots(section_info(co, tris, p, n), peg_d, most=1) if pegs_on else []
+            spots = peg_spots(section_info(co, tris, p, n), peg_d, most=peg_count) if pegs_on else []
             hs = ms._halfspace(p, n, size)
             up = part.copy()
             up.data = part.data.copy()
@@ -618,7 +664,7 @@ def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=N
             if not pegs_on:
                 pass
             elif spots:
-                got = _add_pegs(part, up, spots, n, peg_len, r, clear)
+                got = _add_pegs(part, up, spots, n, peg_len, r, clear, peg_style, pins)
                 if got is None:
                     report.setdefault("too_thin", []).append(k + 1)
                 else:
@@ -821,6 +867,136 @@ def split_closed(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None
             progress(f"A part didn't come out closed; moving the cut {abs(off):g} mm and cutting again")
         rep = {}
         parts = split_regrouped(obj, moved, vol, peg_d, peg_len, clear, report=rep, progress=progress)
+        bad = sum(1 for q in parts if ms.mend_closed(q))
+        if best is None or bad < best[0]:
+            if best is not None:
+                for q in best[1]:
+                    ms._remove(q)
+            best = (bad, parts, rep, off)
+        else:
+            for q in parts:
+                ms._remove(q)
+        if not bad:
+            break
+    bad, parts, rep, off = best
+    report.update(rep)
+    report["nudged_mm"] = off
+    report["open_parts"] = bad
+    return parts
+
+
+# ---- a whole model (not a shell piece): keep the cuts, tidy what they leave
+
+def _merge(objs, name="ms_part"):
+    """Several objects as one (their meshes side by side, nothing joined)."""
+    if len(objs) == 1:
+        return objs[0]
+    bm = bmesh.new()
+    for o in objs:
+        me = o.data.copy()
+        me.transform(o.matrix_world)
+        bm.from_mesh(me)
+        bpy.data.meshes.remove(me)
+        ms._remove(o)
+    return ms._new_obj(name, bm)
+
+
+def _tidy_bits(parts, cuts, vol, report, small=0.05, thin_mm=5.0):
+    """A cut that only just catches a bump or the edge of a thin bit leaves a
+    sliver on its own across the cut from the part it belongs with. Each such
+    sliver (a separate bit that lies on a cut and is small next to the rest
+    of its part, or under thin_mm thick, and small next to what it touches) is joined onto the part it touches across the cut, as long
+    as that part still fits the printer. Bits that don't touch a cut are
+    left alone: a model made of several overlapping shells stays as it is.
+    report gets "joined" (how many slivers went back on)."""
+    from mathutils.kdtree import KDTree
+    planes = [(np.array(c["point"], float), np.array(c["normal"], float) / np.linalg.norm(c["normal"]))
+              for c in cuts if not _is_shape(c)]
+    W, D, H = [float(x) for x in vol]
+    bits = []  # [part index, object, points, volume, points on a cut]
+    for i, o in enumerate(parts):
+        for q in ms._split_loose(o):
+            co, tris = ms._world_tris(q)
+            v = abs(_signed_volume(co, np.asarray(tris)))
+            if v < 1.0:
+                ms._remove(q)  # a paper-thin fin, nothing to print
+                continue
+            on = np.zeros(len(co), bool)
+            for p, n in planes:
+                on |= np.abs((co - p) @ n) < 1e-3
+            bits.append([i, q, co, v, co[on]])
+    joined = 0
+    if planes and bits:
+        biggest = {}
+        for b in bits:
+            biggest[b[0]] = max(biggest.get(b[0], 0.0), b[3])
+        for b in sorted(bits, key=lambda b: b[3]):
+            i, q, co, v, cap = b
+            # small next to the rest of its part, or a thin scrap that is a whole part by itself
+            thin = float(np.ptp(co, axis=0).min()) < thin_mm
+            if b[1] is None or len(cap) < 3 or not (v < small * biggest[i] or thin):
+                continue
+            # the bits it touches across a cut, most touching first
+            best = {}
+            for j, o in enumerate(bits):
+                if o is b or o[1] is None or o[0] == i or not len(o[4]):
+                    continue
+                kd = KDTree(len(o[4]))
+                for k, x in enumerate(o[4]):
+                    kd.insert(Vector(x), k)
+                kd.balance()
+                cnt = sum(1 for x in cap if kd.find(Vector(x))[2] < 2e-3)
+                if cnt >= 3:
+                    best[j] = cnt
+            for j in sorted(best, key=lambda j: -best[j]):
+                o = bits[j]
+                if o[3] * small < v:
+                    continue  # not a sliver next to this one
+                allp = np.vstack([o[2], co])
+                allp = allp[::max(1, len(allp) // 20000)]
+                if float(np.ptp(allp[:, 2])) > H or not fits(_footprint(allp, vol=(W, D)) + (0.0,), (W, D, 1e9))[0]:
+                    continue
+                if ms._union_ok(o[1], q):
+                    ms._remove(q)
+                    o[2], o[3], o[4] = np.vstack([o[2], co]), o[3] + v, np.vstack([o[4], cap])
+                    b[1] = None
+                    joined += 1
+                    break
+    out = []
+    for i in range(len(parts)):
+        objs = [b[1] for b in bits if b[0] == i and b[1] is not None]
+        if objs:
+            out.append(_merge(objs))
+    report["joined"] = report.get("joined", 0) + joined
+    return out
+
+
+def split_model(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=None, pegs_on=True,
+                peg_count=1, peg_style="round", nudges=NUDGES_MM):
+    """Split a whole model into the parts these cuts make, checked the way a
+    shell piece is: slivers a cut leaves go back onto the part beside them
+    (see _tidy_bits), small flaws are mended, and if a part still isn't a
+    closed solid (the cut grazed a thin bit), the flat cuts are moved a
+    little and the model is cut again, as long as every part still fits.
+    Unlike a shell piece, parts are never joined back across a cut: the
+    cuts are kept where they were put. report gets "pegs", "pins" (dowel
+    pins, see _add_pegs), "no_room", "too_thin", "joined", "nudged_mm" and
+    "open_parts"."""
+    report = report if report is not None else {}
+    co, _ = ms._world_tris(obj)
+    co = co[::max(1, len(co) // 20000)]
+    flat = all(not _is_shape(c) for c in cuts)
+    best = None
+    for off in (0.0,) + (tuple(nudges) if flat else ()):
+        moved = _nudged(cuts, off) if off else cuts
+        if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol)):
+            continue  # moved this far, a part wouldn't fit the printer any more
+        if off and progress:
+            progress(f"A part didn't come out closed; moving the cuts {abs(off):g} mm and cutting again")
+        rep = {}
+        parts = split(obj, moved, peg_d, peg_len, clear, report=rep, progress=progress, pegs_on=pegs_on,
+                      peg_count=peg_count, peg_style=peg_style)
+        parts = _tidy_bits(parts, moved, vol, rep)
         bad = sum(1 for q in parts if ms.mend_closed(q))
         if best is None or bad < best[0]:
             if best is not None:
