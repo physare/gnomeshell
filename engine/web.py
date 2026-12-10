@@ -19,6 +19,7 @@ EZ = np.array((0.0, 0.0, 1.0))
 MARGIN = 3.0  # how far the web reaches into the model all round, so it joins
 FILL_MM = 60.0  # how far past the see-through part the web may spread to meet the model at its own depth
 FILL_LEAK_MM = 8.0  # how far it spreads when the air at its depth isn't closed in
+FILL_GAP_MM = 40.0  # both are for a gap about this wide (square root of its area), and grow with a bigger one
 
 
 def direction(az, tilt):
@@ -337,9 +338,12 @@ def _web_area(view, hole, depth, tree):
                 return reg, True  # the air at this depth gets out round the model
         return reg, True
 
-    reg, leaked = spread(int(FILL_MM / view.cell))
+    # a gap in a model scaled up (a statue twice the size) needs it spread as
+    # much further, or the air behind a leg gets round the web's edge
+    k = max(1.0, math.sqrt(float(hole.sum())) * view.cell / FILL_GAP_MM)
+    reg, leaked = spread(int(k * FILL_MM / view.cell))
     if leaked:
-        reg, _ = spread(max(1, int(FILL_LEAK_MM / view.cell)))
+        reg, _ = spread(max(1, int(k * FILL_LEAK_MM / view.cell)))
         reg &= ~_grow(outside, 1) | hole
     return reg
 
