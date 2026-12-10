@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.17"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.17.18"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1849,12 +1849,48 @@ async function saveLayout() {
 $("#layoutSave").onclick = saveLayout;
 $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") saveLayout(); });
 
+// how much concrete the mold takes, in the units picked next to it
+const VOL = { // mm³ in one of each, and how to show it
+  l: { per: 1e6, name: "L", small: [1e3, "mL"] },
+  cm3: { per: 1e3, name: "cm³" },
+  usgal: { per: 3785411.784, name: "gal", small: [946352.946, "qt"] },
+  qt: { per: 946352.946, name: "qt", small: [236588.2365, "cups"] },
+  in3: { per: 16387.064, name: "in³" },
+  ft3: { per: 28316846.6, name: "ft³" },
+};
+const CONCRETE_KG_PER_L = 2.3;
+function volText(mm3, unit) {
+  const u = VOL[unit] || VOL.l;
+  let v = mm3 / u.per, name = u.name;
+  if (u.small && v < 1) { v = mm3 / u.small[0]; name = u.small[1]; }
+  const d = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return `${v.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 })} ${name}`;
+}
+function showFill() {
+  const v = S.scan && S.scan.volume_mm3;
+  $("#fillRow").hidden = !v;
+  if (!v) return;
+  let unit = "l";
+  try { unit = localStorage.getItem("gs.volUnit") || "l"; } catch (e) { /* default */ }
+  if (!VOL[unit]) unit = "l";
+  $("#volUnit").value = unit;
+  $("#fillVol").textContent = volText(v, unit);
+  const kg = v / 1e6 * CONCRETE_KG_PER_L;
+  const metric = unit === "l" || unit === "cm3";
+  $("#fillKg").textContent = `· about ${metric ? `${kg < 10 ? kg.toFixed(1) : Math.round(kg)} kg` : `${Math.round(kg * 2.20462)} lb`} of concrete`;
+}
+$("#volUnit").addEventListener("change", () => {
+  try { localStorage.setItem("gs.volUnit", $("#volUnit").value); } catch (e) { /* not kept */ }
+  showFill();
+});
+
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   $("#fileName").textContent = info.file || info.name;
   $("#fileMeta").textContent = `${info.dims.join(" × ")} mm · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
   $("#fileMeta").classList.toggle("bad", !info.watertight);
+  showFill();
   const tried = S.repairTried === info.name;
   $("#scanHealth").textContent = info.watertight ? "Mesh is closed and ready." : tried ?
     `Still ${info.open_edges} open edges after repair.` : `${info.open_edges} open edges.`;
