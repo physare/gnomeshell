@@ -1,4 +1,4 @@
 {
-  "version": "0.17.16",
-  "notes": "- A gap web's edge where it meets the base and the feet is smooth now, without the jagged teeth. The edge used to be set inside the model cell by cell on its own, so neighbouring bits could sit far apart in depth (on the football player up to 79 mm). Now the edge slides along inside the model to line up with the web around it, and a bit that would only stick out as a spike is left off. The web still seals the gap all round."
+  "version": "0.17.17",
+  "notes": "- Vents join a big model. Add spouts said a vent \"didn't join the model cleanly\" when it had: the check wanted the model to grow by a ten-thousandth, and a 6 mm vent on a 600 mm statue adds less than that. Now a spout only has to add a tenth of its own volume.\n- If a spout or gap web does fail to join, none from that batch are added and the model is left as it was. Before, the ones joined before it stayed on the model without being saved, so a pour spout could vanish later."
 }

@@ -1262,8 +1262,11 @@ def add_spout(latex_obj, point, direction, diameter, height):
         bm.to_mesh(work.data)
         bm.free()
     else:
+        vs = _volume(sp_obj)
         _fast_union(work, sp_obj)
-        if _volume(work) <= v0 * 1.0001 or _open_edges(work.data):
+        # it must add some of its own volume (a thin vent adds far less than
+        # a ten-thousandth of a big model, so that's no test)
+        if _volume(work) - v0 <= 0.1 * vs or _open_edges(work.data):
             _remove(sp_obj)
             _remove(work)
             raise RuntimeError("The spout didn't join the model cleanly; try Repair mesh first, or move it.")
