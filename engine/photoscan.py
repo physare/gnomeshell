@@ -368,6 +368,48 @@ def colmap_has(cmd, option):
     return ("--" + option) in _HELP[cmd]
 
 
+def free_memory():
+    """Bytes of memory free for a new program right now (None if this system won't say)."""
+    try:
+        if WIN:
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MEMORYSTATUSEX()
+            m.dwLength = ctypes.sizeof(m)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+                return int(m.ullAvailPhys)
+            return None
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return None
+
+
+FEATURE_THREAD_BYTES = 1.2e9  # one SIFT worker on a 12 MP phone photo peaks near 850 MB; leave some room
+FEATURE_THREADS_MAX = 8
+
+
+def feature_threads(free=None, cpus=None):
+    """How many photos COLMAP may work on at once. Left alone it starts one worker per
+    processor thread (22 on a Core Ultra 7) and on a 16 GB PC that needs more memory than
+    there is: Windows runs out, the PC freezes and COLMAP dies without a word. So: as
+    many as the free memory holds, never more than the processor has, at least one."""
+    free = free_memory() if free is None else free
+    cpus = cpus or os.cpu_count() or 2
+    if free is None:
+        return max(1, min(4, cpus))
+    return max(1, min(cpus, FEATURE_THREADS_MAX, int((free - 1e9) // FEATURE_THREAD_BYTES)))
+
+
 def colmap_opt(cmd, names, value):
     for n in names:
         if colmap_has(cmd, n):
@@ -395,7 +437,7 @@ def run(args, log, cancel, set_proc, cwd=None, on_line=None):
         parts = re.split(rb"[\r\n]", buf + chunk)
         buf = parts.pop()
         for raw in parts:
-            line = raw.decode("utf-8", "replace").rstrip()
+            line = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode("utf-8", "replace")).rstrip()  # glog colours errors
             if not line:
                 continue
             log.write(line + "\n")
@@ -411,14 +453,47 @@ def run(args, log, cancel, set_proc, cwd=None, on_line=None):
     if buf.strip():
         log.write(buf.decode("utf-8", "replace") + "\n")
     p.wait()
+    if p.returncode:
+        log.write(f"(exit code {p.returncode}, 0x{p.returncode & 0xFFFFFFFF:08X})\n")
     log.flush()
     set_proc(None)
     if cancel.is_set():
         raise Cancelled()
     if p.returncode != 0:
-        name = os.path.splitext(os.path.basename(str(args[0])))[0]
-        hint = next((t for t in reversed(tail) if t.strip()), "")
-        raise RuntimeError(f"{name} {args[1] if name == 'colmap' else ''} stopped with an error: {hint[:200]}".replace("  ", " "))
+        raise RuntimeError(run_failure(args, p.returncode, tail))
+
+
+_CRASHES = {  # Windows exception codes a program dies with when it crashes rather than reports an error
+    0xC0000005: "a memory access fault",
+    0xC000001D: "an instruction this processor doesn't have",
+    0xC0000017: "running out of memory",
+    0xC00000FD: "a stack overflow",
+    0xC0000409: "an internal check failing",
+    0xC0000135: "a missing DLL",
+    0xC0000139: "a DLL of the wrong version",
+    0xC0000142: "a DLL that failed to start",
+}
+
+
+def run_failure(args, code, tail):
+    """What to say when a program fails. COLMAP logs in glog's format, where most lines
+    are I(nfo); the line worth showing is the last E(rror)/F(atal) one, and when there is
+    none the program crashed and its last info line says nothing about why."""
+    name = os.path.splitext(os.path.basename(str(args[0])))[0]
+    what = f"{name} {args[1]}" if name == "colmap" and len(args) > 1 else name
+    lines = [t.strip() for t in tail if t.strip()]
+    bad = [t for t in lines if re.match(r"[EF]\d{8} ", t) or re.search(r"\b(error|failed|exception)\b", t, re.I)
+           and not re.match(r"[IW]\d{8} ", t)]
+    ucode = code & 0xFFFFFFFF
+    if bad:
+        hint = re.sub(r"^[EF]\d{8} [\d:.]+ \d+ \S+\] ", "", bad[0])
+        return f"{what} stopped with an error: {hint[:200]}"
+    if ucode in _CRASHES or ucode >= 0xC0000000 or code < 0:
+        why = _CRASHES.get(ucode, "a crash")
+        return (f"{what} crashed ({why}, code 0x{ucode:08X}) without saying why. "
+                "The full output is in the scan's log.txt.")
+    last = re.sub(r"^[IW]\d{8} [\d:.]+ \d+ \S+\] ", "", lines[-1]) if lines else "no output"
+    return f"{what} stopped with exit code {code} after: {last[:200]}"
 
 
 # ================================================================ the pipeline
@@ -466,11 +541,14 @@ def _reconstruct(folder, work, images, photos, settings, report, cancel, set_pro
         return on
 
     report("features")
+    threads = feature_threads()
+    log.write(f"feature threads: {threads} (free memory {(free_memory() or 0) / 1e9:.1f} GB)\n")
     run([colmap, "feature_extractor", "--database_path", db, "--image_path", images,
          "--ImageReader.single_camera_per_folder", "1", "--ImageReader.camera_model", "SIMPLE_RADIAL"]
         + colmap_opt("feature_extractor", ["FeatureExtraction.use_gpu", "SiftExtraction.use_gpu"], 0)
         + colmap_opt("feature_extractor", ["FeatureExtraction.max_image_size", "SiftExtraction.max_image_size"], 2000)
-        + colmap_opt("feature_extractor", ["SiftExtraction.max_num_features"], 8192),
+        + colmap_opt("feature_extractor", ["SiftExtraction.max_num_features"], 8192)
+        + colmap_opt("feature_extractor", ["FeatureExtraction.num_threads", "SiftExtraction.num_threads"], threads),
         log, cancel, set_proc, on_line=counter("features", r"Processed file \[(\d+)/", len(photos) + 1))
 
     def match_progress(line):  # "Matching block [2/3, 1/3]"
