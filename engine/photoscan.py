@@ -632,7 +632,15 @@ def _reconstruct(folder, work, images, photos, settings, report, cancel, set_pro
 
     report("clean")
     co, tris = read_ply(mesh_ply)
-    res = clean_mesh(co, tris, frame)
+    aim = None
+    if not frame.get("ok"):
+        try:
+            aim = camera_aim(model_txt)
+        except Exception:
+            traceback.print_exc(file=log)
+        log.write("aim: " + (json.dumps({k: (v.round(4).tolist() if hasattr(v, "tolist") else v) for k, v in aim.items()})
+                             if aim else "none") + "\n")
+    res = clean_mesh(co, tris, frame, aim=aim)
     out = os.path.join(folder, "model.stl")
     write_stl(out + ".tmp", res["co"], res["tris"])
     os.replace(out + ".tmp", out)
@@ -687,6 +695,40 @@ def _qmat(q):
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
                      [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def camera_aim(model_txt):
+    """Where the photos point. Every photo looks at the thing being scanned, so the
+    point nearest all their viewing lines is the middle of it, whatever else is in
+    the room. Returns {"centre", "reach" (median camera distance from it), "up"},
+    in the model's own units, or None if the photos don't agree on a point."""
+    ims = [im for im in read_images_txt(os.path.join(model_txt, "images.txt")).values()
+           if im["name"].startswith("photos/")]
+    if len(ims) < 3:
+        return None
+    C, D, U = [], [], []
+    for im in ims:
+        R = _qmat(im["q"])
+        C.append(-R.T @ im["t"])     # where the camera was
+        D.append(R.T @ [0, 0, 1])    # which way it looked
+        U.append(-(R.T @ [0, 1, 0]))  # the top of the picture
+    C, D = np.array(C), np.array(D)
+    A = np.zeros((3, 3))
+    b = np.zeros(3)
+    for c, d in zip(C, D):  # least squares: the point with the smallest summed distance² to every line
+        P = np.eye(3) - np.outer(d, d)
+        A += P
+        b += P @ c
+    try:
+        centre = np.linalg.solve(A, b)
+    except np.linalg.LinAlgError:
+        return None
+    ahead = np.einsum("ij,ij->i", centre - C, D)
+    if np.median(ahead) <= 0:  # behind the cameras: they don't share a subject
+        return None
+    up = np.mean(U, axis=0)
+    up = up / max(1e-9, np.linalg.norm(up))
+    return {"centre": centre, "reach": float(np.median(np.linalg.norm(C - centre, axis=1))), "up": up}
 
 
 def _blob(b, dtype, cols):
@@ -929,9 +971,14 @@ def components(n_verts, tris):
     return lab[tris[:, 0]]
 
 
-def clean_mesh(co, tris, frame, floor_mm=1.0):
+def clean_mesh(co, tris, frame, floor_mm=1.0, aim=None, aim_share=0.6):
     """Put the mesh on the sheet in mm, z up; cut off the sheet and table; keep
-    the object (the biggest piece, and any piece nearly as big)."""
+    the object (the biggest piece, and any piece nearly as big).
+
+    With no sheet there's no table to cut at and the room around the object
+    (a couch, a wall) can be the biggest piece, so `aim` (camera_aim) decides:
+    only what's within `aim_share` of the camera distance of the point the
+    photos look at is kept, and the piece nearest that point wins."""
     co = np.asarray(co, float)
     tris = np.asarray(tris, np.int64)
     scaled = bool(frame.get("ok"))
@@ -940,6 +987,11 @@ def clean_mesh(co, tris, frame, floor_mm=1.0):
         co = co @ M[:3, :3].T + M[:3, 3]
         keep = (co[tris][:, :, 2] > floor_mm).all(axis=1)
         tris = tris[keep]
+    elif aim:
+        near = np.linalg.norm(co - aim["centre"], axis=1) < aim_share * aim["reach"]
+        tris = tris[near[tris].all(axis=1)]
+        if not len(tris):
+            raise RuntimeError("Nothing was found where the photos point. Keep the object in the middle of every photo and scan again.")
     if not len(tris):
         raise RuntimeError("Nothing was left above the scan sheet. Stand the object on the sheet and scan again.")
     comp = components(len(co), tris)
@@ -953,6 +1005,11 @@ def clean_mesh(co, tris, frame, floor_mm=1.0):
             return np.hypot(*v[:, :2].mean(0))
         main = min(keep_ids, key=dist)
         keep_ids = [i for i in keep_ids if i == main or dist(i) < 150]
+    elif aim:  # the piece the photos look at, and any other big piece touching the same spot
+        def dist(i):
+            return np.linalg.norm(co[np.unique(tris[comp == i])] - aim["centre"], axis=1).min()
+        main = min(keep_ids, key=dist)
+        keep_ids = [i for i in keep_ids if i == main or dist(i) < 0.1 * aim["reach"]]
     tris = tris[np.isin(comp, keep_ids)]
     used = np.unique(tris)
     remap = np.full(len(co), -1, np.int64)
@@ -960,8 +1017,14 @@ def clean_mesh(co, tris, frame, floor_mm=1.0):
     co, tris = co[used], remap[tris]
     if not scaled:  # no sheet: stand it on its lowest point and make it 200 mm tall-ish so it can be resized
         co = co - co.mean(0)
-        _u, _s, vt = np.linalg.svd(co[np.random.default_rng(0).choice(len(co), min(len(co), 20000), replace=False)], full_matrices=False)
-        co = co @ vt.T
+        if aim:  # the photos' "up" is the object's up
+            z = aim["up"]
+            x = np.cross([0.0, 1.0, 0.0] if abs(z[1]) < 0.9 else [1.0, 0.0, 0.0], z)
+            x /= np.linalg.norm(x)
+            co = co @ np.array([x, np.cross(z, x), z]).T
+        else:
+            _u, _s, vt = np.linalg.svd(co[np.random.default_rng(0).choice(len(co), min(len(co), 20000), replace=False)], full_matrices=False)
+            co = co @ vt.T
         co *= 200.0 / max(1e-9, np.ptp(co, axis=0).max())
         co[:, 2] -= co[:, 2].min()
     dims = np.ptp(co, axis=0)
