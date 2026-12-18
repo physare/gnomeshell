@@ -1,4 +1,4 @@
 {
-  "version": "0.17.18",
-  "notes": "- Phone scans no longer freeze the PC. COLMAP started one worker per processor thread (22 on a Core Ultra 7), and on 12 MP photos that needs about 19 GB, so a 16 GB PC ran out of memory and froze or the build failed. Now it uses only as many workers as the free memory holds (about 1.2 GB each, at most 8).\n- When a photo tool fails, the message now shows its real error line, or says it crashed and with what code, instead of its last progress line."
+  "version": "0.17.19",
+  "notes": "- A phone scan with no scan sheet in view keeps the thing you scanned. Before, it kept every big piece of the room too (a couch, a wall) and shrank the lot to 200 mm, so a head came out as a small blob among sheets of furniture. Now it keeps only what's around the point every photo looks at, stands it up by where the photos were taken from, and sizes that to 200 mm tall. Set the real size in the Scan tab."
 }
