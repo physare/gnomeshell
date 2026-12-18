@@ -1,4 +1,4 @@
 {
   "version": "0.17.19",
-  "notes": "- A phone scan with no scan sheet in view keeps the thing you scanned. Before, it kept every big piece of the room too (a couch, a wall) and shrank the lot to 200 mm, so a head came out as a small blob among sheets of furniture. Now it keeps only what's around the point every photo looks at, stands it the way the photos were held, and sizes that to 200 mm tall. Set the real size in the Scan tab."
+  "notes": "- A phone scan with no scan sheet in view keeps the thing you scanned. Before, it kept every big piece of the room too (a couch, a wall) and shrank the lot to 200 mm, so a head came out as a small blob among sheets of furniture. Now it keeps only what's around the point every photo looks at, stands it up by where the photos were taken from, and sizes that to 200 mm tall. Set the real size in the Scan tab."
 }

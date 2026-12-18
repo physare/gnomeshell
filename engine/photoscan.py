@@ -726,8 +726,17 @@ def camera_aim(model_txt):
     ahead = np.einsum("ij,ij->i", centre - C, D)
     if np.median(ahead) <= 0:  # behind the cameras: they don't share a subject
         return None
-    up = np.mean(U, axis=0)
-    up = up / max(1e-9, np.linalg.norm(up))
+    # Up: the photos are taken in rings round the object, so the axis the camera positions
+    # spread least along is the vertical; it points the side the cameras are on (round and
+    # above). The top edge of the photos can't be trusted: a phone held sideways saves the
+    # picture sideways. It only settles the sign when the cameras are all level.
+    rel = C - centre
+    up = np.linalg.svd(rel - rel.mean(0), full_matrices=False)[2][2]
+    side = up @ rel.mean(0)
+    if abs(side) < 0.05 * np.linalg.norm(rel, axis=1).mean():
+        side = up @ np.mean(U, axis=0)
+    if side < 0:
+        up = -up
     return {"centre": centre, "reach": float(np.median(np.linalg.norm(C - centre, axis=1))), "up": up}
 
 
@@ -1017,7 +1026,7 @@ def clean_mesh(co, tris, frame, floor_mm=1.0, aim=None, aim_share=0.6):
     co, tris = co[used], remap[tris]
     if not scaled:  # no sheet: stand it on its lowest point and make it 200 mm tall-ish so it can be resized
         co = co - co.mean(0)
-        if aim:  # the photos' "up" is the object's up
+        if aim:  # the cameras went round and above it, so that way is up
             z = aim["up"]
             x = np.cross([0.0, 1.0, 0.0] if abs(z[1]) < 0.9 else [1.0, 0.0, 0.0], z)
             x /= np.linalg.norm(x)
