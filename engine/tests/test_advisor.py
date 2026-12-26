@@ -141,8 +141,9 @@ class Ranking(unittest.TestCase):
 
     def test_links_only_where_the_app_has_the_tool(self):
         r = ranks(model("figure"))
-        self.assertEqual(r["latex"]["links"], ["cuts", "seam", "webs", "vents"])
+        self.assertEqual(r["latex"]["links"], ["skin", "cuts", "seam", "webs", "vents"])
         self.assertNotIn("seam", r["silicone_pour"]["links"])
+        self.assertNotIn("skin", r["silicone_pour"]["links"])
         self.assertIn("cannot", r["silicone_pour"]["support"]["text"])
 
 

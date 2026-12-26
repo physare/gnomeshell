@@ -3207,7 +3207,6 @@ function skinVis() {
   outMesh.visible = solid; skinLook.ghost.visible = !solid;
   if (skinLook.gaps) skinLook.gaps.visible = !solid;
 }
-$("#tSkin").onchange = () => {};
 function skinPlaces(k) { // where it closes a gap
   const list = k.bridges || [], most = 6;
   if (!list.length) return '<div class="ok">The skin closes no gaps.</div>';

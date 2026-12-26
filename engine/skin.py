@@ -26,7 +26,7 @@ FINISHED, ORIGINAL = "finished", "original"
 CLEARANCE_MM = 0.5   # judgment: room for a hand-brushed skin that comes out a little thick
 LIMITS = {"thickness_mm": ("Skin thickness", 0.5, 30.0), "clearance_mm": ("Extra clearance", 0.0, 10.0)}
 NAME = "SKIN"
-GRID_FINE, GRID_SPAN = 0.35, 500.0  # the finest grid (mm), and how many steps along the longest side
+GRID_FINE, GRID_SPAN = 0.35, 800.0  # the finest grid (mm), and how many steps along the longest side
 BRIDGE_RAYS = 60000
 BRIDGE_MIN_MM2, BRIDGE_MIN_D2 = 20.0, 4.0  # judgment: spots smaller than this, or than 4 times the skin squared (a pore, the bottom of a crease), aren't listed
 HOLLOW_MIN_MM3 = 100.0  # judgment: and so are smaller hollows
@@ -121,7 +121,7 @@ def make(original, d, spouts=(), name=NAME):
     tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
     span, z0 = float(np.ptp(co, axis=0).max()), float(co[:, 2].min())
     grid = grid_size(span, d)
-    obj = ms._offset_solid(original, d, grid, name, merge=0.01)
+    obj = ms._offset_solid(original, d, grid, name, merge=0.02)
     hollows = _drop_hollows(obj)
     _snap(obj, tree, d, grid)
     big = span * 4 + 20 * d
