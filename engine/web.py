@@ -288,6 +288,48 @@ def find(latex_obj, progress=None):
     return out
 
 
+def outline(latex_obj, webs):
+    """Where each gap (a record from find) is on the model: its edge as loops of
+    points, the outside one first, on the plane its web goes across."""
+    co, tris = ms._world_tris(latex_obj)
+    cell = _fine(co)
+    out = []
+    for w in webs:
+        _, view, hole, s = _gap_at(co, tris, direction(w["az"], w["tilt"]), cell, w["point"])
+        depth = None if hole is None else _depth(view, hole, s)
+        if depth is None:  # too fine a gap for the closer look: just its middle
+            out.append([])
+            continue
+        open_ = _clean(_grow(hole, 1) & ~view.solid | hole)  # the look for gaps closes hairline cracks by a cell
+        loops = []
+        for q in _edges(open_):
+            for _ in range(3):  # off the grid's own steps
+                q = 0.5 * q + 0.25 * (np.roll(q, 1, 0) + np.roll(q, -1, 0))
+            q = q[::max(1, len(q) // 160)]
+            loops.append(np.outer(view.lo[0] + q[:, 1] * cell, view.u) + np.outer(view.lo[1] + q[:, 0] * cell, view.v) + view.d * depth)
+        out.append([[[round(float(v), 1) for v in p] for p in q] for q in loops])
+    return out
+
+
+def _edges(mask):
+    """The loops round a mask's cells, as (row, column) corners, the longest first."""
+    m = np.pad(mask, 1)
+    step = {}
+    for (dj, di), a, b in (((-1, 0), (0, 0), (0, 1)), ((0, 1), (0, 1), (1, 1)), ((1, 0), (1, 1), (1, 0)), ((0, -1), (1, 0), (0, 0))):
+        for j, i in zip(*np.nonzero(m & ~np.roll(m, (-dj, -di), (0, 1)))):
+            step[(int(j) + a[0], int(i) + a[1])] = (int(j) + b[0], int(i) + b[1])
+    loops = []
+    while step:
+        start, x = next(iter(step.items()))
+        del step[start]
+        q = [start]
+        while x != start and x in step:
+            q.append(x)
+            x = step.pop(x)
+        loops.append(np.array(q, float) - 1)
+    return sorted((q for q in loops if len(q) > 3), key=lambda q: -len(q))
+
+
 def _seen_in(p, view, hole):
     """Whether point p, looked at along view, falls in the hole."""
     j, i = view.cell_of(p)

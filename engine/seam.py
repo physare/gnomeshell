@@ -8,6 +8,7 @@ import bmesh
 import numpy as np
 from mathutils import Matrix, Vector
 
+import limbs
 import mold_shell as ms
 import split as sp
 
@@ -50,13 +51,16 @@ def _prism(bm, origin, out, n, ac, z0, z1):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
 
 
-def card_solid(latex_obj, point, out_dir, top, width=50.0, thick=0.56, gap=0.0, rim_w=0.0, rim_t=2.0, name="ms_tmp_card"):
+def card_solid(latex_obj, point, out_dir, top, width=50.0, thick=0.56, gap=0.0, rim_w=0.0, rim_t=2.0, name="ms_tmp_card", bottom=None):
     """The card as a solid, in place against the model. point: where on the
     surface it goes; out_dir: which way it stands out (made level); top: the
-    height of its top edge. Returns (card, info)."""
+    height of its top edge; bottom: where it starts, for a card along an arm or
+    a raised leg (left out, it stands on the floor). Returns (card, info)."""
     out, n = _frame(out_dir)
     co, tris = ms._world_tris(latex_obj)
     z0 = float(co[:, 2].min())
+    if bottom is not None:
+        z0 = max(z0, min(float(bottom), float(co[:, 2].max()) - 5.0))
     top = max(z0 + 5.0, min(float(top), float(co[:, 2].max())))
     P = Vector(point)
     origin = Vector((P.x, P.y, 0.0))
@@ -139,6 +143,84 @@ def _perimeter(co, tris, z):
     return float(np.linalg.norm(segs[:, 1] - segs[:, 0], axis=1).sum())
 
 
+def outlines(co, tris, p, n):
+    """The outlines where the plane (p, n) cuts the mesh, each as its points in
+    order (n, 3), the first not repeated at the end. The triangles it crosses
+    are chained by the mesh edges they share."""
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    d = (co - np.asarray(p, float)) @ n
+    d = np.where(np.abs(d) < 1e-9, 1e-9, d)
+    s = d[tris] > 0
+    k = s.sum(1)
+    cross = (k == 1) | (k == 2)
+    T, s = tris[cross], s[cross]
+    if not len(T):
+        return []
+    odd = np.where(s.sum(1) == 1, s.argmax(1), (~s).argmax(1))
+    r = np.arange(len(T))
+    a = T[r, odd]
+    ends = []
+    for j in (1, 2):
+        b = T[r, (odd + j) % 3]
+        ends.append(np.minimum(a, b).astype(np.int64) * len(co) + np.maximum(a, b))
+    keys, inv = np.unique(np.concatenate(ends), return_inverse=True)
+    i, j = keys // len(co), keys % len(co)
+    P = co[i] + (co[j] - co[i]) * (d[i] / (d[i] - d[j]))[:, None]
+    e1, e2 = inv[:len(T)].tolist(), inv[len(T):].tolist()
+    at = {}
+    for x, y in zip(e1, e2):
+        at.setdefault(x, []).append(y)
+        at.setdefault(y, []).append(x)
+    out, seen = [], set()
+    for start in sorted(at, key=lambda x: len(at[x]) != 1):  # an open outline from its end
+        if start in seen:
+            continue
+        line, x = [], start
+        while x is not None:
+            seen.add(x)
+            line.append(x)
+            x = next((y for y in at[x] if y not in seen), None)
+        if len(line) > 2:
+            out.append(P[line])
+    return out
+
+
+def thin_line(p, step):
+    """The points of a line about step apart, both ends kept."""
+    p = np.asarray(p, float)
+    far = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
+    want = np.linspace(0.0, far[-1], max(2, int(math.ceil(far[-1] / step)) + 1))
+    return np.stack([np.interp(want, far, p[:, k]) for k in range(3)], 1)
+
+
+def as_list(p):
+    return [[round(float(v), 1) for v in q] for q in p]
+
+
+def _up_the_side(co, tris, at, d, top):
+    """Along the surface from the bottom to height top, on the side d of the
+    point at: (n, 3), or None when that side has no way down to the bottom,
+    as in front of a gap between the legs."""
+    z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
+    floor, best = z0 + 0.01 * H + 0.2, None
+    for p in outlines(co, tris, (at[0], at[1], 0.0), (-d[1], d[0], 0.0)):
+        along = p[:, 0] * d[0] + p[:, 1] * d[1] - (at[0] * d[0] + at[1] * d[1])
+        near = np.nonzero((np.abs(p[:, 2] - top) < 0.02 * H) & (along > 0))[0]
+        if not len(near) or p[:, 2].min() > floor:
+            continue
+        s = int(near[np.argmax(along[near])])
+        for way in (1, -1):
+            q = np.roll(p[::way], -(s if way > 0 else len(p) - 1 - s), axis=0)
+            low = np.nonzero(q[:, 2] <= floor)[0]
+            if not len(low):
+                continue
+            q, a = q[:low[0] + 1], q[:low[0] + 1, 0] * d[0] + q[:low[0] + 1, 1] * d[1] - (at[0] * d[0] + at[1] * d[1])
+            size = float(np.linalg.norm(np.diff(q, axis=0), axis=1).sum()) if len(q) > 1 else 0.0
+            if len(q) > 1 and a.min() > -0.02 * H and (best is None or size < best[0]):
+                best = (size, q[::-1])
+    return None if best is None else best[1]
+
+
 def suggest(latex_obj, stretch=1.5):
     """Does the skin need a seam card, and where? The skin comes off over the
     bottom opening; if it has to stretch over a part well bigger round than
@@ -161,7 +243,9 @@ def suggest(latex_obj, stretch=1.5):
         if r > best:
             best, top, low = r, z, lowest[0]
     if best < stretch or top is None:
-        return {"needed": False, "ratio": round(best, 2)}
+        more = limbs.openings(latex_obj)
+        return {"needed": False, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2),
+                "openings": more or [], "limbs_seen": more is not None}
     # the plainest side over that height: the smoothest outline seen from each direction
     band = (co[:, 2] >= z0) & (co[:, 2] <= top)
     pts = co[band]
@@ -186,7 +270,14 @@ def suggest(latex_obj, stretch=1.5):
         prof = np.where(np.isnan(prof), np.nanmean(prof), prof)
         rough = float(np.abs(np.diff(prof, 2)).sum())
         scores.append((rough, th))
-    rough, th = min(scores)
+    # the plainest one that runs all the way down: a side that looks into a gap is no use
+    scores.sort()
+    rough, th = scores[0]
+    line = None
+    for rough_, th_ in scores:
+        if rough_ < 1e9 and (line := _up_the_side(co, tris, (cx, cy), (math.cos(th_), math.sin(th_)), top)) is not None:
+            rough, th = rough_, th_
+            break
     d = Vector((math.cos(th), math.sin(th), 0))
     zm = (z0 + top) / 2
     m = (np.abs(co[:, 2] - zm) < 3.0)
@@ -196,5 +287,7 @@ def suggest(latex_obj, stretch=1.5):
     sel = side < 5.0
     a = float(along[sel].max()) if sel.any() else 0.0
     pt = Vector((cx, cy, zm)) + d * a
-    return {"needed": True, "ratio": round(best, 2), "point": [float(x) for x in pt], "out": [d.x, d.y, 0.0],
+    more = limbs.openings(latex_obj, None if line is None else thin_line(line, H / 60))
+    return {"needed": True, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2), "line": None if line is None else as_list(thin_line(line, H / 150)),
+            "openings": more or [], "limbs_seen": more is not None, "point": [float(x) for x in pt], "out": [d.x, d.y, 0.0],
             "top": round(top + 0.15 * (z1 - z0) * 0, 1), "narrow_at": round(low, 1)}

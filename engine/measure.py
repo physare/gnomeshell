@@ -25,7 +25,8 @@ def signature(latex_obj):
 
 def _cuts(latex_obj, pieces, draft_deg):
     """The overhang left (% of the surface) with one flat cut, and with up to
-    `pieces` pieces. The scene's own CUT_auto plane is left as it was."""
+    `pieces` pieces, and where: (that, {pieces: the cuts}, {pieces: the pieces
+    and the way each comes off}). The scene's own CUT_auto plane is left as it was."""
     import bpy
     had = bpy.data.objects.get("CUT_auto")
     if had is not None:
@@ -39,12 +40,71 @@ def _cuts(latex_obj, pieces, draft_deg):
             had.name = "CUT_auto"
     halves = [{"id": "1p", "hs": [(p, n)]}, {"id": "1n", "hs": [(p, [-x for x in n])]}]
     curve = [[2, round(float(two["overhang_pct"]), 2)]]
+    first = {"id": 1, "parent": None, "point": p, "normal": n}
+    cuts, parts = {2: [first]}, {2: [{"hs": halves[0]["hs"], "pull": n}, {"hs": halves[1]["hs"], "pull": [-x for x in n]}]}
     if pieces > 2 and curve[0][1] > 0.2:
         more = ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2)
         k = 2 + len(more["cuts"])
         if k > 2:
             curve.append([k, min(curve[0][1], more["after_pct"])])
-    return curve
+            cuts[k] = [first] + more["cuts"]
+            parts[k] = [{"hs": _sides(pid, cuts[k]), "pull": d} for pid, d in more["pulls"].items()]
+    return curve, cuts, parts
+
+
+def _sides(piece, cuts):
+    """The sides of the cuts a piece lies on, from its name ("1p.3n")."""
+    by = {c["id"]: c for c in cuts}
+    return [(by[int(k[:-1])]["point"], [x if k[-1] == "p" else -x for x in by[int(k[:-1])]["normal"]]) for k in piece.split(".")]
+
+
+def _cut_lines(co, tris, cuts):
+    """Each cut as the lines it makes on the surface, inside the piece it splits."""
+    z0, span = float(co[:, 2].min()), float(np.ptp(co, axis=0).max())
+    out = []
+    for c in cuts:
+        lines = []
+        for q in seam.outlines(co, tris, c["point"], c["normal"]):
+            if np.linalg.norm(np.ptp(q, axis=0)) < 0.02 * span:
+                continue
+            q = seam.thin_line(np.vstack([q, q[:1]]), span / 150)
+            on = q[:, 2] > z0 + 0.003 * span + 0.05  # not across the bottom
+            for p, n in _sides(c["parent"], cuts) if c["parent"] else ():
+                on &= (q - np.array(p)) @ np.array(n) >= -0.05
+            if on.all():
+                lines.append(q)
+                continue
+            q, on = q[:-1], on[:-1]
+            k = int(np.argmin(on))
+            q, on = np.roll(q, -k, 0), np.roll(on, -k)  # start where it's left out, so no line is split at the seam
+            for run in np.split(np.arange(len(q)), np.nonzero(np.diff(on.astype(int)))[0] + 1):
+                if on[run[0]] and len(run) > 2:
+                    lines.append(q[run])
+        out.append({"point": [float(x) for x in c["point"]], "normal": [float(x) for x in c["normal"]], "parent": c["parent"], "id": c["id"],
+                    "lines": [seam.as_list(q) for q in lines]})
+    return out
+
+
+def _upright(latex_obj):
+    """The best cut that stands upright, which is what two halves of a skin or
+    of a mold box part along."""
+    import moldbox  # it uses this file too
+    p, n = moldbox._parting(latex_obj, {})
+    return {"id": 1, "parent": None, "point": list(p), "normal": list(n)}
+
+
+def _passes(o, line, near):
+    """Whether the main opening goes over both the tight and the wide ring of a limb."""
+    return bool(line) and all(np.linalg.norm(np.array(line)[:, None] - np.array(o[k])[None], axis=2).min() < near for k in ("tight", "wide"))
+
+
+def _opened(o, cuts):
+    """Whether one of the cuts goes through both the tight and the wide ring of a limb, which opens it."""
+    for c in cuts:
+        s = [(np.array(o[k]) - np.array(c["point"])) @ np.array(c["normal"]) for k in ("tight", "wide")]
+        if all(x.min() < 0 < x.max() for x in s):
+            return True
+    return False
 
 
 def _flat_back(co, cen, nrm, area):
@@ -72,22 +132,23 @@ def _flat_back(co, cen, nrm, area):
 
 def _thickness(co, tris, cen, nrm, area, base):
     """How thick the model is under points spread over its surface: straight in
-    to the other side. Rays that leave through a side at an angle (near an
-    edge) are left out."""
+    to the other side, and which triangles those are. Rays that leave through a
+    side at an angle (near an edge) are left out."""
     tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
     ok = np.nonzero(~base)[0]
     if not len(ok):
-        return np.zeros(0)
+        return np.zeros(0), np.zeros(0, int)
     rng = np.random.default_rng(0)
     pick = rng.choice(ok, THIN_RAYS, p=area[ok] / area[ok].sum())
     # a random point on each picked triangle needs its corners; the middle is near enough on a scan
-    out = []
+    out, at = [], []
     for i in pick:
         d = Vector((-nrm[i]).tolist())
         h = tree.ray_cast(Vector(cen[i].tolist()) + d * 1e-3, d)
         if h[0] is not None and abs(h[1].normalized().dot(d)) > 0.7:
             out.append(h[3])
-    return np.array(out)
+            at.append(i)
+    return np.array(out), np.array(at, int)
 
 
 def _detail(co, tris, radius, skip_below):
@@ -118,8 +179,10 @@ def _detail(co, tris, radius, skip_below):
     return 100 * float(w[tight].sum()) / total, 100 * float(w[fine].sum()) / total
 
 
-def measure(latex_obj, settings=None, limits=None, progress=None):
-    """Everything the advisor needs, in mm, mm², mm³ and % of the surface."""
+def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
+    """Everything the advisor needs, in mm, mm², mm³ and % of the surface.
+    gaps: the closed gaps (web.find), when they were looked for already. Where
+    each finding is on the model comes under "places"."""
     say = progress or (lambda t: None)
     s = settings or {}
     lim = lambda k, d: float((limits or {}).get(k, d))  # noqa: E731
@@ -146,22 +209,37 @@ def measure(latex_obj, settings=None, limits=None, progress=None):
         out["back"] = {"flat": round(min(1.0, share), 2), "depth_ratio": round(float(ratio), 3), "depth": round(depth, 1), "width": round(wid, 1),
                        "length": round(length, 1), "overhang_pct": round(100 * under / total, 2), "down": bool(n[2] < -0.5)}
     say("Trying cuts for the least overhang")
-    out["cuts"] = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft)
+    out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft)
+    upright = _upright(latex_obj)
+    places = {"cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]),
+              "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
     say("Checking how far a skin has to stretch")
     sm = seam.suggest(latex_obj)
     # a shape that lifts straight off needs no stretch, whatever its outlines do (a relief's separate bumps)
     lifts = out["lift_pct"] < 1.0
     out["stretch"] = 1.0 if lifts else float(sm["ratio"])
+    out["body_stretch"] = 1.0 if lifts else float(sm["body"])
     out["card"] = bool(sm["needed"]) and not lifts
+    # where an opening would go even on a body that hardly needs one: a stiffer rubber, or a gap, can still call for it
+    main = sm if sm["needed"] or lifts else seam.suggest(latex_obj, 1.0001)
+    # the parts that need an opening of their own, and which cuts would give them one
+    apart = [] if lifts else sm["openings"]
+    out["limbs"] = [{"ratio": o["ratio"], "slit": _passes(o, main.get("line"), 0.03 * float(dims.max())), "upright": _opened(o, [upright]), "cuts": {str(k): _opened(o, v) for k, v in cuts.items()}} for o in apart]
+    out["limbs_seen"] = sm["limbs_seen"]
+    places["slit"] = {k: main[k] for k in ("line", "point", "out", "top")} if main["needed"] and not lifts else None
+    places["limbs"] = [{k: v for k, v in o.items() if k not in ("tight", "wide")} for o in apart]
     if out["card"]:
         out["wide_at"], out["narrow_at"] = round(sm["top"] - z0, 1), round(sm["narrow_at"] - z0, 1)
     say("Looking for closed gaps")
-    out["gaps_cm2"] = [w["area"] for w in gapweb.find(latex_obj, progress)]
+    gaps = gapweb.find(latex_obj, progress) if gaps is None else gaps
+    out["gaps_cm2"] = [w["area"] for w in gaps]
+    places["gaps"] = [dict(w, loops=q) for w, q in zip(gaps, gapweb.outline(latex_obj, gaps))]
     say("Looking for thin parts")
-    t = _thickness(co, tris, cen, nrm, area, base)
+    t, under = _thickness(co, tris, cen, nrm, area, base)
     thin = lim("thin_mm", 10)
     out["thin_pct"] = round(100 * float((t < thin).mean()), 1) if len(t) else 0.0
     out["thinnest"] = round(float(np.percentile(t, 1)), 1) if len(t) else None
+    places["thin"] = [[round(float(x), 2) for x in (*cen[i], *nrm[i])] for i in under[t < thin][:1500]]
     r = lim("detail_mm", 2)
     tight, fine = _detail(co, tris, r, z0 + 0.01 * H + 0.2)
     out["detail_pct"] = round(tight, 1)
@@ -170,4 +248,5 @@ def measure(latex_obj, settings=None, limits=None, progress=None):
     _, info = pour.suggest(co, tris, (), str(s.get("pour_from", "base")), float(s.get("vent_d_mm", 6)), float(s.get("vent_h_mm", 20)),
                            float(s.get("vent_min_mm3", 100)), float(s.get("pour_d_mm", 20)), float(s.get("pour_h_mm", 30)))
     out["air_pockets"] = sum(1 for p in info["pockets"] if p["volume"] >= float(s.get("vent_min_mm3", 100)))
+    out["places"] = places
     return out
