@@ -199,6 +199,7 @@
       <section class="pane" id="paneCut" data-tab="cuts" hidden>
         <div class="ptabs" role="tablist" aria-label="Side panel" id="ptabs">
           <button type="button" role="tab" data-tab="scan" aria-selected="false" title="Size and prepare the scan (1)"><svg class="ti" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>Scan<span class="n" id="tabScan"></span></button>
+          <button type="button" role="tab" data-tab="mold" aria-selected="false" title="Mold advisor: how to mold this model, and in what (6)"><svg class="ti" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12l-2 16H8z"/></svg>Mold<span class="n" id="tabMold"></span></button>
           <button type="button" role="tab" data-tab="cuts" aria-selected="true" title="Cuts, pieces and saved layouts (2)"><svg class="ti" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>Cuts<span class="n" id="tabCuts"></span></button>
           <button type="button" role="tab" data-tab="insert" aria-selected="false" title="Silicone insert (3)"><svg class="ti" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16v11H4z"/><path d="M8 8V5h8v3M12 12v4"/></svg>Insert<span class="n" id="tabInsert"></span></button>
           <button type="button" role="tab" data-tab="mask" aria-selected="false" title="Paint mask: a cover to spray through (5)"><svg class="ti" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12c0-5 4-8 9-8s9 3 9 8-4 8-9 8-9-3-9-8z"/><circle cx="8.5" cy="11" r="2"/><circle cx="15.5" cy="11" r="2"/></svg>Mask<span class="n" id="tabMask"></span></button>
@@ -406,6 +407,24 @@
             
             </div>
           </details>
+
+          <div class="mold-pane" data-in="mold">
+            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. The rules are guidance: test on something small first.">?</span></div>
+            <div class="fields">
+              <label for="advCasting">Casting material<select id="advCasting"></select></label>
+              <label for="advCasts">Casts planned<input id="advCasts" type="number" step="1" min="1" max="10000" value="10"></label>
+              <label for="advOriginal">Original made of<select id="advOriginal"></select></label>
+            </div>
+            <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
+            <div id="advOut" aria-live="polite"></div>
+            <details class="group" id="advLimits">
+              <summary><span>Limits</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="These numbers are our judgment, not manufacturer data. Change them as your own molds show better. They are kept for every scan.">?</span></summary>
+              <div class="group-body">
+                <div class="fields" id="advLimitList"></div>
+                <button type="button" class="btn sm" id="advLimitReset">Reset limits</button>
+              </div>
+            </details>
+          </div>
 
           <div data-in="cuts" class="head-row">
             <h2>Cuts</h2>

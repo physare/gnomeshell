@@ -336,11 +336,11 @@ def _flexible(key, m, data, L, inp, amt):
     if key == "latex":
         lo, hi = mat["facts"]["shrinkage_pct"]["value"]
         sc.add("shrink", f"Its data sheet lists {lo:g} to {hi:g}% shrinkage while drying, so it is the wrong choice when size has to be exact.", "hx974")
-    if m["thin_pct"] >= L["thin_share"]:
+    if m["thin_pct"] >= L["thin_share"] and not relief:  # a relief is thin all over, and lies on its back
         if (mat["facts"]["hardness_shore_a"]["value"] or 0) >= 40:
             sc.add("thin_stiff", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and firm rubber can snap thin parts coming off.")
         else:
-            sc.add("thin_soft", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and a soft skin peels off gently.")
+            sc.add("thin_soft", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and soft rubber peels off gently.")
     _casts(sc, key, inp, L)
     return sc, seam_
 
@@ -418,7 +418,7 @@ def advise(m, inputs=None, data=None):
             "id": key, "name": mat["name"], "example": mat["example"], "verdict": sc.verdict(), "score": round(sc.total, 1), "out": sc.out,
             "seam": {"id": seam_[0], "name": seam_[1], "why": seam_[2]},
             "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
-            "reasons": sorted(sc.reasons, key=lambda r: -abs(r["points"])),
+            "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
             "amount": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in amt.items()},
             "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": mat["facts"], "support": supp, "links": _links(key, seam_[0], m, supp)})
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}

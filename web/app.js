@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.17.19"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.18.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1587,7 +1587,7 @@ const KEYS = [
   ["H / Alt+H", "Hide the row picked in the Scene list / show everything"], ["X", "Overhangs in red on or off"], ["T", "Test slices on or off"],
   ["N", "Hide or show the side panel"], ["Ctrl+S", "Save this cut layout"], ["Ctrl+B", "Build the shell"],
   ["Ctrl+T", "New tab, to open another scan"], ["Ctrl+W", "Close this tab (it asks first)"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next tab / the one before"],
-  ["F", "Fit the view"], ["Numpad 1 / 3 / 7", "Front / side / top view"], ["Ctrl+Numpad 7", "From underneath"], ["K", "Keep box: cut away a bench or table round the scan"], ["1 / 2 / 3 / 4 / 5", "Scan / Cuts / Insert / Settings / Mask tab"], ["B / E", "Paint mask: add / subtract"], ["O / X / F / U", "Paint mask: draw an ellipse / box / free line, or brush"], ["[ / ]", "Paint mask: smaller / bigger brush"], ["I", "Insert view, when the insert is on"], ["?", "Show these keys"],
+  ["F", "Fit the view"], ["Numpad 1 / 3 / 7", "Front / side / top view"], ["Ctrl+Numpad 7", "From underneath"], ["K", "Keep box: cut away a bench or table round the scan"], ["1 / 2 / 3 / 4 / 5 / 6", "Scan / Cuts / Insert / Settings / Mask / Mold tab"], ["B / E", "Paint mask: add / subtract"], ["O / X / F / U", "Paint mask: draw an ellipse / box / free line, or brush"], ["[ / ]", "Paint mask: smaller / bigger brush"], ["I", "Insert view, when the insert is on"], ["?", "Show these keys"],
 ];
 $("#keysList").innerHTML = KEYS.map(([k, v]) => `<dt class="mono">${k}</dt><dd>${v}</dd>`).join("");
 $("#keysBtn").onclick = () => { $("#keys").hidden = !$("#keys").hidden; };
@@ -1632,7 +1632,7 @@ addEventListener("keydown", (e) => {
     else if (S.active != null) deleteCuts([S.active]);
     return;
   }
-  const tabKey = { Digit1: "scan", Digit2: "cuts", Digit3: "insert", Digit4: "settings", Digit5: "mask" }[e.code];
+  const tabKey = { Digit1: "scan", Digit2: "cuts", Digit3: "insert", Digit4: "settings", Digit5: "mask", Digit6: "mold" }[e.code];
   if (curTab() === "mask" && maskKey(e)) { e.preventDefault(); return; }
   if (tabKey) { e.preventDefault(); showTab(tabKey); return; }
   const act = {
@@ -1852,7 +1852,9 @@ $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") sav
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
+  advReset(); // so was the mold advice
   $("#fileName").textContent = info.file || info.name;
+  renderOutliner(); // it shows the name too
   $("#fileMeta").textContent = `${info.dims.join(" × ")} mm · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
   $("#fileMeta").classList.toggle("bad", !info.watertight);
   const tried = S.repairTried === info.name;
@@ -3104,6 +3106,150 @@ $("#saveModel").onclick = () => withBusy(baseH() ? "Adding the base and saving" 
 $("#showModel").onclick = () => api("/api/show_model", {}).catch((e) => toast(e.message));
 baseLabels();
 
+// ------------------------------------------------------------ mold advisor
+// The engine measures the model and ranks the ways to mold it; this shows them.
+var ADV = { opt: null, r: null, open: new Set(), seq: 0 }; // var: showScan may run before this line
+const advUS = () => window.__units?.get() === "in";
+const advRound = (v) => String(+(v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)));
+const advKg = (v) => (advUS() ? (v * 2.20462 < 1 ? `${advRound(v * 35.274)} oz` : `${advRound(v * 2.20462)} lb`) : v < 1 ? `${Math.round(v * 1000)} g` : `${advRound(v)} kg`);
+const advL = (v) => (advUS() ? (v * 0.264172 < 0.25 ? `${advRound(v * 33.814)} fl oz` : `${advRound(v * 0.264172)} gal`) : v < 1 ? `${Math.round(v * 1000)} ml` : `${advRound(v)} L`);
+const advText = (t) => maskEsc(t).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? advKg(+v) : advL(+v)));
+const advPlural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const ADV_VERDICT = { suited: ["Suited", ""], possible: ["Possible", " warn"], unsuitable: ["Unsuitable", " bad"] };
+const ADV_FACTS = {
+  density_g_cc: ["Density", "g/cm³"], wet_density_g_cc: ["Density, wet", "g/cm³"], solids_pct: ["Solids", "%"], water_per_100: ["Water per 100 plaster", ""],
+  hardness_shore_a: ["Hardness", "Shore A"], elongation_pct: ["Elongation", "%"], tear: ["Tear strength", ""], shrinkage_pct: ["Shrinkage", "%"],
+  thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"],
+};
+const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
+const ADV_LINKS = { cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
+const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
+function advSource(id, text) {
+  const s = ADV.r.sources[id];
+  return s ? `<a href="${maskEsc(s.url)}" target="_blank" rel="noopener" title="${maskEsc(`${s.maker}: ${s.title}. Read ${s.read} (${s.how}).`)}">${maskEsc(text || s.maker)}</a>` : "";
+}
+function advFacts(facts) {
+  const used = [];
+  const rows = Object.entries(facts).map(([k, f]) => {
+    const [name, unit] = ADV_FACTS[k] || [k, ""];
+    if (f.source && !used.includes(f.source)) used.push(f.source);
+    const u = unit === "%" ? "%" : unit ? " " + unit : "", v = f.value;
+    const text = v == null ? "unknown" : Array.isArray(v) ? (v[0] === v[1] ? `${v[0]}${u}` : `${v[0]}${unit === "mm" ? " mm" : ""} to ${v[1]}${u}`)
+      : typeof v === "number" ? `${v}${u}` : /\d$/.test(v) ? v + u : v;
+    return `<dt>${name}</dt><dd class="${v == null ? "faint" : ""}">${maskEsc(text)}${v != null && f.note ? ` <span class="faint">(${maskEsc(f.note)})</span>` : ""}</dd>`;
+  });
+  return `<dl class="kv">${rows.join("")}</dl>` + (used.length ? `<div class="adv-src">${used.map((id) => {
+    const s = ADV.r.sources[id];
+    return `<span>${advSource(id, `${s.maker}: ${s.title}`)}, read ${s.read} (${maskEsc(s.how)})</span>`;
+  }).join("")}</div>` : "");
+}
+const advGroup = (key, head, body, extra = "") => `<details class="group${extra}" data-adv="${key}"${ADV.open.has(key) ? " open" : ""}><summary>${head}</summary><div class="group-body">${body}</div></details>`;
+function advCard(x) {
+  const a = x.amount, reasons = x.reasons.map((r) => `<li class="${r.points <= -100 ? "stop" : r.good ? "good" : "less"}"><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("");
+  const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p></div>`).join("");
+  const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
+    ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
+  const body = `<div class="adv-pills"><span class="chip plain">${maskEsc(x.seam.name)}</span><span class="chip plain">${maskEsc(x.mother)}</span></div>
+    <ul class="adv-list">${reasons}</ul>
+    <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+    <div class="row-label">Risks</div>
+    <ul class="adv-list">${x.risks.map((r) => `<li><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("")}</ul>
+    ${shells ? advGroup(x.id + ":shells", "<span>Mother mold options</span>", shells + (x.mothers[0] ? `<div class="row-label">${maskEsc(x.mothers[0].name)}</div>` + advFacts(x.mothers[0].facts) : "")) : ""}
+    ${advGroup(x.id + ":facts", "<span>Material facts</span>", advFacts(x.facts))}
+    <p class="adv-note">${maskEsc(x.support.text)}</p>
+    ${x.links.length ? `<div class="card-acts">${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>` : ""}`;
+  return advGroup(x.id, `<span>${maskEsc(x.name)}</span>${advChip(x.verdict)}`, body, " adv");
+}
+function advMeasured(r) {
+  const m = r.measures, b = m.back, last = m.cuts.at(-1), one = m.cuts[0], pc = (v) => `${+v.toFixed(1)}%`;
+  const rows = [["Size", `${m.dims.map((v) => +v).join(" × ")} mm`], ["Volume", m.closed ? advL(m.volume_mm3 / 1e6) : "unknown, the mesh has holes"],
+    ["Surface", `${(m.area_mm2 / 100).toFixed(0)} cm²`], ["Cast weight", r.cast_kg == null ? "unknown" : advKg(r.cast_kg)],
+    ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
+  if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
+  rows.push(["Stretch to come off whole", `${m.stretch.toFixed(1)}×`], ["Closed gaps", m.gaps_cm2.length ? `${m.gaps_cm2.length} (${m.gaps_cm2.map((g) => `${g} cm²`).join(", ")})` : "none"],
+    ["Thin parts", m.thin_pct ? `${pc(m.thin_pct)} of the surface` : "none"], ["Thinnest", m.thinnest == null ? "unknown" : `${m.thinnest} mm`],
+    ["Fine detail", m.detail_seen ? `${pc(m.detail_pct)} of the surface` : "unknown, the mesh is coarse"], ["Air pockets in the pour", m.air_pockets || "none"]);
+  if (r.relief) rows.push(["Flat relief", `${b.depth} mm deep`]);
+  return `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+}
+function advRender() {
+  const r = ADV.r, out = $("#advOut");
+  $("#tabMold").textContent = r && r.methods[0].verdict !== "unsuitable" ? ADV_SHORT[r.methods[0].id] : "";
+  $("#advGo").textContent = r ? "Recommend again" : "Recommend a mold";
+  $("#advGo").hidden = !!r; // a change to any choice updates the advice by itself
+  if (!r) { out.innerHTML = ""; return; }
+  const [first, ...rest] = r.methods;
+  out.innerHTML = `<h2>${first.verdict === "unsuitable" ? "Closest fit" : "Recommended"}</h2>${advCard(first)}<h2>Alternatives</h2>${rest.map(advCard).join("")}
+    <h2>This model</h2>${advGroup("measures", "<span>Measurements</span>", advMeasured(r), " adv-meas")}
+    ${advGroup("unknown", "<span>Not judged from the model</span>", `<ul class="adv-list">${r.unknown.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ul>`)}`;
+}
+function advReset() {
+  ADV.r = null; ADV.seq++; ADV.open.clear(); advRender();
+  if (curTab() === "mold") setTimeout(advOpen, 0);
+}
+function advShow(r) {
+  const top = ADV.r?.methods[0].id;
+  ADV.r = r;
+  if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); }
+  $("#advCasting").value = r.inputs.casting; $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
+  advRender();
+}
+const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value });
+function advLimits() {
+  const f = (u) => (advUS() ? { kg: 2.20462, l: 0.264172 }[u] || 1 : 1), un = (u) => (advUS() ? { kg: "lb", l: "gal" }[u] || u : { l: "L" }[u] || u);
+  $("#advLimitList").innerHTML = ADV.opt.limits.map((l) => `<label for="lim_${l.id}">${maskEsc(l.label)}${l.unit ? ` (${un(l.unit)})` : ""}<input id="lim_${l.id}${l.unit === "mm" && !l.id.endsWith("_mm") ? "_mm" : ""}" data-lim="${l.id}" data-f="${f(l.unit)}" type="number" step="any" value="${+(l.value * f(l.unit)).toFixed(3)}"></label>`).join("");
+}
+async function advOptions() {
+  if (ADV.opt) return;
+  ADV.opt = await api("/api/advisor");
+  const fill = (id, list, v) => { $(id).innerHTML = list.map((o) => `<option value="${o.id}">${maskEsc(o.name)}</option>`).join(""); $(id).value = v; };
+  fill("#advCasting", ADV.opt.castings, ADV.opt.defaults.casting); fill("#advOriginal", ADV.opt.originals, ADV.opt.defaults.original);
+  $("#advCasts").value = ADV.opt.defaults.casts;
+  advLimits();
+}
+async function advOpen() { // the tab opened: bring back what was worked out for this scan before
+  if (!S.scan || ADV.r || curTab() !== "mold") return;
+  const seq = ADV.seq, again = () => { if (seq === ADV.seq) setTimeout(() => { if (seq === ADV.seq) advOpen(); }, 400); };
+  if (busyNow()) return again(); // a scan still opening, say
+  try {
+    await advOptions();
+    const r = await api("/api/advise", { peek: true });
+    if (r.methods.length && seq === ADV.seq && !ADV.r) advShow(r);
+  } catch (e) { if (/Still working/.test(e.message)) again(); /* otherwise the button still works */ }
+}
+async function advAsk() {
+  if (!S.scan) return;
+  const first = !ADV.r;
+  await withBusy("Working out how to mold it", async () => { await advOptions(); advShow(await api("/api/advise", { inputs: advInputs() })); }, true);
+  if (first && ADV.r) $("#advOut").scrollIntoView({ block: "start" });
+}
+$("#advGo").onclick = advAsk;
+["#advCasting", "#advOriginal", "#advCasts"].forEach((id) => $(id).addEventListener("change", () => {
+  const n = $("#advCasts"), v = +n.value;
+  if (!(v >= 1 && v <= 10000 && Number.isInteger(v))) { toast("Casts planned must be a whole number from 1 to 10000."); n.value = ADV.r?.inputs.casts ?? 10; return; }
+  if (ADV.r) advAsk();
+}));
+$("#advOut").addEventListener("toggle", (e) => { const k = e.target.dataset?.adv; if (k) ADV.open[e.target.open ? "add" : "delete"](k); }, true);
+$("#advOut").addEventListener("click", (e) => {
+  const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
+  if (to === "cuts") { showTab("cuts"); return; }
+  showTab("scan");
+  const d = $(`details[data-pnl="${{ seam: "seam", webs: "webs", vents: "spout" }[to]}"]`);
+  d.open = true;
+  setTimeout(() => (to === "vents" ? $("#airFind") : d).scrollIntoView({ block: to === "vents" ? "center" : "start" }), 60);
+});
+$("#advLimitList").addEventListener("change", async (e) => {
+  const k = e.target.dataset.lim; if (!k) return;
+  try { ADV.opt = await api("/api/advisor_limits", { limits: { [k]: +(+e.target.value / +e.target.dataset.f).toFixed(4) } }); } catch (err) { toast(err.message); advLimits(); return; }
+  if (ADV.r) advAsk();
+});
+$("#advLimitReset").onclick = async () => {
+  try { ADV.opt = await api("/api/advisor_limits", { reset: true }); } catch (e) { toast(e.message); return; }
+  advLimits();
+  if (ADV.r) advAsk();
+};
+$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); }, 0)));
+
 // ------------------------------------------------------------ side panel tabs
 // One job per tab. Each tab keeps its own scroll place.
 const tabScroll = {};
@@ -3119,14 +3265,15 @@ function showTab(t) {
   drawSizer();
   if (S.T && (t === "scan" || was === "scan" || t === "mask" || was === "mask")) refresh({ keepHandle: true });
   maskVis();
+  if (t === "mold") advOpen();
 }
 $$("#ptabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 function paintTabs() {
   const d = S.scan ? modelDims() : null; // from the numbers, not the text (that may be in cm or inches)
-  $("#tabScan").textContent = d && d.length >= 3 ? `${Math.round(+d[2])} mm tall` : "";
+  $("#tabScan").textContent = d && d.length >= 3 ? `${Math.round(+d[2])} mm` : "";
   $("#tabCuts").textContent = S.T ? `${S.T.pieces.length} piece${S.T.pieces.length === 1 ? "" : "s"}` : "";
   $("#tabInsert").textContent = S.insert?.on ? "on" : "off";
-  $("#tabSettings").textContent = contourStyle() ? `contour · ${+S.settings.contour_mm} mm` : S.settings?.wall_mm != null ? `${+(+S.settings.wall_mm).toFixed(2)} mm wall` : "";
+  $("#tabSettings").textContent = contourStyle() ? `${+S.settings.contour_mm} mm` : S.settings?.wall_mm != null ? `${+(+S.settings.wall_mm).toFixed(2)} mm` : "";
 }
 
 // ------------------------------------------------------------ steps

@@ -1,0 +1,177 @@
+"""Tests for the Mold advisor, on made-up shapes.
+
+    blender -b --factory-startup --python engine/tests/test_advisor.py
+or, with the bpy package installed:  python engine/tests/test_advisor.py [Measuring|Ranking|Data ...]
+(the three groups don't depend on each other, so they can run side by side)
+"""
+import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
+import json
+import os
+import sys
+import unittest
+from urllib.parse import urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+
+import advisor  # noqa: E402
+import measure  # noqa: E402
+import mold_shell as ms  # noqa: E402
+import shapes  # noqa: E402
+
+CACHE = {}
+
+
+def model(name, **kw):
+    key = name + json.dumps(kw, sort_keys=True)
+    if key not in CACHE:
+        shapes.clear()
+        CACHE[key] = measure.measure(shapes.ALL[name](**kw))
+    return json.loads(json.dumps(CACHE[key]))  # a copy, and proof it can be saved
+
+
+def ranks(m, **inputs):
+    return {x["id"]: x for x in advisor.advise(m, inputs)["methods"]}
+
+
+def best(m, **inputs):
+    return advisor.advise(m, inputs)["methods"][0]
+
+
+class Measuring(unittest.TestCase):
+    def test_numbers_match_known_shapes(self):
+        m = model("dome")
+        self.assertAlmostEqual(m["volume_mm3"] / (2 / 3 * 3.14159 * 90 * 90 * 99), 1, delta=0.02)
+        self.assertEqual((m["lift_pct"], m["stretch"], m["gaps_cm2"]), (0.0, 1.0, []))
+        self.assertTrue(m["closed"])
+
+    def test_gaps_and_stretch_come_from_the_existing_tools(self):
+        shapes.clear()
+        o = shapes.figure()
+        import seam
+        import web
+        m = model("figure")
+        shapes.clear()
+        o = shapes.figure()
+        self.assertEqual(m["stretch"], seam.suggest(o)["ratio"])
+        self.assertEqual(m["gaps_cm2"], [w["area"] for w in web.find(o)])
+        self.assertGreaterEqual(len(m["gaps_cm2"]), 1)
+
+    def test_the_scene_is_left_as_it_was(self):
+        shapes.clear()
+        o = shapes.mushroom()
+        p = ms.suggest_cut(o, verbose=False)["object"]
+        p.location.x += 7
+        bpy.context.view_layer.update()
+        was = [list(r) for r in p.matrix_world]
+        names = sorted(x.name for x in bpy.data.objects)
+        measure.measure(o)
+        self.assertEqual(sorted(x.name for x in bpy.data.objects), names)
+        self.assertEqual([list(r) for r in bpy.data.objects["CUT_auto"].matrix_world], was)
+
+    def test_coarse_mesh_does_not_claim_to_know_the_detail(self):
+        self.assertFalse(model("bust")["detail_seen"])
+        self.assertIn("too coarse", " ".join(advisor.advise(model("bust"))["unknown"]))
+        self.assertGreater(model("intricate")["detail_pct"], 20)
+
+
+class Ranking(unittest.TestCase):
+    def test_different_shapes_get_different_answers(self):
+        self.assertEqual(best(model("relief"))["id"], "urethane_pour")
+        self.assertEqual(best(model("relief"))["seam"]["name"], "Open-face block")
+        self.assertEqual(best(model("mushroom"))["id"], "latex")
+        self.assertEqual(best(model("figure"))["id"], "latex")
+        self.assertEqual(best(model("bust"))["id"], "latex")
+        self.assertEqual(best(model("bust"))["mothers"][0]["id"], "fiberglass")
+        self.assertEqual(best(model("intricate"))["id"], "silicone_pour")
+        self.assertEqual(best(model("dome"))["seam"]["id"], "glove")
+
+    def test_size(self):
+        small, big = ranks(model("figure", s=0.3)), ranks(model("figure", s=2.5))
+        self.assertGreater(small["silicone_pour"]["score"], big["silicone_pour"]["score"])
+        self.assertGreater(small["urethane_pour"]["score"], big["urethane_pour"]["score"])
+        self.assertGreater(big["latex"]["score"], small["latex"]["score"])
+        self.assertEqual(big["urethane_pour"]["verdict"], "unsuitable")
+
+    def test_overhang(self):
+        m = model("mushroom")
+        scores = []
+        for left in (0.2, 1.5, 6.0):
+            m["cuts"] = [[2, left]]
+            scores.append(ranks(m))
+        rigid = [s["plaster_piece"]["score"] for s in scores]
+        self.assertTrue(rigid[0] > rigid[1] > rigid[2] or (rigid[0] > rigid[1] and scores[2]["plaster_piece"]["out"]))
+        self.assertEqual(scores[2]["plaster_piece"]["verdict"], "unsuitable")
+        self.assertGreater(scores[0]["latex"]["score"], scores[2]["latex"]["score"])
+        self.assertLess(scores[0]["urethane_brush"]["score"], scores[2]["urethane_brush"]["score"])
+
+    def test_stretch(self):
+        m, plans = model("mushroom"), []
+        for r in (1.1, 2.5, 8.0):
+            m["stretch"] = r
+            plans.append(ranks(m))
+        self.assertEqual([p["latex"]["seam"]["id"] for p in plans], ["glove", "slit", "two_piece"])
+        for k in ("latex", "urethane_brush", "silicone_brush", "urethane_pour", "silicone_pour"):
+            s = [p[k]["score"] for p in plans]
+            self.assertTrue(s[0] >= s[1] >= s[2] and s[0] > s[2], (k, s))
+
+    def test_real_stalks_change_the_seam(self):
+        self.assertEqual(ranks(model("mushroom", stalk=62.0))["latex"]["seam"]["id"], "glove")
+        self.assertEqual(ranks(model("mushroom"))["latex"]["seam"]["id"], "slit")
+
+    def test_choices(self):
+        m = model("figure")
+        self.assertEqual(ranks(m, casting="resin")["latex"]["verdict"], "unsuitable")
+        self.assertEqual(ranks(m, original="clay_sulfur")["silicone_brush"]["verdict"], "unsuitable")
+        self.assertEqual(best(model("mushroom"), casting="slip")["id"], "plaster_piece")
+        few, many = ranks(m, casts=1), ranks(m, casts=200)
+        self.assertGreater(many["urethane_brush"]["score"], few["urethane_brush"]["score"])
+        for bad in ({"casting": "lava"}, {"casts": 0}, {"casts": "x"}, {"casts": 2.5}, {"original": "cheese"}):
+            with self.assertRaises(RuntimeError):
+                advisor.advise(m, bad)
+
+    def test_every_method_explains_its_score(self):
+        P = advisor.load_data()["points"]
+        for name in shapes.ALL:
+            for x in advisor.advise(model(name))["methods"]:
+                pts = sum(r["points"] for r in x["reasons"] if r["points"] > -100)
+                self.assertAlmostEqual(x["score"], P["start"] + pts, places=3, msg=(name, x["id"]))
+                self.assertTrue(x["reasons"] and x["support"]["text"] and x["seam"]["why"])
+                self.assertGreater(x["amount"]["kg"], 0)
+
+    def test_links_only_where_the_app_has_the_tool(self):
+        r = ranks(model("figure"))
+        self.assertEqual(r["latex"]["links"], ["cuts", "seam", "webs", "vents"])
+        self.assertNotIn("seam", r["silicone_pour"]["links"])
+        self.assertIn("cannot", r["silicone_pour"]["support"]["text"])
+
+
+class Data(unittest.TestCase):
+    def test_facts_have_a_source_and_unknowns_stay_blank(self):
+        d = advisor.load_data()
+        for group in ("materials", "mothers"):
+            for k, mat in d[group].items():
+                for name, f in mat["facts"].items():
+                    if f["value"] is None:
+                        self.assertIsNone(f["source"], (k, name))
+                    elif name != "coats":
+                        self.assertIn(f["source"], d["sources"], (k, name))
+        for s in d["sources"].values():
+            self.assertEqual(urlparse(s["url"]).scheme, "https")
+            self.assertRegex(s["read"], r"^\d{4}-\d\d-\d\d$")
+        self.assertTrue(all(v["basis"] == "judgment" for v in d["limits"].values()))
+        with open(advisor.DATA_FILE, encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("\u2014", text)
+        self.assertNotIn("$", text)
+
+    def test_own_limits(self):
+        d = advisor.load_data({"glove_latex": 4.0, "nonsense": 3, "slit_latex": -5})
+        self.assertEqual((d["limits"]["glove_latex"]["value"], d["limits"]["slit_latex"]["value"]), (4.0, 6.0))
+        self.assertEqual({x["id"]: x for x in advisor.advise(model("mushroom"), None, d)["methods"]}["latex"]["seam"]["id"], "glove")
+
+
+if __name__ == "__main__":
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "Ranking", "Data")], exit=False, verbosity=1).result.wasSuccessful()
+    sys.stdout.flush()
+    os._exit(0 if ok else 1)
