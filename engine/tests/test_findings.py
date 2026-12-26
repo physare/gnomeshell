@@ -149,7 +149,7 @@ class Limbs(unittest.TestCase):
         found = seam.suggest(make("runner"))["openings"]
         leg = [q for q in found if q["line"][-1][1] > 90]
         self.assertEqual(len(leg), 1)
-        self.assertFalse(leg[0]["steep"])
+        self.assertTrue(leg[0]["card"])
 
     def test_two_feet_each_open(self):
         s = seam.suggest(make("two_feet"))

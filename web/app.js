@@ -5,6 +5,7 @@ import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
 import { MARK, markItems, canShow, frameItems } from "./marks.js";
+import { cardSpec, cardCatches, leans, moveCard, undoMove } from "./cards.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
@@ -225,7 +226,9 @@ function scanStep(dir) {
   withBusy(dir === "undo" ? "Undoing the scan change" : "Redoing the scan change", async () => {
     let info;
     try { info = await api("/api/prep", { op: dir }); } catch (e) { from.push(entry); undoButtons(); throw e; }
-    to.push("SCAN" + snapshot());
+    const moved = JSON.parse(entry.slice(4)).moved;
+    to.push("SCAN" + JSON.stringify({ ...JSON.parse(snapshot()), moved }));
+    if (moved) seamMove(dir === "undo" ? undoMove(moved) : moved);
     await showScan(info, true);
     restore(entry.slice(4)); H.key = null; H.scanMark = null; undoButtons(); drawSizer();
   });
@@ -365,6 +368,7 @@ function refresh(o = {}) {
   estimate();
   applyInsView();
   scanTabQuiet();
+  if (SEAM.cards.length) seamNotes(); // the cuts and arrows decide what catches
   if (curTab() === "mold") twoRender();
 }
 // the Scan tab is about the model itself: the shell's cuts, pieces, arrows and slice line wait on the Cuts tab
@@ -1919,6 +1923,10 @@ $("#cleanWarnOff").onclick = () => {
   $("#cleanBtn").hidden = false;
 };
 async function showScan(info, keepCuts, restore, quiet) {
+  if (info.moved && H.scanMark) { // what was placed on the model goes along, and back again with Ctrl+Z
+    H.scanMark = "SCAN" + JSON.stringify({ ...JSON.parse(H.scanMark.slice(4)), moved: info.moved });
+    seamMove(info.moved);
+  }
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   advReset(); // so was the mold advice
@@ -3011,9 +3019,46 @@ var SEAM = { picking: false, cards: [] }; // var: drawSizer may run before this 
 let seamT = null;
 function renderSeam() {
   const z0 = S.scan ? S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2 : 0, z1 = S.scan ? z0 + +(S.scan.size || S.scan.dims)[2] : 100;
-  $("#seamCards").innerHTML = SEAM.cards.map((c, k) => `<div class="split-cut" data-k="${k}"><span>Card ${k + 1} · top</span><input type="range" min="${Math.ceil(z0 + 5)}" max="${Math.floor(z1)}" step="1" value="${Math.round(c.top)}"><input type="number" class="mono" step="1" value="${Math.round(c.top - z0)}" title="Height of the card's top above the bottom (mm)"><button type="button" class="btn sm" title="Remove this card">×</button></div>`).join("");
+  const slide = (k, c, a, name, most) => `<label class="slider">${name}<input type="range" data-a="${a}" min="${-most}" max="${most}" step="1" value="${c[a] || 0}"><span class="mono">${seamDeg(c[a])}</span></label>`;
+  $("#seamCards").innerHTML = SEAM.cards.map((c, k) => {
+    const lean = leans(c), long = Math.round((c.back || 0) + (c.ahead || 0));
+    const row = lean ? `<span>Card ${k + 1} · length</span><input type="range" data-len min="10" max="${Math.max(long, Math.ceil(markSize()))}" step="1" value="${long}"><input type="number" data-len class="mono" step="1" min="1" value="${long}" title="Length of the card along the model (mm)">`
+      : `<span>Card ${k + 1} · top</span><input type="range" min="${Math.ceil(z0 + 5)}" max="${Math.floor(z1)}" step="1" value="${Math.round(c.top)}"><input type="number" class="mono" step="1" value="${Math.round(c.top - z0)}" title="Height of the card's top above the bottom (mm)">`;
+    return `<div class="web-card" data-k="${k}"><div class="split-cut" data-k="${k}">${row}<button type="button" class="btn sm" title="Remove this card">×</button></div>
+      ${slide(k, c, "lean", "Lean", 90)}${lean ? slide(k, c, "turn", "Turn", 60) : ""}<ul class="adv-list seam-note" role="status"></ul></div>`;
+  }).join("");
+  seamNotes();
   $("#seamSave").disabled = $("#seamClear").disabled = !SEAM.cards.length;
   $("#seamSave").textContent = SEAM.cards.length > 1 ? `Save ${SEAM.cards.length} seam card STLs` : "Save seam card STL";
+}
+const seamDeg = (v) => `${v > 0 ? "+" : ""}${v || 0}°`;
+const seamSpecs = () => SEAM.cards.map(cardSpec);
+const seamKey = () => JSON.stringify([seamSpecs(), S.scan?.stl_url, ...["seam_w_mm", "seam_t_mm", "seam_gap_mm", "seam_rim_w_mm", "seam_rim_t_mm"].map((k) => S.settings?.[k])]);
+// What's wrong with each card, as {k, stop, text}: one that can't be made, or that the mother mold would catch on
+function seamTrouble() {
+  const info = SEAM.info?.key === seamKey() ? SEAM.info.cards : [], T = S.T, out = [];
+  const pieces = T?.pieces.map((P, i) => ({ pull: T.pull[i].toArray(), cells: P.cells.map((ci) => T.cells[ci].hs.map((h) => ({ n: h.n.toArray(), d: h.d }))) })) || [];
+  info.forEach((q, k) => {
+    if (q.error) { out.push({ k, stop: true, text: q.error }); return; }
+    if (!q.normal || !S.cuts.length) return; // an upright card has always gone in as it is
+    const on = cardCatches(q, pieces, tol(), Math.max(2, skinIs() ? S.scan.skin.thickness_mm : 0) + (q.thick || 0) / 2).map((i) => i + 1);
+    if (on.length) out.push({ k, stop: false, text: `Mother mold ${on.length > 1 ? "pieces" : "piece"} ${on.join(" and ")} would catch on this card coming off. Change Turn or Lean, or the ${on.length > 1 ? "pieces' arrows" : "piece's arrow"} or cut on the Cuts tab.` });
+  });
+  return out;
+}
+function seamNotes() {
+  const bad = seamTrouble();
+  $$("#seamCards .seam-note").forEach((el, k) => {
+    const html = bad.filter((b) => b.k === k).map((b) => `<li class="${b.stop ? "stop" : "less"}"><span>${maskEsc(b.text)}</span></li>`).join("");
+    if (el.innerHTML !== html) el.innerHTML = html;
+    el.hidden = !html;
+  });
+}
+function seamMove(M) { // the model was sized or turned
+  if (!SEAM.cards.length) return;
+  SEAM.cards = SEAM.cards.map((c) => moveCard(c, M));
+  groups.seam.clear(); // it was drawn for the model as it stood
+  setTimeout(() => { renderSeam(); updateSeam(); }, 0);
 }
 function drawSeamVis() { groups.seam.visible = !!(S.scan && S.step === "cut" && $("#tSeam").checked && !insViewOn()); }
 $("#tSeam").onchange = () => drawSeamVis();
@@ -3022,7 +3067,8 @@ function updateSeam() {
   seamT = setTimeout(async () => {
     if (!SEAM.cards.length) { groups.seam.clear(); return; }
     try {
-      const r = await api("/api/seam", { cards: SEAM.cards });
+      const key = seamKey(), r = await api("/api/seam", { cards: seamSpecs() });
+      SEAM.info = { key, cards: r.cards }; seamNotes();
       if (!r.url) { groups.seam.clear(); return; }
       const g = await loadSTL(r.url);
       groups.seam.clear();
@@ -3053,7 +3099,7 @@ $("#seamPick").onclick = () => {
 };
 $("#seamSuggest").onclick = () => withBusy("Checking the skin", async () => {
   const r = await api("/api/seam_suggest", {});
-  const own = (r.openings || []).filter((o) => o.steep).map(limbCard); // parts that need an opening of their own
+  const own = (r.openings || []).filter((o) => o.card).map(limbCard); // parts that need an opening of their own
   if (!r.needed && own.length) {
     SEAM.cards.push(...own); renderSeam(); updateSeam();
     toast(`The body doesn't need a seam card, but ${own.length > 1 ? `${own.length} parts standing clear of it do` : "a part standing clear of it does"}: the skin there has to stretch up to ${r.ratio}×.`, true); return;
@@ -3064,21 +3110,35 @@ $("#seamSuggest").onclick = () => withBusy("Checking the skin", async () => {
   toast(`The skin has to stretch ${r.body}× over a part bigger round than the narrowest part below it, so it needs a seam card. Put one up the plainest side, from the bottom to ${Math.round(r.top - (S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2))} mm up. ${own.length > 1 ? `${own.length} parts standing clear of the body get cards of their own. ` : own.length ? "A part standing clear of the body gets a card of its own. " : ""}Move ${own.length ? "them" : "it"} if you like.`, true);
 });
 $("#seamCards").addEventListener("input", (e) => {
-  const row = e.target.closest(".split-cut"); if (!row) return;
-  const c = SEAM.cards[+row.dataset.k], z0 = S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2;
+  const row = e.target.closest(".web-card"); if (!row) return;
+  const c = SEAM.cards[+row.dataset.k], z0 = S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2, a = e.target.dataset.a;
   const v = +e.target.value; if (!Number.isFinite(v)) return;
+  if (a) {
+    if (!c.along && c.back == null) Object.assign(c, { back: Math.round(Math.min(Math.max(10, c.top - z0), Math.max(30, markSize() * 0.25))), ahead: 0 }); // one placed by clicking starts to lean
+    c[a] = v; e.target.nextElementSibling.textContent = seamDeg(v);
+    updateSeam(); return;
+  }
+  const [rg, nm] = row.querySelectorAll(".split-cut input");
+  if ("len" in e.target.dataset) { // the end where it joins stays; the far end moves
+    if (v < 1) return;
+    const more = v - (c.back + c.ahead), cut = Math.min(0, c.ahead + more);
+    c.ahead = Math.max(0, c.ahead + more);
+    if (cut < 0) { const s = cardSpec(c); c.point = c.point.map((x, i) => x + s.along[i] * cut); c.back = Math.max(1, c.back + cut); }
+    if (e.target === rg) nm.value = v; else rg.value = v;
+    updateSeam(); return;
+  }
   c.top = e.target.type === "range" ? v : z0 + v;
-  const [rg, nm] = row.querySelectorAll("input");
   if (e.target === rg) nm.value = Math.round(c.top - z0); else rg.value = Math.round(c.top);
   updateSeam();
 });
+$("#seamCards").addEventListener("change", (e) => { if (e.target.dataset.a) { const k = e.target.closest(".web-card").dataset.k, a = e.target.dataset.a; renderSeam(); $(`#seamCards [data-k="${k}"] [data-a="${a}"]`)?.focus({ preventScroll: true }); } }); // an upright card and one that leans have different rows
 $("#seamCards").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   SEAM.cards.splice(+b.closest(".split-cut").dataset.k, 1); renderSeam(); updateSeam();
 });
 $("#seamClear").onclick = () => seamReset();
 $("#seamSave").onclick = () => withBusy("Making the seam cards", async () => {
-  const r = await api("/api/seam_save", { cards: SEAM.cards, open: true });
+  const r = await api("/api/seam_save", { cards: seamSpecs(), open: true });
   toast(`Saved ${r.files.map((f) => `${f.file} (${f.size[0]} × ${f.size[1]} mm)`).join(", ")} in the scan's folder, laid flat for printing. The folder is opening.`, true);
 });
 ["seam_w_mm", "seam_t_mm", "seam_gap_mm", "seam_rim_w_mm", "seam_rim_t_mm"].forEach((id) => $("#" + id).addEventListener("change", () => setTimeout(updateSeam, 500)));
@@ -3445,7 +3505,7 @@ function carryTo(key) { // the tool a finding goes on to, or null
   if (s.what === "gaps") return "Gap webs";
   if (s.what === "cuts") return "Cuts";
   if (s.what === "upright") return isPour(id) ? "Mold box" : "Two-piece skin";
-  if (s.what === "slit") return isPour(id) ? "Mold box" : s.main || s.limbs.some((k) => ADV.r.places.limbs[k]?.steep) ? "Seam card" : null;
+  if (s.what === "slit") return isPour(id) ? "Mold box" : s.main || s.limbs.some((k) => ADV.r.places.limbs[k]?.card) ? "Seam card" : null;
   return null;
 }
 function advPlace(key) { // under the picked reason: each place, and the way on to the tool
@@ -3453,7 +3513,7 @@ function advPlace(key) { // under the picked reason: each place, and the way on 
   const list = MARKS.items, to = carryTo(key), s = showOf(key);
   const rows = list.length > 1 ? list.map((x, i) => `<button type="button" class="gap-row" data-markitem="${i}" aria-pressed="${ADV.sel.i === i}"><i class="sw" style="background:${x.tone}" aria-hidden="true"></i><span>${x.label}</span><span class="mono faint">${x.note == null ? "" : `${Math.round(x.note)} mm up`}</span></button>`).join("") : "";
   const name = s.what === "gaps" && list.length > 1 ? `Open gap ${(ADV.sel.i ?? 0) + 1} in Gap webs` : `Open in ${to}`;
-  return `<div class="adv-place">${rows}${to ? `<button type="button" class="btn sm" data-carry>${name}</button>` : ""}</div>`;
+  return `<div class="adv-place">${rows}${to ? `<button type="button" class="btn sm" data-carry>${name}</button>` : ""}${to === "Two-piece skin" && s.limbs.some((k) => ADV.r.places.limbs[k]?.card) ? `<button type="button" class="btn sm" data-carry="apart">${s.limbs.length > 1 ? "Open the separate openings" : "Open the separate opening"} in Seam card</button>` : ""}</div>`;
 }
 function advMarks() { // drawn again whenever the advice or the pick changes
   const r = ADV.r, P = r?.places, sel = ADV.sel, first = r?.methods[0];
@@ -3476,6 +3536,7 @@ function advMarks() { // drawn again whenever the advice or the pick changes
   });
 }
 function marksVis() { // every frame, like the rest of the scene list
+  groups.seam.position.copy(groups.latex.position); groups.seam.scale.copy(groups.latex.scale); groups.seam.quaternion.copy(groups.latex.quaternion);
   if (!MARKS) return;
   const on = !!(MARKS.items.length && S.step === "cut" && S.scan && $("#tMarks").checked && !insViewOn() && !KEEP?.on && curTab() !== "mask" && (ADV.sel || (curTab() === "mold" && !boxOn() && !twoOn())));
   groups.marks.visible = on; $("#markLabels").hidden = !on;
@@ -3504,10 +3565,10 @@ function advGap(i) { // a gap's number pressed in the view: the reason that coun
     return;
   }
 }
-const limbCard = (o) => { const p = o.line[Math.floor(o.line.length / 2)]; return { point: p, out: o.out, top: o.top, bottom: o.bottom }; };
+const limbCard = (o) => ({ ...o.card });
 function advScanPanel(name) { showTab("scan"); const d = $(`details[data-pnl="${name}"]`); d.open = true; setTimeout(() => d.scrollIntoView({ block: "start" }), 60); }
-async function advCarry() { // on to the tool, with this finding in it
-  const { key, i } = ADV.sel, x = ADV.r.methods.find((m) => m.id === key.split("|")[0]), s = showOf(key), P = ADV.r.places, to = carryTo(key);
+async function advCarry(apart) { // on to the tool, with this finding in it. apart: only the separate parts' openings, as seam cards
+  const { key, i } = ADV.sel, x = ADV.r.methods.find((m) => m.id === key.split("|")[0]), s = showOf(key), P = ADV.r.places, to = apart ? "Seam card" : carryTo(key);
   ADV.sel = null; refresh({ keepHandle: true });
   if (to === "Gap webs") {
     const g = P.gaps[i ?? 0];
@@ -3515,13 +3576,14 @@ async function advCarry() { // on to the tool, with this finding in it
     if (!WEB.webs.some((w) => new V3(...w.point).distanceTo(new V3(...g.point)) < 10)) addWeb(g);
     renderWebs(); updateWebs();
   } else if (to === "Seam card") {
-    const own = s.limbs.map((k) => P.limbs[k]), flat = own.filter((o) => !o.steep).length;
-    const cards = [...(s.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...own.filter((o) => o.steep).map(limbCard)];
+    const own = s.limbs.map((k) => P.limbs[k]), none = own.filter((o) => !o.card).length;
+    const cards = [...(s.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...own.filter((o) => o.card).map(limbCard)];
     advRender(); advScanPanel("seam");
     const same = (a, b) => new V3(...a.point).distanceTo(new V3(...b.point)) < 5;
     SEAM.cards.push(...cards.filter((c) => !SEAM.cards.some((q) => same(c, q))));
     renderSeam(); updateSeam();
-    if (flat) toast(`A seam card stands upright, so ${flat > 1 ? `${flat} openings along parts that lean out have` : "the opening along the part that leans out has"} to be cut by hand.`);
+    if (none) toast(`A flat card can't follow ${none > 1 ? `${none} of the openings, so they have` : `${own.length > 1 || s.main ? "one of the openings" : "this opening"}, so it has`} to be cut by hand.`);
+    if (apart) return;
   } else if (to === "Mold box") { advRender(); boxFrom(x.id); }
   else if (to === "Two-piece skin") {
     advRender(); twoShowPanel();
@@ -3578,7 +3640,7 @@ async function sheetOpen(method) {
   let ok = false;
   await withBusy("Making the build sheet", async () => {
     let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
-    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, box: S.box ? boxSpec() : null, seam_cards: SEAM.cards, webs: WEB.webs.length,
+    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
       shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
     win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
   }, true);
@@ -3631,7 +3693,8 @@ $("#advOut").addEventListener("click", (e) => {
   const mk = e.target.closest("[data-advshow]")?.dataset.advshow, at = e.target.closest("[data-markitem]")?.dataset.markitem;
   if (mk) { advPick(mk); return; }
   if (at) { advLook(+at); return; }
-  if (e.target.closest("[data-carry]")) { advCarry(); return; }
+  const go = e.target.closest("[data-carry]");
+  if (go) { advCarry(go.dataset.carry === "apart"); return; }
   const pr = e.target.closest("[data-prices]")?.dataset.prices;
   if (pr) { priceOpen(ADV.r.methods.find((m) => m.id === pr)); return; }
   const sh = e.target.closest("[data-sheet]")?.dataset.sheet;
@@ -4518,7 +4581,7 @@ function shellArgs(T, cuts = engineCuts(T)) { // the cuts and pieces as a build 
   return { cuts, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], two_piece: twoSpec(),
     pieces: T.pieces.map((P, i) => ({ id: P.id, ...pieceSpec(T, P), pull: T.pull[i].toArray(), order: T.order[i], slice: planJSON(plans[i]) })) };
 }
-async function startBuild(slicesOnly, send, checked) {
+async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam cards to build, once any trouble with them is settled
   if (!S.cuts.length || !S.T) { toast("Add at least one cut first."); return; }
   if (S.scan && !S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
   const T = S.T;
@@ -4529,16 +4592,33 @@ async function startBuild(slicesOnly, send, checked) {
     toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
     showTab("settings"); return;
   }
+  if (!slicesOnly && !cards) {
+    cards = seamSpecs();
+    if (cards.some((c) => c.along)) {
+      if (SEAM.info?.key !== seamKey()) await withBusy("Checking the seam cards", async () => {
+        clearTimeout(seamT);
+        for (let k = 0; ; k++) {
+          try { const key = seamKey(), r = await api("/api/seam", { cards: seamSpecs() }); SEAM.info = { key, cards: r.cards }; updateSeam(); break; } catch (e) {
+            if (!/Still working/.test(e.message) || k > 60) throw e;
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        }
+      });
+      if (SEAM.info?.key !== seamKey()) return; // it said why
+      const bad = seamTrouble(); seamNotes();
+      if (bad.length) { askSeamCards(bad, cards, send, checked); return; }
+    }
+  }
   const cuts = engineCuts(T);
   // a cut that only just touches a flat bit or the tip of a bump can leave a
   // piece that isn't closed: say so before building, and offer to move it
   const tab = tabNow(); // the tab this build belongs to, even if another is picked while the cuts are checked
   if (!slicesOnly && !checked) {
     const r = await api("/api/cut_check", { cuts }).catch(() => null);
-    if (r && ((r.risky && r.risky.length) || (r.spouts && r.spouts.length))) { askRiskyCuts(r.risky || [], send, r.spouts || []); return; }
+    if (r && ((r.risky && r.risky.length) || (r.spouts && r.spouts.length))) { askRiskyCuts(r.risky || [], send, r.spouts || [], cards); return; }
   }
   // it goes in the engine's queue and builds in the background; buildFinished() shows it when it's done
-  api("/api/build", { ...shellArgs(T, cuts), settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: slicesOnly ? [] : SEAM.cards })
+  api("/api/build", { ...shellArgs(T, cuts), settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: slicesOnly ? [] : cards })
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
       renderTabs(); pollBuilds();
@@ -4546,7 +4626,18 @@ async function startBuild(slicesOnly, send, checked) {
     })
     .catch((e) => toast(e.message));
 }
-function askRiskyCuts(risky, send, spouts = []) {
+// a leaning card that can't be made, or that the mother mold would catch on, is never built without asking
+function askSeamCards(bad, cards, send, checked) {
+  const stuck = bad.some((b) => b.stop), many = bad.length > 1, rest = cards.filter((_, k) => !bad.some((b) => b.k === k));
+  $("#cutAskTitle").textContent = many ? "Some seam cards need another look" : `Seam card ${bad[0].k + 1} ${stuck ? "can't be made" : "would catch on the mother mold"}`;
+  $("#cutAskText").textContent = bad.map((b) => `${many ? `Card ${b.k + 1}: ` : ""}${b.text}`).join(" ");
+  $("#cutAskNo").hidden = stuck; $("#cutAskNo").textContent = "Build as is";
+  $("#cutAskYes").hidden = false; $("#cutAskYes").textContent = many ? "Build without them" : "Build without it";
+  $("#cutAsk").hidden = false; $("#cutAskYes").focus();
+  $("#cutAskNo").onclick = () => { $("#cutAsk").hidden = true; startBuild(false, send, checked, cards); };
+  $("#cutAskYes").onclick = () => { $("#cutAsk").hidden = true; startBuild(false, send, checked, rest); };
+}
+function askRiskyCuts(risky, send, spouts = [], cards = undefined) {
   const name = (x) => `Cut ${cutIndex(x.id) + 1}`;
   const what = (x) => x.why === "flat" ? "runs right along a flat bit of the scan" : "only just catches the tip of a bump";
   // one move per cut: a cut through a spout as well as risky moves for the first reason found
@@ -4558,10 +4649,11 @@ function askRiskyCuts(risky, send, spouts = []) {
   $("#cutAskText").textContent = [...risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
     (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")),
   ...spouts.map((x) => `${name(x)} runs through ${x.kind === "vent" ? "a vent" : "the pour spout"}, so its opening would be split between two pieces. Moving it ${f1(Math.abs(x.move_mm))} mm clears it.`)].join(" ");
+  $("#cutAskNo").hidden = false;
   $("#cutAskYes").hidden = !movable.length;
   $("#cutAskYes").textContent = movable.length === 1 ? `Move it ${f1(Math.abs(movable[0].move_mm))} mm and build` : "Move them and build";
   $("#cutAsk").hidden = false; (movable.length ? $("#cutAskYes") : $("#cutAskNo")).focus();
-  $("#cutAskNo").onclick = () => { $("#cutAsk").hidden = true; startBuild(false, send, true); };
+  $("#cutAskNo").onclick = () => { $("#cutAsk").hidden = true; startBuild(false, send, true, cards); };
   $("#cutAskYes").onclick = () => {
     $("#cutAsk").hidden = true;
     for (const x of movable) {

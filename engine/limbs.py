@@ -202,9 +202,55 @@ def _smooth(p, times=6):
     return p
 
 
-def _line(R, tree, inside, wide):
-    """The plainest way along a limb from where it joins to its widest ring:
-    the straightest of the shortest paths, on the model's own surface."""
+def _card(R, mesh, tree, join, tight, wide):
+    """A seam card along a limb, from the ring where it joins to its widest one:
+    (line on the surface, normals there, the card), or None when no flat card
+    can follow it. The card's plane goes through the middle of the limb, and
+    one straight up or down from the limb is tried first: the shell's upright
+    cuts can run along it."""
+    import seam  # it uses this file too
+    J, T, W = (R.co[R.node == k].mean(0) for k in (join, tight, wide))
+    A = T if np.linalg.norm(W - T) > 0.4 * np.linalg.norm(W - J) else J
+    t = W - A
+    if np.linalg.norm(W - J) < 3 * R.cell or np.linalg.norm(t) < 1e-6:
+        return None
+    t = t / np.linalg.norm(t)
+    lo, hi = float((J - A) @ t), float((W - A) @ t)
+    M = A + t * (lo + hi) / 2
+    down = np.array((0.0, 0.0, -1.0)) + t * t[2]
+    down = np.array((1.0, 0.0, 0.0)) - t * t[0] if np.linalg.norm(down) < 0.3 else down
+    down = down / np.linalg.norm(down)
+    side, best = np.cross(t, down), None
+    size = lambda x: float(np.linalg.norm(np.diff(x, axis=0), axis=1).sum())  # noqa: E731
+    rings = [np.array(R.ring(k)) for k in (tight, wide)]
+    for a in range(0, 360, 30):
+        o = down * math.cos(math.radians(a)) + side * math.sin(math.radians(a))
+        hit = tree.ray_cast(Vector(M), Vector(o))
+        if hit[0] is None or hit[1].dot(Vector(o)) < 0.2:  # the middle isn't inside the limb: it bends too much
+            continue
+        half = (hi - lo) / 2
+        got = seam.follow(*mesh, hit[0], t, o, half, half)
+        if got is None or got[1] + got[2] < 1.97 * half:
+            continue
+        line = seam.thin_line(got[0], R.size / 150)
+        if size(line) > 1.35 * 2 * half or any(np.linalg.norm(line[:, None] - r[None], axis=2).min() > 3 * R.cell for r in rings):
+            continue  # it goes off somewhere else, or misses a ring it has to open
+        nrm = np.array([tree.find_nearest(Vector(x))[1] for x in line])
+        shut = float(np.mean([tree.ray_cast(Vector(x) + Vector(o), Vector(o), 50.0)[0] is not None for x in line[2:-2:2]] or [0]))
+        score = 0.6 * float(nrm[:, 2].mean()) + 2.0 * shut  # rather underneath than on show, with room for the card to stand out
+        if best is None or score < best[0] - 1e-3:
+            best = (score, line, nrm, {"point": [round(float(x), 2) for x in hit[0]], "out": [round(float(x), 5) for x in o],
+                                       "along": [round(float(x), 5) for x in t], "back": round(half, 1), "ahead": round(half, 1)})
+    return best and best[1:]
+
+
+def _line(R, mesh, tree, inside, join, tight, wide):
+    """The opening along a limb from where it joins to its widest ring: where a
+    seam card meets it, or without one the straightest of the shortest paths on
+    the model's own surface. Returns (points, normals there, the card or None)."""
+    got = _card(R, mesh, tree, join, tight, wide)
+    if got:
+        return got
     ends = np.nonzero(R.node == wide)[0]
     mid = R.co[ends].mean(0)
     best = None
@@ -220,21 +266,20 @@ def _line(R, tree, inside, wide):
             continue
         p = _smooth(R.co[path[::-1]])
         st = np.diff(p, axis=0)
-        L = np.linalg.norm(st, axis=1)
-        st = st / np.maximum(L, 1e-9)[:, None]
+        st = st / np.maximum(np.linalg.norm(st, axis=1), 1e-9)[:, None]
         bend = float(np.arccos(np.clip((st[1:] * st[:-1]).sum(1), -1, 1)).sum())
         hits = [tree.find_nearest(Vector(x)) for x in p]
-        up = float(np.mean([h[1].z for h in hits]))
-        score = bend + 0.6 * up  # and rather underneath than on show
+        score = bend + 0.6 * float(np.mean([h[1].z for h in hits]))
         if best is None or score < best[0]:
             best = (score, hits)
-    return None if best is None else ([list(h[0]) for h in best[1]], [list(h[1]) for h in best[1]])
+    return None if best is None else ([list(h[0]) for h in best[1]], [list(h[1]) for h in best[1]], None)
 
 
 def openings(latex_obj, covered=None, progress=None):
     """The parts that need an opening of their own, the tightest first:
     [{"ratio", "line": points from where it joins to its widest part, "out":
-    level direction away from the surface, "top", "bottom", "steep", "tight" and
+    level direction away from the surface, "card": the seam card along it (see
+    seam.lean_solid) or None when a flat card can't follow it, "tight" and
     "wide": points round the two rings}], or None if the model is too open to
     tell. covered: points along the main opening; what it already opens isn't
     listed again."""
@@ -261,7 +306,7 @@ def openings(latex_obj, covered=None, progress=None):
                 R.girth[R.up[a]] * 1.05 < r * R.girth[y]:
             a = R.up[a]
         taken.update(R.beyond[a])
-        out.append(((r, y, wide), set(R.beyond[a])))
+        out.append(((r, y, wide), set(R.beyond[a]), a))
     # two feet with nothing under them: each leg past the first has to open as far as where they meet
     if len(R.roots) > 1:
         whole = np.bincount(R.band[R.band >= 0], weights=R.girth[R.band >= 0])
@@ -279,25 +324,23 @@ def openings(latex_obj, covered=None, progress=None):
             if tight is not None and up:
                 ratio = float(whole[R.band[x]:].max() / R.girth[tight])
                 if ratio >= LEAST_RATIO:
-                    out.append(((ratio, tight, x), set(leg)))
+                    out.append(((ratio, tight, x), set(leg), r))
     found = []
-    for (ratio, tight, wide), far in sorted(out, key=lambda o: -o[0][0]):
+    for (ratio, tight, wide), far, join in sorted(out, key=lambda o: -o[0][0]):
         if tree is None:  # the model itself, so the line lies on it
             co, tris = ms._world_tris(latex_obj)
             tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
-        got = _line(R, tree, far, wide)
+        got = _line(R, (co, tris), tree, far, join, tight, wide)
         if got is None:
             continue
-        line, nrm = got
-        z = [p[2] for p in line]
-        run = math.dist(line[0], line[-1]) or 1.0
+        line, nrm, card = got
         o = np.mean(np.array(nrm), axis=0)
         o[2] = 0.0
         if np.linalg.norm(o) < 1e-3:
             o = np.array(line[-1]) - np.array(line[0])
             o[2] = 0.0
         o = o / (np.linalg.norm(o) or 1.0)
-        found.append({"ratio": round(float(ratio), 2), "line": [[round(v, 1) for v in p] for p in line], "out": [round(float(v), 4) for v in o],
-                      "top": round(max(z), 1), "bottom": round(min(z), 1), "steep": abs(line[-1][2] - line[0][2]) > 0.7 * run,
+        found.append({"ratio": round(float(ratio), 2), "line": [[round(float(v), 1) for v in p] for p in line], "out": [round(float(v), 4) for v in o],
+                      "card": card,
                       "tight": R.ring(tight), "wide": R.ring(wide)})
     return found
