@@ -737,3 +737,11 @@ body.no-panel .panel { display: none; }
 .res-move { display: flex; align-items: baseline; gap: 8px; font-size: 16px; font-weight: 500; }
 .res-move .was { color: var(--muted); font-weight: 400; }
 .chip { flex: none; }
+.res-prop .chip.warn { background: transparent; border: 1px solid #b08a3a; }
+.res-form textarea:focus-visible, .res-find:focus-visible { outline: 2px solid var(--latex); outline-offset: 2px; }
+/* a narrow panel: labels over their fields, so neither is cut short */
+@media (max-width: 760px) {
+  .mold-pane .fields label:not(.check) { flex-direction: column; align-items: stretch; gap: 3px; }
+  .mold-pane .fields label > input, .mold-pane .fields label > select, .res-form .two { width: 100%; }
+}
+@media (max-width: 620px) { .ptabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .res-row { grid-template-columns: minmax(0, 1fr); } .res-row .chip { justify-self: start; } }

@@ -54,7 +54,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.18.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.19.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2476,7 +2476,7 @@ UPDATE_REPO = "physare/gnomeshell"
 UPDATE_BRANCH = "main"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UPDATE = {"checked": 0, "info": None}
-SKIP_ON_UPDATE = {"README.md", "version.json", ".gitattributes", ".gitignore"}
+SKIP_ON_UPDATE = {"README.md", "NEXT.md", "mockups", "version.json", ".gitattributes", ".gitignore"}
 
 
 def _ver(v):

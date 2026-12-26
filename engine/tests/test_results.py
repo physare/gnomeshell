@@ -124,6 +124,7 @@ class Similar(unittest.TestCase):
         why = " ".join(got[0]["why"])
         self.assertIn("330 mm", why)
         self.assertIn("3.6×", why)
+        self.assertEqual(R.similar(shape(300, 3.2), [entry("low", shape(300, 1.8))], DATA["limits"]), [])  # the rest matching is not enough
 
     def test_a_relief_is_only_like_a_relief(self):
         r = entry("relief", shape(300, relief=True), method="urethane_pour", seam="block")
@@ -166,6 +167,7 @@ class Limits(unittest.TestCase):
 
     def test_other_limits(self):
         self.assertIn("print_overhang", props(entry("a", shape(left=4.0), mother="printed", outcome="hard", failed=["shell_hung"])))
+        self.assertEqual(props(entry("a", shape(left=0.0), mother="printed", outcome="hard", failed=["shell_hung"])), {})
         self.assertIn("bandage_mm", props(entry("a", shape(700), mother="bandage")))
         self.assertIn("rigid_max", props(entry("a", shape(stretch=2, left=5.0), method="plaster_piece", seam="rigid_multi")))
         self.assertIn("rigid_ok", props(entry("a", shape(stretch=2, left=0.3), method="plaster_piece", seam="rigid_multi", outcome="cast_broke")))

@@ -130,6 +130,30 @@ USE
          kept in Documents\Mold Shells\mold limits.json, so updates leave them
          alone. Reset limits puts them back. The amounts are estimates, and
          the advice is guidance: test on something small first.
+       - Results (Mold tab, under the advice): how your molds turned out. Press
+         Record a result, on its own or on the card of the method you used
+         (that one fills in the material, seam and mother mold for you). Only
+         the mold material, the seam and how it came off are needed. Product,
+         mother mold, casting material, casts so far, what failed, coats,
+         thickness, amount mixed and notes are there when you want them. Click
+         a result to change it later, such as the casts so far. Delete asks
+         first. The model's measurements and the advice at the time are kept
+         with each result.
+         Search looks through everything in a result: the scan, material,
+         product, seam, outcome, what failed, notes and date. Type several
+         words to narrow it down.
+         Results from models like the one you have open show in the advice, on
+         the card of the material they used, with why they're similar: the
+         same scan, close in size, a similar stretch, a similar overhang.
+         Suggested limit change shows when your results disagree with a limit:
+         a mold came off clean past it, or failed inside it. It names the new
+         number and the results for and against. Use changes the limit; Not now
+         leaves it until new results back it. One result is marked Weak
+         evidence. A mold that was hard to remove, or that failed because the
+         rubber didn't cure, stuck to the original or had air bubbles, doesn't
+         count for or against a shape limit.
+         Results are kept in Documents\Mold Shells\mold results.json, with a
+         backup beside it, so updates leave them alone.
        - Size: measure the latex and type the width, depth or height in mm
          (or a scale %), then press Apply or Enter. With Keep proportions on,
          one number sets the other two; turn it off to set each one. The
@@ -207,7 +231,13 @@ USE
          that would come out in separate bits: a small bit joins the piece
          next to it, a big one becomes a piece of its own. Untick "Split shell pieces that don't fit the printer" on
          the Settings tab to stop that.
-       - Pour spout (Scan tab): set the Diameter and Height, pick Straight up
+       - Concrete to fill (Scan tab, Units & clean-up): how much concrete the
+         mold takes, by volume and weight: the model with its spouts and webs,
+         once the scan is closed. Pick liters, cm³, US gallons, US quarts, cubic
+         inches or cubic feet beside it.
+       - Pour spout (Scan tab): set the Diameter and Height (the same two
+         numbers as Pour spout diameter and height further down, so changing
+         either changes both), pick Straight up
          or Out from the surface, then Place by clicking (click the model
          where it goes) or At the top. It shows in green; Add spout joins it
          onto the model. The shell is left open where the spout comes out,

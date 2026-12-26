@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.18.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.19.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1878,7 +1878,7 @@ function showFill() {
   if (!VOL[unit]) unit = "l";
   $("#volUnit").value = unit;
   $("#fillVol").textContent = volText(v, unit);
-  $("#fillKg").textContent = `about ${advKg(S.scan.concrete_kg, !!VOL[unit].us)}`;
+  $("#fillKg").textContent = `, about ${advKg(S.scan.concrete_kg, !!VOL[unit].us)}`;
 }
 $("#volUnit").addEventListener("change", () => {
   try { localStorage.setItem("gs.volUnit", $("#volUnit").value); } catch (e) { /* not kept */ }
@@ -3317,7 +3317,8 @@ const resRow = (r, method) => `<button type="button" class="res-row" data-res="$
 function advSimilar(method) {
   const list = (ADV.r.similar || []).filter((x) => x.method === method && resBy(x.id));
   if (!list.length) return "";
-  return `<div class="row-label">Your results with similar models</div><div>${list.map((x) => `<div class="res-like">${resRow(resBy(x.id), false)}<ul class="adv-list">${x.why.map((w) => `<li><span>${maskEsc(resCap(w))}</span></li>`).join("")}</ul></div>`).join("")}</div>`;
+  const one = (x) => `<div class="res-like">${resRow(resBy(x.id), false)}<ul class="adv-list">${x.why.map((w) => `<li><span>${maskEsc(resCap(w))}</span></li>`).join("")}</ul></div>`;
+  return `<div class="row-label">Your results with similar models</div><div>${list.slice(0, 2).map(one).join("")}</div>${list.length > 2 ? advGroup(method + ":like", `<span>${list.length - 2} more similar</span>`, `<div>${list.slice(2).map(one).join("")}</div>`) : ""}`;
 }
 const resVal = (v, u) => (u === "kg" ? advKg(v) : u === "l" ? advL(v) : `${+(+v).toFixed(2)}${u === "×" || u === "%" ? u : u ? " " + u : ""}`);
 // changes to limits the results call for: shown with what's behind them, made only when accepted

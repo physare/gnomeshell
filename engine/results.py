@@ -199,8 +199,8 @@ def similar(m, results, limits, scan=None, enough=0.62, most=5):
             continue
         o_relief = advisor._is_relief(o, {k: float(v["value"]) for k, v in limits.items()})
         same = bool(scan) and r.get("scan") == scan
-        if o_relief != relief and not same:
-            continue
+        if not same and (o_relief != relief or _near(m["size"], o["size"], 2.2) < 0.3 or _near(m["stretch"], o["stretch"], 2.0) < 0.3):
+            continue  # size and stretch decide a mold: nothing else makes up for them
         why, got, full = [], 0.0, 0.0
 
         def part(weight, match, text):
@@ -265,8 +265,8 @@ def tested(r, data):
         limit = {"glove": "glove_" + str(rub), "slit": "slit_" + str(rub), "block": "block_whole", "block_slit": "block_slit"}.get(seam_)
         if limit and not (seam_ in ("glove", "block") and m["gaps_cm2"]):
             add(limit, m["stretch"], clean)
-    hung = "shell_hung" in F
-    if k == "latex" and v["mother"] and (clean or hung):
+    hung = "shell_hung" in F and left >= 0.3  # with next to no overhang, something else held it
+    if k == "latex" and v["mother"] not in (None, "none") and (clean or hung):
         add("thin_skin_overhang", left, not hung)
     if v["mother"] == "printed" and (clean or hung):
         add("print_overhang", left, not hung)
