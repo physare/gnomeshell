@@ -1,4 +1,4 @@
 {
-  "version": "0.17.19",
-  "notes": "- A phone scan with no scan sheet in view keeps the thing you scanned. Before, it kept every big piece of the room too (a couch, a wall) and shrank the lot to 200 mm, so a head came out as a small blob among sheets of furniture. Now it keeps only what's around the point every photo looks at, stands it up by where the photos were taken from, and sizes that to 200 mm tall. Set the real size in the Scan tab."
+  "version": "0.18.0",
+  "notes": "- New Mold tab: Mold advisor. It measures the model you have open (size, overhang, how far a skin has to stretch, closed gaps, thin parts, fine detail) and ranks the ways to mold it: brushed latex, brushed or poured urethane, brushed or poured silicone, or a plaster piece mold, each with its seam, its mother mold, how much to mix, the reasons and the risks.\n- Tell it what you cast, how many, and what the original is made of. Material facts link to the makers' pages, and anything not found says unknown.\n- The limits behind the advice are our judgment. Change them under Limits and they are kept for every scan."
 }

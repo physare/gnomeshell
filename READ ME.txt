@@ -96,13 +96,40 @@ USE
   2. Prepare & cut:
        - The tool rail down the left of the view has the view buttons
          (Front, Side, Top, Fit), undo and redo, Pieces and Lines, Insert
-         view and ? for the shortcuts. The panel on the right has four tabs,
-         one job each: Scan, Cuts, Insert and Settings. Under each tab's name
-         is a short summary, and the keys 1 to 4 switch tabs. Clicking a
+         view and ? for the shortcuts. The panel on the right has six tabs,
+         one job each: Scan, Mold, Cuts, Insert, Mask and Settings. Under each
+         tab's name is a short summary, and the keys 1 to 6 switch tabs (1 Scan,
+         2 Cuts, 3 Insert, 4 Settings, 5 Mask, 6 Mold). Clicking a
          piece or a cut in the view goes to the Cuts tab by itself.
        - Scan tab: set the size, lay it flat, rotate, fix units, trim a
          ragged base, repair holes, or simplify a heavy scan so builds go
          faster.
+       - Mold advisor (Mold tab, or press 6): how to mold this model, and in
+         what. Pick the Casting material (concrete unless you change it),
+         Casts planned and what the original is made of, then press Recommend
+         a mold. It measures the model: size, volume, the overhang left after
+         the best cuts, how far a skin has to stretch to come off, closed
+         gaps, thin parts, fine detail and the cast's weight. Then it ranks
+         brushed latex, brushed urethane, brushed silicone, poured urethane,
+         poured silicone and a rigid plaster piece mold as Suited, Possible or
+         Unsuitable, best first. Open one to see its seam (one-piece glove,
+         slit skin, two-piece, multi-piece), its mother mold (3D-printed,
+         plaster bandage, plaster with fiber, troweled plastic, fiberglass, or
+         none), the reasons for (+) and against (-), the thickness, coats and
+         amount to mix, the risks, and the material facts with links to the
+         makers' pages. A fact that wasn't found says unknown. The buttons at
+         the bottom go to Cuts, Seam card, Gap webs and Air vents where they
+         help. GnomeShell can't build mold boxes, plaster piece molds or
+         two-piece skins yet, and says so on those.
+         Changing a choice updates the advice at once. It's kept with the scan
+         until the scan's shape or size changes. Not judged from the model
+         lists what a scan can't tell.
+         Limits (at the bottom of the tab) are the numbers behind the advice,
+         such as how far a latex glove may stretch. They're our judgment, not
+         the makers' data: change them as your own molds teach you. They're
+         kept in Documents\Mold Shells\mold limits.json, so updates leave them
+         alone. Reset limits puts them back. The amounts are estimates, and
+         the advice is guidance: test on something small first.
        - Size: measure the latex and type the width, depth or height in mm
          (or a scale %), then press Apply or Enter. With Keep proportions on,
          one number sets the other two; turn it off to set each one. The

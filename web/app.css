@@ -310,7 +310,7 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 #railIns.on { background: #2f3438; color: var(--latex); }
 .keys { top: 16px; left: 16px; max-height: calc(100% - 120px); z-index: 6; }
 /* the side panel's tabs: one job per tab */
-.ptabs { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 14px 22px 0; padding: 4px; border-radius: 10px; background: var(--ground); }
+.ptabs { flex: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin: 14px 22px 0; padding: 4px; border-radius: 10px; background: var(--ground); }
 .ptabs button { min-height: 44px; padding: 4px 2px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 500; line-height: 1.25; }
 .ptabs button:hover { color: var(--text); }
 .ptabs button[aria-selected="true"] { background: #2f3438; color: var(--text); }
@@ -319,6 +319,7 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 #paneCut[data-tab="cuts"] .scroll > [data-in]:not([data-in="cuts"]),
 #paneCut[data-tab="insert"] .scroll > [data-in]:not([data-in="insert"]),
 #paneCut[data-tab="settings"] .scroll > [data-in]:not([data-in="settings"]),
+#paneCut[data-tab="mold"] .scroll > [data-in]:not([data-in="mold"]),
 #paneCut[data-tab="mask"] .scroll > [data-in]:not([data-in="mask"]) { display: none; }
 .mask-pane { display: grid; gap: 12px; }
 .mask-pane h2 { margin: 0; }
@@ -673,3 +674,34 @@ body.no-panel .panel { display: none; }
 #sendSlices { width: 100%; margin-bottom: 8px; }
 .slice-angle { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
 .slice-angle .slider { flex: 1; min-width: 0; grid-template-columns: 80px minmax(0, 1fr) 40px; }
+
+/* mold advisor */
+.mold-pane, #advOut { display: grid; gap: 8px; }
+.mold-pane h2 { margin: 6px 0 0; }
+#advOut:empty { display: none; }
+.adv > summary > span:first-child { flex: 1; min-width: 0; }
+.adv .group { background: var(--card); }
+.adv .group > summary { padding: 7px 10px; font-weight: 400; }
+.chip.warn { background: #2f2a1c; color: #f1e3c0; }
+.chip.bad { background: #3a2420; color: #f6d3c9; }
+.chip.plain { background: #2a2f33; color: #c5cacd; }
+.adv-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.adv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; line-height: 1.45; color: #c5cacd; }
+.adv-list li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 6px; }
+.adv-list li::before { content: "\2022"; color: var(--faint); }
+.adv-list li.good::before { content: "+"; color: var(--ok); }
+.adv-list li.less::before { content: "\2212"; color: #f0b070; }
+.adv-list li.stop::before { content: "\00d7"; color: #f08a70; }
+.adv .kv, .adv-meas .kv { font-size: 12.5px; row-gap: 6px; }
+.adv a { color: var(--latex-soft); }
+.adv .row-label { margin-top: 4px; }
+.adv-shell { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; font-size: 12.5px; line-height: 1.45; }
+.adv-shell p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
+.adv-src { display: grid; gap: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.adv-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+/* room to read: building waits on the other tabs, and the scene list keeps to a few rows */
+#paneCut[data-tab="mold"] .foot { display: none; }
+.outliner:has(~ #paneCut[data-tab="mold"]:not([hidden])) { max-height: 132px; }
+/* six tabs: the small line under each keeps inside its own tab */
+.ptabs button { min-width: 0; overflow: hidden; }
+.ptabs .n { max-width: 100%; }

@@ -1,0 +1,1338 @@
+{
+ "about": "Facts carry the source they were read from. An empty value was not found and shows as unknown. 'limits' and 'points' are our own judgment, not manufacturer data: change them as real molds teach otherwise. Limits can also be changed in the app, on the Mold tab.",
+ "checked": "2026-12-26",
+ "sources": {
+  "hx974": {
+   "maker": "Smooth-On (Holden's)",
+   "title": "HX-974 White Brushable Mold Making Latex, product overview",
+   "url": "https://www.smooth-on.com/tb/files/HX-974.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "hx874": {
+   "maker": "Smooth-On (Holden's)",
+   "title": "HX-874 latex, product overview",
+   "url": "https://www.smooth-on.com/tb/files/HX-874.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "howto": {
+   "maker": "Smooth-On",
+   "title": "How-to booklet: mold rubber types",
+   "url": "https://www.smooth-on.com/assets/pdf/Smoothon_HTB_2008.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "brush50": {
+   "maker": "Smooth-On",
+   "title": "Brush-On 50, product page",
+   "url": "https://www.smooth-on.com/products/brush-on-50/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "brushtb": {
+   "maker": "Smooth-On",
+   "title": "Brush-On series, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/BRUSH_ON_TB.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "undercut": {
+   "maker": "Smooth-On",
+   "title": "Handling large undercuts in the brush-on process",
+   "url": "https://www.smooth-on.com/tutorials/handling-large-undercuts-brush-mold-making-process/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "vyta40": {
+   "maker": "Smooth-On",
+   "title": "VytaFlex 40, product page",
+   "url": "https://www.smooth-on.com/products/vytaflex-40/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "vytatb": {
+   "maker": "Smooth-On",
+   "title": "VytaFlex series, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/Vytaflex_Series_TB.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "rebound": {
+   "maker": "Smooth-On",
+   "title": "Rebound 25, product page",
+   "url": "https://www.smooth-on.com/products/rebound-25/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "reboundtb": {
+   "maker": "Smooth-On",
+   "title": "Rebound 25 and 40, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/REBOUND_25_AND_40_TB.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "star30": {
+   "maker": "Smooth-On",
+   "title": "Mold Star 30, product page",
+   "url": "https://www.smooth-on.com/products/mold-star-30/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "startb": {
+   "maker": "Smooth-On",
+   "title": "Mold Star 15, 16 and 30, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/MOLD_STAR_15_16_30_TB.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "concrete_app": {
+   "maker": "Smooth-On",
+   "title": "Concrete casting materials",
+   "url": "https://www.smooth-on.com/applications/concrete-casting/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "block": {
+   "maker": "Smooth-On",
+   "title": "Poured mold guide: at least 1/2 in of rubber all round",
+   "url": "https://www.smooth-on.com/assets/pdf/Smoothon_HTB_2008.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pourbrush": {
+   "maker": "Smooth-On",
+   "title": "Pour-on or brush-on: which method",
+   "url": "https://www.smooth-on.com/support/faq/125/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "inhib": {
+   "maker": "Smooth-On",
+   "title": "What is cure inhibition?",
+   "url": "https://www.smooth-on.com/support/faq/104/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "uvprint": {
+   "maker": "Smooth-On",
+   "title": "Molding UV cured resin, best practices guide",
+   "url": "https://www.smooth-on.com/assets/pdf/Molding%20UV%20Cured%20Resin%20Best%20Practices%20Guide.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pt_concrete": {
+   "maker": "Polytek",
+   "title": "Should I cast concrete in a polyurethane or silicone mold?",
+   "url": "https://support.polytek.com/hc/en-us/articles/360047128653-Should-I-Cast-Concrete-in-a-Polyurethane-or-Silicone-Mold",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pt_tin": {
+   "maker": "Polytek",
+   "title": "Casting concrete in polyurethane vs. silicone rubber molds",
+   "url": "https://polytek.com/tutorial/casting-concrete-polyurethane-vs-silicone-rubber-molds",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pt_life": {
+   "maker": "Polytek",
+   "title": "How many castings can I expect to get from my mold?",
+   "url": "https://support.polytek.com/hc/en-us/articles/360047036813-How-many-castings-can-I-expect-to-get-from-my-mold",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pt_blanket": {
+   "maker": "Polytek",
+   "title": "Rubber blanket molds: the basics",
+   "url": "https://polytek.com/blog/rubber-blanket-molds-the-basics/",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pt_clay": {
+   "maker": "Polytek",
+   "title": "Preparing a clay model for mold making",
+   "url": "https://support.polytek.com/hc/en-us/articles/360047226873-How-should-I-prepare-a-clay-model-or-surface-for-mold-making",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "usg1": {
+   "maker": "USG",
+   "title": "No. 1 Pottery Plaster, submittal sheet IG1366",
+   "url": "https://www.usg.com/content/dam/USG/pdpmovedocuments/usg-no1-pottery-plaster-data-en-IG1366.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "usgpage": {
+   "maker": "USG",
+   "title": "No. 1 Pottery Plaster, product page",
+   "url": "https://www.usg.com/en-US/p/product/no-1-pottery-plaster-105619",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "fgr": {
+   "maker": "USG",
+   "title": "Hydrocal FGR 95, submittal sheet IG1960",
+   "url": "https://www.usg.com/content/dam/USG_Marketing_Communications/united_states/product_promotional_materials/finished_assets/usg-hydrocal-brand-fgr-95-gypsum-cement-southard-submittal-sheet-IG1960.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "paste": {
+   "maker": "Smooth-On",
+   "title": "Plasti-Paste II, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/Plasti-Paste-II_TB.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "pla": {
+   "maker": "Bambu Lab",
+   "title": "PLA Basic, technical data sheet",
+   "url": "https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "plahdt": {
+   "maker": "Bambu Lab",
+   "title": "PLA Basic, technical data sheet (reseller's copy)",
+   "url": "https://www.additive-x.com/shop/mpattachments/file/viewonline/id/494/product_id/2236",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "cip36": {
+   "maker": "NRMCA",
+   "title": "Concrete in Practice CIP 36",
+   "url": "https://assets.noviams.com/novi-file-uploads/tca/static-content/36pr.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  },
+  "sc300": {
+   "maker": "Smooth-On",
+   "title": "Smooth-Cast 300 series, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/Smooth-Cast_300q,_300,_305___310.pdf",
+   "read": "2026-12-26",
+   "how": "search excerpt"
+  }
+ },
+ "materials": {
+  "latex": {
+   "name": "Brushed latex",
+   "rubber": "latex",
+   "example": "HX-974 brushable latex",
+   "facts": {
+    "density_g_cc": {
+     "value": 0.95,
+     "source": "hx974",
+     "note": "liquid"
+    },
+    "solids_pct": {
+     "value": [
+      56,
+      60
+     ],
+     "source": "hx974"
+    },
+    "hardness_shore_a": {
+     "value": null,
+     "source": null
+    },
+    "elongation_pct": {
+     "value": null,
+     "source": null
+    },
+    "tear": {
+     "value": null,
+     "source": null
+    },
+    "shrinkage_pct": {
+     "value": [
+      5,
+      10
+     ],
+     "source": "hx974",
+     "note": "while drying"
+    },
+    "thickness_mm": {
+     "value": [
+      1.6,
+      3.2
+     ],
+     "source": "hx974",
+     "note": "small items to large items"
+    },
+    "coats": {
+     "value": [
+      10,
+      20
+     ],
+     "source": "hx874",
+     "note": "HX-974: at least 10"
+    },
+    "cure": {
+     "value": "7 days for a full cure",
+     "source": "hx974"
+    }
+   },
+   "casting": {
+    "concrete": {
+     "rating": "good",
+     "text": "Latex is a standard choice for concrete statuary. Wipe the mold with castor oil before each pour.",
+     "source": "hx874"
+    },
+    "plaster": {
+     "rating": "good",
+     "text": "The maker rates latex molds for plaster.",
+     "source": "hx874"
+    },
+    "wax": {
+     "rating": "good",
+     "text": "The maker rates latex molds for wax.",
+     "source": "hx874"
+    },
+    "resin": {
+     "rating": "no",
+     "text": "Latex molds are generally not suitable for casting resins.",
+     "source": "howto"
+    },
+    "slip": {
+     "rating": "no",
+     "text": "Slip casting needs a mold that soaks up water, and rubber does not.",
+     "source": null
+    }
+   },
+   "original": {
+    "clay_sulfur": {
+     "rating": "care",
+     "text": "Seal sulfur clay before the first coat, or the latex may not cure.",
+     "source": "hx874"
+    }
+   },
+   "risks": [
+    {
+     "text": "Leave the skin on the original until it is fully dry. It shrinks as the water leaves.",
+     "source": "hx974"
+    },
+    {
+     "text": "Each coat has to dry before the next, so a mold can take weeks.",
+     "source": "pt_blanket"
+    }
+   ]
+  },
+  "urethane_brush": {
+   "name": "Brushed urethane rubber",
+   "rubber": "urethane",
+   "example": "Brush-On 50",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.17,
+     "source": "brushtb"
+    },
+    "hardness_shore_a": {
+     "value": 50,
+     "source": "brush50"
+    },
+    "elongation_pct": {
+     "value": 400,
+     "source": "brush50"
+    },
+    "tear": {
+     "value": "80 pli (Die C)",
+     "source": "brush50"
+    },
+    "shrinkage_pct": {
+     "value": "under 0.1",
+     "source": "brush50"
+    },
+    "thickness_mm": {
+     "value": [
+      9.5,
+      9.5
+     ],
+     "source": "brushtb",
+     "note": "minimum"
+    },
+    "coats": {
+     "value": [
+      4,
+      6
+     ],
+     "source": "brushtb"
+    },
+    "cure": {
+     "value": "16 hours",
+     "source": "brush50"
+    }
+   },
+   "casting": {
+    "concrete": {
+     "rating": "good",
+     "text": "Made for concrete: high abrasion resistance. Use a concrete release agent every pour.",
+     "source": "brush50"
+    },
+    "plaster": {
+     "rating": "good",
+     "text": "Urethane rubber is well suited to gypsum.",
+     "source": "concrete_app"
+    },
+    "wax": {
+     "rating": "good",
+     "text": "Urethane rubber is well suited to wax.",
+     "source": "concrete_app"
+    },
+    "resin": {
+     "rating": "avoid",
+     "text": "Resin grips urethane rubber hard, so every cast depends on the release agent.",
+     "source": "howto"
+    },
+    "slip": {
+     "rating": "no",
+     "text": "Slip casting needs a mold that soaks up water, and rubber does not.",
+     "source": null
+    }
+   },
+   "original": {
+    "clay_sulfur": {
+     "rating": "care",
+     "text": "Seal sulfur clay first, or the rubber stays sticky.",
+     "source": "inhib"
+    },
+    "clay_water": {
+     "rating": "avoid",
+     "text": "Water-based clay is not recommended under urethane: moisture makes it foam.",
+     "source": "pt_clay"
+    },
+    "plaster": {
+     "rating": "care",
+     "text": "Seal a porous original and let it dry, then use release agent.",
+     "source": "brushtb"
+    },
+    "wood": {
+     "rating": "care",
+     "text": "Seal a porous original and let it dry, then use release agent.",
+     "source": "brushtb"
+    }
+   },
+   "risks": [
+    {
+     "text": "Urethane sticks to almost anything. Release agent on the original is not optional.",
+     "source": "howto"
+    },
+    {
+     "text": "Brush the next coat while the last is still tacky, or the layers can separate.",
+     "source": "brushtb"
+    }
+   ]
+  },
+  "silicone_brush": {
+   "name": "Brushed silicone",
+   "rubber": "silicone",
+   "example": "Rebound 25 (platinum cure)",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.14,
+     "source": "rebound"
+    },
+    "hardness_shore_a": {
+     "value": 25,
+     "source": "rebound"
+    },
+    "elongation_pct": {
+     "value": 690,
+     "source": "rebound"
+    },
+    "tear": {
+     "value": "102 pli (Die B)",
+     "source": "rebound"
+    },
+    "shrinkage_pct": {
+     "value": "under 0.1",
+     "source": "rebound"
+    },
+    "thickness_mm": {
+     "value": [
+      9.5,
+      9.5
+     ],
+     "source": "rebound",
+     "note": "minimum"
+    },
+    "coats": {
+     "value": [
+      4,
+      4
+     ],
+     "source": "rebound"
+    },
+    "cure": {
+     "value": "6 hours",
+     "source": "rebound"
+    }
+   },
+   "casting": {
+    "concrete": {
+     "rating": "care",
+     "text": "Releases concrete without a release agent, but can leave a white haze on it and wears faster than urethane.",
+     "source": "pt_concrete"
+    },
+    "plaster": {
+     "rating": "good",
+     "text": "The maker lists gypsum as a casting material.",
+     "source": "reboundtb"
+    },
+    "wax": {
+     "rating": "good",
+     "text": "The maker lists wax as a casting material.",
+     "source": "reboundtb"
+    },
+    "resin": {
+     "rating": "good",
+     "text": "Silicone has the best release of the mold rubbers for resin.",
+     "source": "howto"
+    },
+    "slip": {
+     "rating": "no",
+     "text": "Slip casting needs a mold that soaks up water, and rubber does not.",
+     "source": null
+    }
+   },
+   "original": {
+    "clay_sulfur": {
+     "rating": "no",
+     "text": "Platinum silicone will not cure against sulfur clay, even sealed.",
+     "source": "reboundtb"
+    },
+    "print_resin": {
+     "rating": "care",
+     "text": "A resin print must be fully UV cured, inside corners too, or the silicone stays sticky.",
+     "source": "uvprint"
+    },
+    "wood": {
+     "rating": "care",
+     "text": "Some woods stop platinum silicone curing. Test a hidden spot.",
+     "source": "rebound"
+    }
+   },
+   "risks": [
+    {
+     "text": "Latex gloves, latex residue and sulfur stop platinum silicone curing. Test a small spot first.",
+     "source": "rebound"
+    }
+   ]
+  },
+  "urethane_pour": {
+   "name": "Poured urethane rubber",
+   "rubber": "urethane",
+   "example": "VytaFlex 40",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.03,
+     "source": "vytatb"
+    },
+    "hardness_shore_a": {
+     "value": 40,
+     "source": "vyta40"
+    },
+    "elongation_pct": {
+     "value": 660,
+     "source": "vyta40"
+    },
+    "tear": {
+     "value": "82 pli (Die C)",
+     "source": "vyta40"
+    },
+    "shrinkage_pct": {
+     "value": "under 0.1",
+     "source": "vyta40"
+    },
+    "thickness_mm": {
+     "value": [
+      12.7,
+      12.7
+     ],
+     "source": "block",
+     "note": "minimum, all round"
+    },
+    "coats": {
+     "value": "one pour",
+     "source": "block"
+    },
+    "cure": {
+     "value": "16 hours",
+     "source": "vyta40"
+    }
+   },
+   "casting": {
+    "concrete": {
+     "rating": "good",
+     "text": "Works especially well for concrete, plain or pigmented. Use a concrete release agent every pour.",
+     "source": "vytatb"
+    },
+    "plaster": {
+     "rating": "good",
+     "text": "Urethane rubber is well suited to gypsum.",
+     "source": "concrete_app"
+    },
+    "wax": {
+     "rating": "good",
+     "text": "Urethane rubber is well suited to wax.",
+     "source": "concrete_app"
+    },
+    "resin": {
+     "rating": "avoid",
+     "text": "Resin grips urethane rubber hard, so every cast depends on the release agent.",
+     "source": "howto"
+    },
+    "slip": {
+     "rating": "no",
+     "text": "Slip casting needs a mold that soaks up water, and rubber does not.",
+     "source": null
+    }
+   },
+   "original": {
+    "clay_sulfur": {
+     "rating": "care",
+     "text": "Seal sulfur clay first, or the rubber stays sticky.",
+     "source": "inhib"
+    },
+    "clay_water": {
+     "rating": "avoid",
+     "text": "Water-based clay is not recommended under urethane: moisture makes it foam.",
+     "source": "pt_clay"
+    },
+    "plaster": {
+     "rating": "care",
+     "text": "Seal a porous original and let it dry, then use release agent.",
+     "source": "vytatb"
+    },
+    "wood": {
+     "rating": "care",
+     "text": "Seal a porous original and let it dry, then use release agent.",
+     "source": "vytatb"
+    }
+   },
+   "risks": [
+    {
+     "text": "Urethane sticks to almost anything. Release agent on the original is not optional.",
+     "source": "howto"
+    },
+    {
+     "text": "Fix the original down and seal the mold box, or the rubber runs under it.",
+     "source": null
+    }
+   ]
+  },
+  "silicone_pour": {
+   "name": "Poured silicone",
+   "rubber": "silicone",
+   "example": "Mold Star 30 (platinum cure)",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.12,
+     "source": "star30"
+    },
+    "hardness_shore_a": {
+     "value": 30,
+     "source": "star30"
+    },
+    "elongation_pct": {
+     "value": 339,
+     "source": "star30"
+    },
+    "tear": {
+     "value": "88 pli (Die B)",
+     "source": "star30"
+    },
+    "shrinkage_pct": {
+     "value": "under 0.1",
+     "source": "startb"
+    },
+    "thickness_mm": {
+     "value": [
+      12.7,
+      12.7
+     ],
+     "source": "block",
+     "note": "minimum, all round"
+    },
+    "coats": {
+     "value": "one pour",
+     "source": "block"
+    },
+    "cure": {
+     "value": "6 hours",
+     "source": "star30"
+    }
+   },
+   "casting": {
+    "concrete": {
+     "rating": "care",
+     "text": "Releases concrete without a release agent, but can leave a white haze on it and wears faster than urethane.",
+     "source": "pt_concrete"
+    },
+    "plaster": {
+     "rating": "good",
+     "text": "Silicone releases gypsum cleanly.",
+     "source": "howto"
+    },
+    "wax": {
+     "rating": "good",
+     "text": "Silicone releases wax cleanly.",
+     "source": "howto"
+    },
+    "resin": {
+     "rating": "good",
+     "text": "Silicone has the best release of the mold rubbers for resin.",
+     "source": "howto"
+    },
+    "slip": {
+     "rating": "no",
+     "text": "Slip casting needs a mold that soaks up water, and rubber does not.",
+     "source": null
+    }
+   },
+   "original": {
+    "clay_sulfur": {
+     "rating": "no",
+     "text": "Platinum silicone will not cure against sulfur clay, even sealed.",
+     "source": "startb"
+    },
+    "print_resin": {
+     "rating": "care",
+     "text": "A resin print must be fully UV cured, inside corners too, or the silicone stays sticky.",
+     "source": "uvprint"
+    },
+    "wood": {
+     "rating": "care",
+     "text": "Some woods stop platinum silicone curing. Test a hidden spot.",
+     "source": "startb"
+    }
+   },
+   "risks": [
+    {
+     "text": "Latex gloves, latex residue and sulfur stop platinum silicone curing. Test a small spot first.",
+     "source": "startb"
+    },
+    {
+     "text": "For concrete, use platinum silicone. Polytek advises against tin-cure silicone there.",
+     "source": "pt_tin"
+    }
+   ]
+  },
+  "plaster_piece": {
+   "name": "Rigid plaster piece mold",
+   "rubber": null,
+   "example": "USG No. 1 Pottery Plaster",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.105,
+     "source": "usg1",
+     "note": "dry (69 lb/ft³)"
+    },
+    "wet_density_g_cc": {
+     "value": 1.586,
+     "source": "usg1",
+     "note": "99 lb/ft³"
+    },
+    "water_per_100": {
+     "value": 70,
+     "source": "usg1",
+     "note": "by weight"
+    },
+    "hardness_shore_a": {
+     "value": "rigid",
+     "source": "usg1",
+     "note": "2,400 psi dry"
+    },
+    "elongation_pct": {
+     "value": "none, rigid",
+     "source": "usg1"
+    },
+    "tear": {
+     "value": "does not apply",
+     "source": "usg1"
+    },
+    "shrinkage_pct": {
+     "value": "expands up to 0.21",
+     "source": "usg1"
+    },
+    "thickness_mm": {
+     "value": null,
+     "source": null
+    },
+    "coats": {
+     "value": "one pour per piece",
+     "source": null
+    },
+    "cure": {
+     "value": null,
+     "source": null
+    }
+   },
+   "casting": {
+    "concrete": {
+     "rating": "avoid",
+     "text": "Bare plaster drinks the water out of concrete and bonds to it. It has to be sealed and released every pour.",
+     "source": null
+    },
+    "plaster": {
+     "rating": "care",
+     "text": "Plaster bonds to plaster, so seal it and use a separator every pour.",
+     "source": null
+    },
+    "wax": {
+     "rating": "care",
+     "text": "Soak the mold in water first so the wax does not stick.",
+     "source": null
+    },
+    "resin": {
+     "rating": "avoid",
+     "text": "Resin soaks in and locks unless the plaster is fully sealed.",
+     "source": null
+    },
+    "slip": {
+     "rating": "good",
+     "text": "Made for slip casting: the plaster draws the water out of the slip.",
+     "source": "usgpage"
+    }
+   },
+   "original": {
+    "clay_sulfur": {
+     "rating": "neutral",
+     "text": null,
+     "source": null
+    },
+    "plaster": {
+     "rating": "care",
+     "text": "Seal the original and use a separator, or the two plasters bond.",
+     "source": null
+    },
+    "wood": {
+     "rating": "care",
+     "text": "Seal the original, or it swells and grips.",
+     "source": null
+    }
+   },
+   "risks": [
+    {
+     "text": "Nothing flexes: any part that faces the wrong way locks the mold or breaks the cast.",
+     "source": null
+    },
+    {
+     "text": "Keep plaster molds under 49 °C (120 °F) when drying.",
+     "source": "usgpage"
+    }
+   ]
+  }
+ },
+ "mothers": {
+  "printed": {
+   "name": "3D-printed",
+   "example": "PLA Basic",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.24,
+     "source": "pla"
+    },
+    "softens_c": {
+     "value": 54,
+     "source": "plahdt",
+     "note": "under load"
+    },
+    "thickness_mm": {
+     "value": null,
+     "source": null
+    }
+   },
+   "risks": [
+    {
+     "text": "PLA softens near 54 °C. Do not oven-dry or post-cure the rubber inside it.",
+     "source": "plahdt"
+    }
+   ]
+  },
+  "bandage": {
+   "name": "Plaster bandage",
+   "example": null,
+   "facts": {
+    "density_g_cc": {
+     "value": null,
+     "source": null
+    },
+    "thickness_mm": {
+     "value": null,
+     "source": null
+    }
+   },
+   "risks": [
+    {
+     "text": "Put a separator over the rubber so the bandage lifts off.",
+     "source": null
+    }
+   ]
+  },
+  "plaster": {
+   "name": "Plaster with fiber",
+   "example": "Hydrocal FGR 95",
+   "facts": {
+    "density_g_cc": {
+     "value": [
+      1.65,
+      1.794
+     ],
+     "source": "fgr"
+    },
+    "thickness_mm": {
+     "value": null,
+     "source": null
+    }
+   },
+   "risks": [
+    {
+     "text": "Heavy, and chips at the edges.",
+     "source": null
+    }
+   ]
+  },
+  "paste": {
+   "name": "Troweled plastic",
+   "example": "Plasti-Paste II",
+   "facts": {
+    "density_g_cc": {
+     "value": 1.0,
+     "source": "paste"
+    },
+    "thickness_mm": {
+     "value": [
+      9.5,
+      12.7
+     ],
+     "source": "paste"
+    }
+   },
+   "risks": [
+    {
+     "text": "Seal the rubber and use release agent, or the shell bonds to it.",
+     "source": "paste"
+    }
+   ]
+  },
+  "fiberglass": {
+   "name": "Fiberglass",
+   "example": null,
+   "facts": {
+    "density_g_cc": {
+     "value": null,
+     "source": null
+    },
+    "thickness_mm": {
+     "value": null,
+     "source": null
+    }
+   },
+   "risks": [
+    {
+     "text": "The resin fumes are strong. Work outdoors or with a respirator.",
+     "source": "howto"
+    }
+   ]
+  }
+ },
+ "castings": {
+  "concrete": {
+   "name": "Concrete",
+   "density_g_cc": {
+    "value": [
+     2.24,
+     2.4
+    ],
+    "source": "cip36"
+   }
+  },
+  "plaster": {
+   "name": "Plaster",
+   "density_g_cc": {
+    "value": [
+     1.65,
+     1.794
+    ],
+    "source": "fgr",
+    "note": "Hydrocal FGR 95"
+   }
+  },
+  "resin": {
+   "name": "Casting resin",
+   "density_g_cc": {
+    "value": 1.05,
+    "source": "sc300",
+    "note": "unfilled urethane"
+   }
+  },
+  "wax": {
+   "name": "Wax",
+   "density_g_cc": {
+    "value": null,
+    "source": null
+   }
+  },
+  "slip": {
+   "name": "Clay slip",
+   "density_g_cc": {
+    "value": null,
+    "source": null
+   }
+  }
+ },
+ "originals": {
+  "unknown": "Not sure",
+  "print_fdm": "3D print, filament",
+  "print_resin": "3D print, resin",
+  "clay_sulfur": "Oil clay with sulfur",
+  "clay_free": "Oil clay, sulfur-free",
+  "clay_water": "Water-based clay",
+  "plaster": "Plaster, concrete or stone",
+  "wood": "Wood",
+  "wax": "Wax"
+ },
+ "limits": {
+  "glove_latex": {
+   "value": 1.5,
+   "unit": "×",
+   "label": "Latex glove: most stretch",
+   "min": 1,
+   "max": 6,
+   "basis": "judgment",
+   "note": "The Seam card tool asks for a card above the same 1.5."
+  },
+  "glove_urethane": {
+   "value": 1.2,
+   "unit": "×",
+   "label": "Urethane glove: most stretch",
+   "min": 1,
+   "max": 6,
+   "basis": "judgment"
+  },
+  "glove_silicone": {
+   "value": 1.35,
+   "unit": "×",
+   "label": "Silicone glove: most stretch",
+   "min": 1,
+   "max": 6,
+   "basis": "judgment"
+  },
+  "slit_latex": {
+   "value": 6.0,
+   "unit": "×",
+   "label": "Slit latex skin: most stretch",
+   "min": 1,
+   "max": 12,
+   "basis": "judgment"
+  },
+  "slit_urethane": {
+   "value": 3.0,
+   "unit": "×",
+   "label": "Slit urethane skin: most stretch",
+   "min": 1,
+   "max": 12,
+   "basis": "judgment"
+  },
+  "slit_silicone": {
+   "value": 4.0,
+   "unit": "×",
+   "label": "Slit silicone skin: most stretch",
+   "min": 1,
+   "max": 12,
+   "basis": "judgment"
+  },
+  "block_whole": {
+   "value": 1.15,
+   "unit": "×",
+   "label": "Uncut block: most stretch",
+   "min": 1,
+   "max": 6,
+   "basis": "judgment"
+  },
+  "block_slit": {
+   "value": 1.8,
+   "unit": "×",
+   "label": "Block cut on one side: most stretch",
+   "min": 1,
+   "max": 12,
+   "basis": "judgment"
+  },
+  "thin_skin_overhang": {
+   "value": 2.0,
+   "unit": "%",
+   "label": "Thin latex skin: overhang left",
+   "min": 0,
+   "max": 50,
+   "basis": "judgment"
+  },
+  "rigid_ok": {
+   "value": 0.5,
+   "unit": "%",
+   "label": "Rigid mold: overhang that is safe",
+   "min": 0,
+   "max": 50,
+   "basis": "judgment"
+  },
+  "rigid_max": {
+   "value": 3.0,
+   "unit": "%",
+   "label": "Rigid mold: overhang that rules it out",
+   "min": 0,
+   "max": 50,
+   "basis": "judgment"
+  },
+  "rigid_pieces": {
+   "value": 4,
+   "unit": "",
+   "label": "Rigid mold: comfortable piece count",
+   "min": 1,
+   "max": 16,
+   "basis": "judgment"
+  },
+  "gaps_many": {
+   "value": 3,
+   "unit": "",
+   "label": "Gaps that call for a multi-piece skin",
+   "min": 1,
+   "max": 20,
+   "basis": "judgment"
+  },
+  "relief_height": {
+   "value": 0.35,
+   "unit": "",
+   "label": "Relief: depth against width",
+   "min": 0.02,
+   "max": 1,
+   "basis": "judgment"
+  },
+  "relief_flat": {
+   "value": 0.6,
+   "unit": "",
+   "label": "Relief: share of the back that is flat",
+   "min": 0.1,
+   "max": 1,
+   "basis": "judgment"
+  },
+  "small_mm": {
+   "value": 150,
+   "unit": "mm",
+   "label": "Small piece: up to",
+   "min": 10,
+   "max": 5000,
+   "basis": "judgment"
+  },
+  "large_mm": {
+   "value": 600,
+   "unit": "mm",
+   "label": "Large piece: from",
+   "min": 10,
+   "max": 5000,
+   "basis": "judgment"
+  },
+  "very_large_mm": {
+   "value": 900,
+   "unit": "mm",
+   "label": "Very large piece: from",
+   "min": 10,
+   "max": 10000,
+   "basis": "judgment"
+  },
+  "block_l": {
+   "value": 3,
+   "unit": "l",
+   "label": "Poured block: comfortable rubber",
+   "min": 0.1,
+   "max": 500,
+   "basis": "judgment"
+  },
+  "block_l_max": {
+   "value": 12,
+   "unit": "l",
+   "label": "Poured block: most rubber",
+   "min": 0.1,
+   "max": 1000,
+   "basis": "judgment"
+  },
+  "skin_kg": {
+   "value": 6,
+   "unit": "kg",
+   "label": "Rubber skin: comfortable weight",
+   "min": 0.1,
+   "max": 500,
+   "basis": "judgment"
+  },
+  "skin_kg_max": {
+   "value": 20,
+   "unit": "kg",
+   "label": "Rubber skin: heaviest",
+   "min": 0.1,
+   "max": 1000,
+   "basis": "judgment"
+  },
+  "plaster_kg": {
+   "value": 25,
+   "unit": "kg",
+   "label": "Plaster mold or shell: heaviest",
+   "min": 1,
+   "max": 1000,
+   "basis": "judgment"
+  },
+  "bandage_mm": {
+   "value": 500,
+   "unit": "mm",
+   "label": "Plaster bandage: largest piece",
+   "min": 10,
+   "max": 5000,
+   "basis": "judgment"
+  },
+  "bandage_cast_kg": {
+   "value": 25,
+   "unit": "kg",
+   "label": "Plaster bandage: heaviest cast",
+   "min": 1,
+   "max": 1000,
+   "basis": "judgment"
+  },
+  "fiberglass_mm": {
+   "value": 800,
+   "unit": "mm",
+   "label": "Fiberglass: worth it from",
+   "min": 10,
+   "max": 10000,
+   "basis": "judgment"
+  },
+  "print_mm": {
+   "value": 900,
+   "unit": "mm",
+   "label": "Printed shell: largest piece",
+   "min": 10,
+   "max": 10000,
+   "basis": "judgment"
+  },
+  "print_overhang": {
+   "value": 5,
+   "unit": "%",
+   "label": "Printed shell: overhang left",
+   "min": 0,
+   "max": 50,
+   "basis": "judgment"
+  },
+  "thin_mm": {
+   "value": 10,
+   "unit": "mm",
+   "label": "Thin part: under",
+   "min": 0.5,
+   "max": 100,
+   "basis": "judgment"
+  },
+  "thin_share": {
+   "value": 5,
+   "unit": "%",
+   "label": "Thin parts: share that matters",
+   "min": 0,
+   "max": 100,
+   "basis": "judgment"
+  },
+  "detail_mm": {
+   "value": 2,
+   "unit": "mm",
+   "label": "Fine detail: curves tighter than",
+   "min": 0.2,
+   "max": 20,
+   "basis": "judgment"
+  },
+  "detail_share": {
+   "value": 10,
+   "unit": "%",
+   "label": "Fine detail: share that matters",
+   "min": 0,
+   "max": 100,
+   "basis": "judgment"
+  },
+  "few_casts": {
+   "value": 3,
+   "unit": "",
+   "label": "Few casts: up to",
+   "min": 1,
+   "max": 1000,
+   "basis": "judgment"
+  },
+  "many_casts": {
+   "value": 30,
+   "unit": "",
+   "label": "Many casts: from",
+   "min": 1,
+   "max": 10000,
+   "basis": "judgment"
+  },
+  "plaster_wall_mm": {
+   "value": 40,
+   "unit": "mm",
+   "label": "Plaster piece mold: wall",
+   "min": 10,
+   "max": 200,
+   "basis": "judgment"
+  },
+  "plaster_shell_mm": {
+   "value": 20,
+   "unit": "mm",
+   "label": "Plaster shell: wall",
+   "min": 5,
+   "max": 100,
+   "basis": "judgment"
+  },
+  "waste_pct": {
+   "value": 15,
+   "unit": "%",
+   "label": "Extra material for waste",
+   "min": 0,
+   "max": 100,
+   "basis": "judgment"
+  }
+ },
+ "points": {
+  "start": 70,
+  "suited_from": 65,
+  "possible_from": 40,
+  "casting_good": 8,
+  "care": -6,
+  "avoid": -20,
+  "glove": 6,
+  "slit": 0,
+  "two_piece": -12,
+  "multi_piece": -20,
+  "gap": -5,
+  "overhang_thin_skin": -8,
+  "overhang_fill": 5,
+  "release_reach": 7,
+  "small_skin": -10,
+  "large_latex": 8,
+  "heavy_skin": -10,
+  "too_heavy_skin": -24,
+  "relief_poured": 14,
+  "relief_brushed": -6,
+  "block_easy": 8,
+  "block_big": -16,
+  "block_too_big": -45,
+  "block_undercut": -8,
+  "rigid_clean": 10,
+  "rigid_risky": -18,
+  "rigid_piece": -5,
+  "rigid_heavy": -15,
+  "rigid_gap": -15,
+  "rigid_thin": -15,
+  "rigid_wear": -12,
+  "one_piece_rigid": 8,
+  "detail_poured": 10,
+  "detail_latex": -6,
+  "shrink": -5,
+  "thin_soft": 4,
+  "thin_stiff": -8,
+  "few_cheap": 4,
+  "few_costly": -5,
+  "many_urethane": 8,
+  "many_silicone_concrete": -10,
+  "many_latex": -3
+ }
+}

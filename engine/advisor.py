@@ -1,0 +1,447 @@
+"""Mold advisor: ranks complete ways to mold the loaded model, from its own
+measurements (measure.py) and the material facts in mold_materials.json.
+
+Each method is a mold material, a seam plan and a mother mold. It starts with
+the same points, every rule adds or takes some and says why, and the total
+decides the order. A rule can also rule a method out. The limits and points
+are our own judgment and live in the data file; limits changed on the Mold
+tab are kept in the person's own folder, so an update leaves them alone.
+
+Text for the screen keeps lengths as "12 mm" (the screen shows them in the
+person's units) and weights and volumes as {kg:1.2} and {l:3.4}."""
+import json
+import math
+import os
+
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mold_materials.json")
+DEFAULTS = {"casting": "concrete", "casts": 10, "original": "unknown"}
+RUBBERS = ("latex", "urethane_brush", "silicone_brush", "urethane_pour", "silicone_pour")
+BRUSHED = ("latex", "urethane_brush", "silicone_brush")
+
+
+def load_data(own=None):
+    """The data file, with the person's own limits over it."""
+    with open(DATA_FILE, encoding="utf-8") as f:
+        d = json.load(f)
+    for k, v in (own or {}).items():
+        if k in d["limits"] and bad_limit(d, k, v) is None:
+            d["limits"][k]["default"] = d["limits"][k]["value"]
+            d["limits"][k]["value"] = float(v)
+    return d
+
+
+def bad_limit(data, k, v):
+    """Why a limit can't be used, or None if it's fine."""
+    L = data["limits"].get(k)
+    if L is None:
+        return "There's no limit by that name."
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return f"{L['label']} needs a number."
+    if not math.isfinite(x) or not L["min"] <= x <= L["max"]:
+        unit = f" {L['unit']}" if L["unit"] else ""
+        return f"{L['label']} must be from {L['min']:g} to {L['max']:g}{unit}."
+    return None
+
+
+def check_inputs(data, v):
+    v = dict(DEFAULTS, **{k: x for k, x in (v or {}).items() if k in DEFAULTS and x is not None})
+    if v["casting"] not in data["castings"]:
+        raise RuntimeError("Pick a casting material from the list.")
+    if v["original"] not in data["originals"]:
+        raise RuntimeError("Pick what the original is made of from the list.")
+    try:
+        n = float(v["casts"])
+    except (TypeError, ValueError):
+        n = 0
+    if not (1 <= n <= 10000 and n == int(n)):
+        raise RuntimeError("Casts planned must be a whole number from 1 to 10000.")
+    v["casts"] = int(n)
+    return v
+
+
+def _mid(v):
+    return None if v is None else sum(v) / 2 if isinstance(v, (list, tuple)) else float(v)
+
+
+def _pct(x):
+    return f"{x:.1f}".rstrip("0").rstrip(".") + "%"
+
+
+def _num(x):
+    return f"{x:g}"
+
+
+def _x(r):
+    return f"{r:.1f}×"
+
+
+class _Score:
+    """A method's running total and the reasons behind it."""
+
+    def __init__(self, data):
+        self.P = data["points"]
+        self.total = float(self.P["start"])
+        self.reasons = []
+        self.out = False
+
+    def add(self, key, text, source=None, times=1):
+        pts = float(self.P[key]) * times
+        self.total += pts
+        self.reasons.append({"good": pts > 0, "points": pts, "text": text, "source": source})
+
+    def note(self, text, good=True):
+        self.reasons.append({"good": good, "points": 0, "text": text, "source": None})
+
+    def rule_out(self, text, source=None):
+        self.out = True
+        self.reasons.append({"good": False, "points": -100, "text": text, "source": source})
+
+    def verdict(self):
+        if self.out or self.total < self.P["possible_from"]:
+            return "unsuitable"
+        return "suited" if self.total >= self.P["suited_from"] else "possible"
+
+
+def _is_relief(m, L):
+    b = m.get("back")
+    return bool(b and b["flat"] >= L["relief_flat"] and b["depth_ratio"] <= L["relief_height"])
+
+
+def _best_cut(m, enough):
+    """The fewest pieces that leave little enough overhang, else the split
+    that leaves the least."""
+    for k, o in m["cuts"]:
+        if o <= enough:
+            return k, o
+    return min(m["cuts"], key=lambda c: (c[1], c[0]))
+
+
+def _seam_skin(m, L, rub):
+    """How a brushed skin comes off."""
+    r, gaps = m["stretch"], len(m["gaps_cm2"])
+    if gaps >= L["gaps_many"]:
+        return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it has to come off in several pieces."
+    if r <= L["glove_" + rub]:
+        if gaps:
+            return "slit", "Slit skin", "The closed gap goes right through the skin, so it needs an opening seam and a web across the gap."
+        return "glove", "One-piece glove", ("It lifts straight off, so the skin peels off whole." if r <= 1.01 else
+                                            f"The skin stretches {_x(r)} to clear the widest part, within reach for a glove.")
+    if r <= L["slit_" + rub]:
+        return "slit", "Slit skin", f"The skin would have to stretch {_x(r)} to come off whole, so it opens along one seam."
+    return "two_piece", "Two-piece skin", f"The skin would have to stretch {_x(r)}, too far even with one slit. Two halves come away sideways."
+
+
+def _seam_block(m, L):
+    r, gaps = m["stretch"], len(m["gaps_cm2"])
+    if _is_relief(m, L):
+        return "glove", "Open-face block", "The back is flat, so the rubber is poured over the front and peels off in one piece."
+    if gaps or r > L["block_slit"]:
+        why = f"{gaps} closed gap{'s' if gaps > 1 else ''} would lock one solid block." if gaps else \
+            f"A solid block would have to stretch {_x(r)}, too far even when cut on one side."
+        return "two_piece", "Two-piece block", why
+    if r > L["block_whole"]:
+        return "slit", "Block cut on one side", f"The block has to open {_x(r)}, so it is cut down one side after it cures."
+    return "glove", "One-piece block", "The model slides out of the base without a cut."
+
+
+def _weights(m, data, inp):
+    """What a cast weighs, kg (None when the density or the volume isn't known)."""
+    rho = _mid(data["castings"][inp["casting"]]["density_g_cc"]["value"])
+    return None if rho is None or not m["closed"] else m["volume_mm3"] / 1e6 * rho
+
+
+def _common(sc, mat, inp, data):
+    """Rules for the casting material, the original and the number of casts."""
+    c = mat["casting"].get(inp["casting"]) or {"rating": "neutral"}
+    if c["rating"] == "no":
+        sc.rule_out(c["text"], c.get("source"))
+    elif c["rating"] != "neutral":
+        sc.add({"good": "casting_good", "care": "care", "avoid": "avoid"}[c["rating"]], c["text"], c.get("source"))
+    o = mat["original"].get(inp["original"]) or {"rating": "neutral"}
+    if o["rating"] == "no":
+        sc.rule_out(o["text"], o.get("source"))
+    elif o["rating"] in ("care", "avoid"):
+        sc.add(o["rating"], o["text"], o.get("source"))
+
+
+def _casts(sc, key, inp, L):
+    n = inp["casts"]
+    if n <= L["few_casts"] and key in ("latex", "plaster_piece"):
+        sc.add("few_cheap", f"For {n} cast{'s' if n > 1 else ''}, an inexpensive mold is enough.")
+    elif n <= L["few_casts"]:
+        sc.add("few_costly", f"A thick rubber mold is a lot of material for {n} cast{'s' if n > 1 else ''}.")
+    if n >= L["many_casts"]:
+        if key.startswith("urethane"):
+            sc.add("many_urethane", f"For {n} casts, urethane lasts: Polytek quotes 250 to over 1,000 concrete casts.", "pt_life")
+        elif key.startswith("silicone") and inp["casting"] == "concrete":
+            sc.add("many_silicone_concrete", f"Over {n} concrete casts, the abrasion wears detail out of silicone.", "concrete_app")
+        elif key == "latex":
+            sc.add("many_latex", f"No maker's figure was found for how many casts latex takes, and you plan {n}.")
+        elif key == "plaster_piece":
+            sc.add("rigid_wear", f"Plaster edges chip and wear over {n} casts.")
+
+
+def _amount(key, m, data, L, mat):
+    """Thickness, coats and how much to mix, from the model's own surface or
+    box and the sheet's thickness."""
+    F, waste = mat["facts"], 1 + L["waste_pct"] / 100
+    w, d, h = m["dims"]
+    if key in BRUSHED:
+        t = F["thickness_mm"]["value"]
+        thick = t[0] if key == "latex" and m["size"] <= L["small_mm"] else t[1]
+        coats = F["coats"]["value"]
+        coats_s = f"{coats[0]} coats" if coats[0] == coats[1] or (key == "latex" and m["size"] <= L["small_mm"]) else f"{coats[0]} to {coats[1]} coats"
+        dry_l = m["skin_mm2"] * thick / 1e6
+        rho = _mid(F["density_g_cc"]["value"])
+        if key == "latex":
+            sol = _mid(F["solids_pct"]["value"]) / 100
+            dry_rho = sol / (1 / rho - (1 - sol))  # what the solids weigh, from the liquid's density and its water
+            wet_kg = dry_l * dry_rho / sol
+            return {"thickness_mm": thick, "coats": coats_s, "l": wet_kg / rho * waste, "kg": wet_kg * waste, "skin_kg": dry_l * dry_rho,
+                    "how": "liquid latex, from the solids on the data sheet"}
+        return {"thickness_mm": thick, "coats": coats_s, "l": dry_l * waste, "kg": dry_l * rho * waste, "skin_kg": dry_l * rho, "how": "mixed rubber"}
+    if key.endswith("_pour"):
+        t = F["thickness_mm"]["value"][0]
+        b = m.get("back")
+        if _is_relief(m, L):
+            box = (b["width"] + 2 * t) * (b["length"] + 2 * t) * (b["depth"] + t)
+        else:
+            box = (w + 2 * t) * (d + 2 * t) * (h + t)
+        net = max(0.0, box - m["volume_mm3"]) / 1e6
+        return {"thickness_mm": t, "coats": "One pour", "l": net * waste, "kg": net * _mid(F["density_g_cc"]["value"]) * waste,
+                "skin_kg": None, "how": "mixed rubber, for a square box around the model"}
+    t = L["plaster_wall_mm"]
+    vol = m["skin_mm2"] * t / 1e6
+    b = m.get("back")
+    if _is_relief(m, L):
+        vol = max(0.0, (b["width"] + 2 * t) * (b["length"] + 2 * t) * (b["depth"] + t) - m["volume_mm3"]) / 1e6
+    wet = vol * F["wet_density_g_cc"]["value"]
+    return {"thickness_mm": t, "coats": "One pour per piece", "l": vol * waste, "kg": wet / (1 + F["water_per_100"]["value"] / 100) * waste,
+            "skin_kg": vol * F["density_g_cc"]["value"], "how": "dry plaster powder"}
+
+
+def _size_word(m, L):
+    s = m["size"]
+    return "very large" if s >= L["very_large_mm"] else "large" if s >= L["large_mm"] else "small" if s <= L["small_mm"] else "medium"
+
+
+def _mothers(m, data, L, inp):
+    """The rigid shells a thin skin can go in, best first."""
+    kg, size, left = _weights(m, data, inp), m["size"], m["cuts"][-1][1]
+    n = _best_cut(m, L["rigid_ok"])[0]
+    out = []
+    for key, mm in data["mothers"].items():
+        pts, why, no = 70.0, [], False
+        if key == "printed":
+            if size > L["print_mm"]:
+                pts -= 25
+                why.append(f"At {_num(m['size'])} mm it prints as many parts that have to be joined.")
+            else:
+                pts += 8
+                why.append(f"GnomeShell builds it, and the best cuts found leave {_pct(left)} overhang.")
+            if left > L["print_overhang"]:
+                pts -= 12
+                why.append(f"Flat cuts still leave {_pct(left)} overhang, so some pieces may hang up.")
+        elif key == "bandage":
+            if size > L["bandage_mm"]:
+                pts -= 40
+                why.append(f"Too flexible for a piece {_num(m['size'])} mm across.")
+            elif kg is not None and kg > L["bandage_cast_kg"]:
+                pts -= 30
+                why.append(f"A {{kg:{kg:.1f}}} cast can push it out of shape.")
+            else:
+                pts -= 2
+                why.append("Quick and cheap at this size.")
+        elif key == "plaster":
+            w = m["skin_mm2"] * L["plaster_shell_mm"] / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
+            if w > L["plaster_kg"]:
+                pts -= 30
+                why.append(f"A {_num(L['plaster_shell_mm'])} mm shell would weigh about {{kg:{w:.0f}}}.")
+            else:
+                pts -= 4
+                why.append(f"Stiff and cheap. A {_num(L['plaster_shell_mm'])} mm shell weighs about {{kg:{w:.1f}}}.")
+        elif key == "paste":
+            w = m["skin_mm2"] * mm["facts"]["thickness_mm"]["value"][0] / 1e6 * mm["facts"]["density_g_cc"]["value"]
+            pts += 2 if L["large_mm"] <= size < L["fiberglass_mm"] else -3
+            why.append(f"Troweled on by hand, about {{kg:{w:.1f}}}. The parting lines can follow the shape.")
+        else:
+            if size >= L["fiberglass_mm"]:
+                pts += 12
+                why.append("Light and stiff on a piece this big.")
+            else:
+                pts -= 14
+                why.append(f"More work than it is worth under {_num(L['fiberglass_mm'])} mm.")
+        if left > L["print_overhang"] and key in ("plaster", "paste", "fiberglass"):
+            pts += 4
+            why.append("Hand-laid parting lines can follow the undercuts.")
+        out.append({"id": key, "name": mm["name"], "example": mm["example"], "points": pts, "why": " ".join(why),
+                    "verdict": "suited" if pts >= 65 else "possible" if pts >= 45 else "unsuitable",
+                    "pieces": n, "risks": mm["risks"], "facts": mm["facts"]})
+    return sorted(out, key=lambda o: -o["points"])
+
+
+def _flexible(key, m, data, L, inp, amt):
+    """Points for a rubber mold. Returns (score, seam plan)."""
+    mat = data["materials"][key]
+    sc, rub = _Score(data), mat["rubber"]
+    brushed = key in BRUSHED
+    _common(sc, mat, inp, data)
+    relief, left, r = _is_relief(m, L), m["cuts"][-1][1], m["stretch"]
+    seam_ = _seam_skin(m, L, rub) if brushed else _seam_block(m, L)
+    sc.add(seam_[0], seam_[2])
+    gaps = len(m["gaps_cm2"])
+    if gaps:
+        sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.", times=min(gaps, 3))
+    if brushed:
+        if relief:
+            sc.add("relief_brushed", "The model is a flat relief, and pouring over it is quicker than building coats.", "pourbrush")
+        elif m["size"] <= L["small_mm"]:
+            sc.add("small_skin", f"At {_num(m['size'])} mm it is small enough to pour, which saves the coats and the mother mold.", "pourbrush")
+        if key == "latex":
+            if m["size"] >= L["large_mm"]:
+                sc.add("large_latex", f"At {_num(m['size'])} mm, a thin latex skin stays light: about {{kg:{amt['skin_kg']:.1f}}}.")
+            if left > L["thin_skin_overhang"]:
+                sc.add("overhang_thin_skin", f"{_pct(left)} of the surface still catches after the best cuts, and a thin skin cannot fill it out for the mother mold.")
+        else:
+            w = amt["skin_kg"]
+            if w > L["skin_kg_max"]:
+                sc.add("too_heavy_skin", f"The skin alone weighs about {{kg:{w:.0f}}}, hard to peel and hold.")
+            elif w > L["skin_kg"]:
+                sc.add("heavy_skin", f"The skin weighs about {{kg:{w:.0f}}}.")
+            if left > L["thin_skin_overhang"]:
+                sc.add("overhang_fill", f"{_pct(left)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "undercut")
+        if left <= L["thin_skin_overhang"]:
+            sc.note(f"The best cuts leave {_pct(left)} overhang, so a rigid shell comes off the skin cleanly.")
+    else:
+        v = amt["l"]
+        if v > L["block_l_max"]:
+            sc.add("block_too_big", f"A block around it takes about {{l:{v:.0f}}} of rubber.", "pourbrush")
+        elif v > L["block_l"]:
+            sc.add("block_big", f"A block around it takes about {{l:{v:.1f}}} of rubber.", "pourbrush")
+        else:
+            sc.add("block_easy", f"A block around it takes only {{l:{v:.2f}}} of rubber and needs no mother mold.")
+        if relief:
+            sc.add("relief_poured", f"It is a flat relief, {_num(m['back']['depth'])} mm deep: one pour in a shallow box.", "pourbrush")
+        elif r > L["block_slit"]:
+            sc.add("block_undercut", f"Parts {_x(r)} wider than what is below them sit deep in a stiff block.")
+    if rub == "silicone" and (left > L["thin_skin_overhang"] or m["detail_pct"] >= L["detail_share"]):
+        sc.add("release_reach", "Silicone lets go without release agent, which brushes poorly into undercuts and fine detail.", "pt_concrete")
+    if m["detail_pct"] >= L["detail_share"]:
+        if brushed and key == "latex":
+            sc.add("detail_latex", f"{_pct(m['detail_pct'])} of the surface is fine detail, and latex shrinks as it dries.", "hx974")
+        elif not brushed:
+            sc.add("detail_poured", f"{_pct(m['detail_pct'])} of the surface is fine detail, which a poured rubber copies in one go.")
+    if key == "latex":
+        lo, hi = mat["facts"]["shrinkage_pct"]["value"]
+        sc.add("shrink", f"Its data sheet lists {lo:g} to {hi:g}% shrinkage while drying, so it is the wrong choice when size has to be exact.", "hx974")
+    if m["thin_pct"] >= L["thin_share"] and not relief:  # a relief is thin all over, and lies on its back
+        if (mat["facts"]["hardness_shore_a"]["value"] or 0) >= 40:
+            sc.add("thin_stiff", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and firm rubber can snap thin parts coming off.")
+        else:
+            sc.add("thin_soft", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and soft rubber peels off gently.")
+    _casts(sc, key, inp, L)
+    return sc, seam_
+
+
+def _rigid(m, data, L, inp, amt):
+    """Points for a plaster piece mold. Returns (score, seam plan)."""
+    mat = data["materials"]["plaster_piece"]
+    sc = _Score(data)
+    _common(sc, mat, inp, data)
+    lift = m["back"]["overhang_pct"] if _is_relief(m, L) else m["lift_pct"]
+    if lift <= L["rigid_ok"] and not m["gaps_cm2"]:
+        n, left = 1, lift
+        sc.add("one_piece_rigid", "Nothing catches, so even a rigid mold lifts off in one piece.")
+        seam_ = ("one_piece", "One-piece mold", "It lifts straight off.")
+    else:
+        n, left = _best_cut(m, L["rigid_ok"])
+        seam_ = ("two_piece" if n == 2 else "multi_piece", "Two-piece mold" if n == 2 else f"{n}-piece mold",
+                 f"The best {n}-piece split leaves {_pct(left)} overhang.")
+        if left > L["rigid_max"]:
+            sc.rule_out(f"The best {n}-piece split still leaves {_pct(left)} of the surface catching, and plaster cannot flex.")
+        elif left > L["rigid_ok"]:
+            sc.add("rigid_risky", f"The best {n}-piece split still leaves {_pct(left)} of the surface catching, and plaster cannot flex.")
+        else:
+            sc.add("rigid_clean", f"{n} pieces leave only {_pct(left)} overhang, so they pull off clean.")
+        if n > L["rigid_pieces"]:
+            sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
+        if m["gaps_cm2"]:
+            sc.add("rigid_gap", f"{len(m['gaps_cm2'])} closed gap{'s' if len(m['gaps_cm2']) > 1 else ''} would need a loose core.")
+    if m["thin_pct"] >= L["thin_share"]:
+        sc.add("rigid_thin", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick and can snap in a mold that does not give.")
+    if amt["skin_kg"] > L["plaster_kg"]:
+        sc.add("rigid_heavy", f"The mold would weigh about {{kg:{amt['skin_kg']:.0f}}}.")
+    _casts(sc, "plaster_piece", inp, L)
+    return sc, seam_
+
+
+def _support(key, seam_id, mother):
+    """What GnomeShell can build for a method today."""
+    if key in BRUSHED and mother == "printed":
+        if seam_id in ("two_piece", "multi_piece"):
+            return {"builds": "partly", "text": "GnomeShell builds the printed mother mold. It cannot split the skin into pieces yet, so lay those seams by hand."}
+        return {"builds": "yes", "text": "GnomeShell builds the printed mother mold from a scan of the finished skin."}
+    if key in BRUSHED:
+        return {"builds": "no", "text": "GnomeShell cannot design this mother mold yet. Its cuts still show where to part the shell."}
+    if key == "plaster_piece":
+        return {"builds": "no", "text": "GnomeShell cannot build plaster piece molds yet. Its cuts still show where the pieces part."}
+    return {"builds": "no", "text": "GnomeShell cannot build mold boxes for poured rubber yet."}
+
+
+def _links(key, seam_id, m, supp):
+    out = []
+    if key in BRUSHED or key == "plaster_piece":
+        out.append("cuts")
+    if key in BRUSHED and seam_id == "slit":
+        out.append("seam")
+    if m["gaps_cm2"]:
+        out.append("webs")
+    if m["air_pockets"] and supp["builds"] != "no":
+        out.append("vents")
+    return out
+
+
+def advise(m, inputs=None, data=None):
+    """The methods, best first, with everything the screen shows."""
+    data = data or load_data()
+    inp = check_inputs(data, inputs)
+    L = {k: float(v["value"]) for k, v in data["limits"].items()}
+    methods, mothers = [], _mothers(m, data, L, inp)
+    for key, mat in data["materials"].items():
+        amt = _amount(key, m, data, L, mat)
+        sc, seam_ = _rigid(m, data, L, inp, amt) if key == "plaster_piece" else _flexible(key, m, data, L, inp, amt)
+        mo = mothers if key in BRUSHED else []
+        supp = _support(key, seam_[0], mo[0]["id"] if mo else None)
+        methods.append({
+            "id": key, "name": mat["name"], "example": mat["example"], "verdict": sc.verdict(), "score": round(sc.total, 1), "out": sc.out,
+            "seam": {"id": seam_[0], "name": seam_[1], "why": seam_[2]},
+            "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
+            "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
+            "amount": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in amt.items()},
+            "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": mat["facts"], "support": supp, "links": _links(key, seam_[0], m, supp)})
+    rank = {"suited": 0, "possible": 1, "unsuitable": 2}
+    methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
+    kg = _weights(m, data, inp)
+    return {"methods": methods, "inputs": inp, "measures": m, "cast_kg": None if kg is None else round(kg, 2),
+            "size_word": _size_word(m, L), "relief": _is_relief(m, L), "unknown": not_judged(m, inp, data), "sources": data["sources"]}
+
+
+def not_judged(m, inp, data):
+    """What the mesh can't tell, said plainly."""
+    out = []
+    if not m["closed"]:
+        out.append("The mesh has holes, so the volume and the cast's weight are not reliable. Repair it on the Scan tab.")
+    if data["castings"][inp["casting"]]["density_g_cc"]["value"] is None:
+        out.append("The cast's weight: no density was found for this casting material.")
+    if not m["detail_seen"]:
+        out.append("Fine detail: the mesh is too coarse to show it. If the original has fine texture, favor a poured rubber.")
+    else:
+        out.append("Whether fine detail is real or scan noise.")
+    out += ["Parts hidden behind other parts. Overhang is checked for a straight pull.",
+            "How strong, porous or sticky the original's surface is.",
+            "Whether the scan is of the piece or of a skin already on it. Sizes and amounts are for the shape as loaded."]
+    if inp["original"] == "unknown":
+        out.append("What the original is made of. Test the rubber on a hidden spot before coating it.")
+    return out

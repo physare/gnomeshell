@@ -42,6 +42,8 @@ import photoscan  # noqa: E402
 import marker_sheet  # noqa: E402
 import cleanup as scanclean  # noqa: E402
 import paint_mask  # noqa: E402
+import measure  # noqa: E402
+import advisor  # noqa: E402
 import bambu  # noqa: E402
 import gnomework as gw  # noqa: E402
 import winfocus  # noqa: E402
@@ -51,7 +53,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.17.19"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.18.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1909,6 +1911,66 @@ def job_seam_save(cards, open_folder=False):
     return {"files": files, "folder": folder}
 
 
+# The mold advisor. What was measured is kept with the scan (advice.json), so
+# opening it again or changing a choice doesn't measure it again; a scan that
+# was sized, turned or changed since gets measured afresh. The limits changed on
+# the Mold tab are the person's own and stay in Documents, clear of updates.
+def _limits_file():
+    return os.path.join(OUT_ROOT, "mold limits.json")
+
+
+def _advisor_data():
+    own = _read_json(_limits_file(), {})
+    return advisor.load_data(own if isinstance(own, dict) else {})
+
+
+def advisor_options():
+    d = _advisor_data()
+    names = lambda g: [{"id": k, "name": v if isinstance(v, str) else v["name"]} for k, v in d[g].items()]  # noqa: E731
+    return {"castings": names("castings"), "originals": names("originals"), "defaults": advisor.DEFAULTS, "checked": d["checked"],
+            "limits": [dict(v, id=k) for k, v in d["limits"].items()]}
+
+
+def advisor_limits(v):
+    """Change limits ({id: number}), or put them all back with {"reset": true}."""
+    if v.get("reset"):
+        _write_json(_limits_file(), {})
+        return advisor_options()
+    d = advisor.load_data()
+    own = _read_json(_limits_file(), {}) or {}
+    for k, x in (v.get("limits") or {}).items():
+        bad = advisor.bad_limit(d, k, x)
+        if bad:
+            raise RuntimeError(bad)
+        own[k] = float(x)
+        if own[k] == float(d["limits"][k]["value"]):
+            del own[k]
+    os.makedirs(OUT_ROOT, exist_ok=True)
+    _write_json(_limits_file(), own)
+    return advisor_options()
+
+
+def job_advise(inputs=None, peek=False):
+    """The ways to mold the loaded model, best first. With peek, only if it was
+    measured before and hasn't changed since (else no methods)."""
+    latex = _latex()
+    data = _advisor_data()
+    path = os.path.join(STATE["folder"], "advice.json")
+    kept = _read_json(path, {}) or {}
+    s = load_settings()
+    lim = {k: v["value"] for k, v in data["limits"].items()}
+    key = measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
+    same = kept.get("key") == key and kept.get("measures")
+    if peek and not same:
+        return {"methods": []}
+    inp = advisor.check_inputs(data, inputs or kept.get("inputs"))
+    m = kept["measures"] if same else measure.measure(latex, s, lim, progress)
+    if not peek:
+        _write_json(path, {"key": key, "measures": m, "inputs": inp})
+    return advisor.advise(m, inp, data)
+
+
 def _web_list(webs):
     t = float(load_settings().get("web_t_mm", 1.0))
     return [(w, float(w.get("thick") or t)) for w in (webs or [])]
@@ -2501,6 +2563,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"busy": STATE["busy"], "progress": STATE["progress"]})
         if p == "/api/settings":
             return self._send(200, load_settings())
+        if p == "/api/advisor":
+            return self._send(200, advisor_options())
         if p == "/api/recent":
             return self._send(200, recent())
         if p.startswith("/api/preview/"):
@@ -2577,6 +2641,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, res)
             if p == "/api/seam":
                 return self._send(200, self._busy(job_seam_preview, data.get("cards") or []))
+            if p == "/api/advise":
+                return self._send(200, self._busy(job_advise, data.get("inputs"), bool(data.get("peek"))))
+            if p == "/api/advisor_limits":
+                return self._send(200, advisor_limits(data))
             if p == "/api/web_find":
                 return self._send(200, self._busy(job_web_find))
             if p == "/api/web_click":
