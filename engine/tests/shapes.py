@@ -221,4 +221,14 @@ def two_feet():
     return _finish("two_feet", bm, 2.0)
 
 
-POSED = {"striding": striding, "runner": runner, "raised_arm": raised_arm, "hip_arm": hip_arm, "two_gaps": two_gaps, "two_feet": two_feet}
+def level_arm():
+    """A figure on one thick stem, an arm held straight out to the side with a fist on it."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 120), 40, 36)
+    _body(bm, 110)
+    rod(bm, (25, 0, 180), (120, 0, 180), 9)
+    ball(bm, (125, 0, 180), 21)
+    return _finish("level_arm", bm, 2.0)
+
+
+POSED = {"level_arm": level_arm, "striding": striding, "runner": runner, "raised_arm": raised_arm, "hip_arm": hip_arm, "two_gaps": two_gaps, "two_feet": two_feet}

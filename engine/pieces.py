@@ -195,18 +195,28 @@ def _piece(obj, name, label, material, role, pull=(0, 0, 0), order=0, **more):
 
 
 def _slits(body, latex, cards, t, size):
-    """Cut the skin open along its seams. Returns the openings, for the screen to spread."""
-    out, wide = [], max(1.2, size * SLIT_SHARE)
+    """Cut the skin open along its seams. Returns the openings, for the screen
+    to spread, and how many couldn't be made."""
+    out, wide, lost = [], max(1.2, size * SLIT_SHARE), 0
     # the card's inner edge a little inside the model, so the cut goes clean through instead of leaving a film
     core = ms._offset_solid(latex, -max(0.6, size * 0.003), size / 250.0, "ms_tmp_core")
+    co = ms._world_tris(core)[0]
     for c in cards:
-        card, info = seam.card_solid(core, c["point"], c["out"], float(c["top"]), bottom=c.get("bottom"), width=t * 4 + 6 + size * 0.06, thick=wide)
+        try:
+            card, info = seam.solid(core, c, width=t * 4 + 6 + size * 0.06, thick=wide)
+        except RuntimeError:
+            lost += 1
+            continue
         ms._fast_bool(body, card, "DIFFERENCE")
         ms._remove(card)
-        deep = float(np.median((ms._world_tris(core)[0] - np.array(info["point"])) @ np.array(info["out"])))  # the card reaches in to the middle of the model
-        out.append({"point": [float(x) for x in info["point"]], "out": [float(x) for x in info["out"]], "top": info["top"], "bottom": info["bottom"], "wide": round(wide, 2), "deep": round(deep, 1), "skin": t})
+        P, o, along = np.array(info["point"]), np.array(info["out"]), np.array(info.get("along") or (0.0, 0.0, 1.0))
+        lo, hi = (-info["back"], info["ahead"]) if c.get("along") else (info["bottom"] - P[2], info["top"] - P[2])
+        # how far in the cut reaches: an upright card starts from the middle of the model, one that leans just under the surface
+        deep = -max(3.0, 2.5 * t) if c.get("along") else float(np.median((co - P) @ o))
+        out.append({"point": P.tolist(), "out": o.tolist(), "along": along.tolist(), "from": round(float(lo), 1), "to": round(float(hi), 1), "wide": round(wide, 2),
+                    "deep": round(deep, 1), "skin": t, "own": bool(c.get("along")) or lo + P[2] > co[:, 2].min() + 5})
     ms._remove(core)
-    return out
+    return out, lost
 
 
 def _known(facts):
@@ -275,7 +285,9 @@ def _brushed(J, latex, say, voxel):
         ms._remove(low)
         if seams == "slit":
             say("Opening the skin along its seam")
-            opens = _slits(body, latex, J["cards"], t, size)
+            opens, lost = _slits(body, latex, J["cards"], t, size)
+            if lost + int(J.get("cards_left") or 0):
+                notes.append("One opening along a part held out isn't shown. It has to be cut by hand.")
         if seams == "multi_piece":
             why = "GnomeShell builds a flange for one seam, not for a skin in this many pieces. The skin is shown parted along the cuts, without edges or keys."
             for o, spec in _split(body, J["skin_pieces"], "SKIN"):

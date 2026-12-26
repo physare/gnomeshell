@@ -34,8 +34,7 @@ def job(o, method, seen, mother="printed", data=None, settings=None, **more):
     n = show["n"] if show.get("what") == "cuts" else advisor._best_cut(m, data["limits"]["rigid_ok"]["value"])[0]
     cuts, parts = places["cuts"][str(n)], places["overhang"][str(n)]
     if show.get("what") == "slit":
-        J["cards"] = ([places["slit"]] if show["main"] else []) + [{"point": q["line"][len(q["line"]) // 2], "out": q["out"], "top": q["top"], "bottom": q["bottom"]}
-                                                                   for q in (places["limbs"][k] for k in show["limbs"])]
+        J["cards"] = ([places["slit"]] if show["main"] else []) + [dict(q["card"]) for q in (places["limbs"][k] for k in show["limbs"]) if q["card"]]
     if J["seam"] == "two_piece" and method in advisor.BRUSHED:
         u = places["upright"][0]
         J["two"] = {"point": u["point"], "normal": u["normal"]}
