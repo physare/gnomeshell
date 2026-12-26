@@ -120,7 +120,7 @@ def make(original, d, spouts=(), name=NAME):
     tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
     span, z0 = float(np.ptp(co, axis=0).max()), float(co[:, 2].min())
     grid = grid_size(span, d)
-    obj = ms._offset_solid(original, d, grid, name)
+    obj = ms._offset_solid(original, d, grid, name, merge=0.01)
     hollows = _drop_hollows(obj)
     _snap(obj, tree, d, grid)
     big = span * 4 + 20 * d

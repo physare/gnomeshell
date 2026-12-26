@@ -1457,10 +1457,11 @@ def _band(obj, normal, d, half, name="ms_tmp_band"):
     return None
 
 
-def _offset_solid(obj, dist, voxel, name="ms_tmp_offset"):
+def _offset_solid(obj, dist, voxel, name="ms_tmp_offset", merge=0.1):
     """The solid grown out by dist all round (an even offset that never folds
     over itself), worked out on a voxel grid of the given size. Smooth and
-    closed; the fine detail of the scan is softened to about one voxel."""
+    closed; the fine detail of the scan is softened to about one voxel. merge:
+    how readily flat parts are joined into bigger triangles (fewer, less exact)."""
     ng = bpy.data.node_groups.new("ms_offset", "GeometryNodeTree")
     ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -1469,7 +1470,7 @@ def _offset_solid(obj, dist, voxel, name="ms_tmp_offset"):
     sdf.inputs["Voxel Size"].default_value = voxel
     sdf.inputs["Band Width"].default_value = int(math.ceil(abs(dist) / voxel)) + 3
     g2m.inputs["Threshold"].default_value = dist
-    g2m.inputs["Adaptivity"].default_value = 0.1
+    g2m.inputs["Adaptivity"].default_value = merge
     ng.links.new(gi.outputs[0], sdf.inputs["Mesh"])
     ng.links.new(sdf.outputs[0], g2m.inputs["Grid"])
     ng.links.new(g2m.outputs[0], go.inputs[0])
