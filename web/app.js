@@ -4426,6 +4426,7 @@ async function showBuild(res) {
   $("#doneOrder").innerHTML = ord.length && steps.length > 1 ? `<h2>Take them off in this order</h2><div class="order">${steps.map((s) =>
     `<div><span class="chip">${ordinal(s)}</span><span>${ord.filter((o) => o.order === s).map((o) => o.name.replace("SHELL_", "Piece ")).join(", ")}</span></div>`).join("")}</div>` :
     ord.length ? '<p class="muted small">The pieces can come off in any order.</p>' : "";
+  if (res.two_piece?.notes.length) $("#doneOrder").innerHTML += `<h2>Watch for</h2><ul class="adv-list">${res.two_piece.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>`;
   showFolder(res.folder);
   renderOutliner();
 }

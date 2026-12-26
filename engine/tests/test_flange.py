@@ -600,7 +600,8 @@ class Built(_App):
         s = dict(sv.load_settings(), test_slice_whole=False)
         r = sv.job_build(self.CUTS, s, self.PCS, self.FR, two_piece=self.TWO)
         self.assertEqual((r["pieces"], r["open_pieces"]), (2, []))
-        self.assertEqual(r["two_piece"]["keys"], len([1 for _ in range(r["two_piece"]["keys"])]))
+        self.assertGreater(r["two_piece"]["keys"], 3)
+        self.assertFalse(any("catch on the rubber edge" in t for t in r["two_piece"]["notes"]))
         kinds = {p["kind"] for p in r["previews"]}
         self.assertLessEqual({"flange", "foot", "half", "piece"}, kinds)
         on = {it["name"] for pl in r["plates"] for it in pl["items"]}
@@ -642,6 +643,18 @@ class Built(_App):
         self.assertFalse(any("flange" in f["name"] for f in plain["files"]))
         self.assertIsNone(plain["two_piece"])
         self.assertTrue(any("flange" in f for f in self.files()))
+
+    def test_a_piece_that_catches_on_the_edge_is_named(self):
+        sv = self.load("Catch")
+        latex, s, q = sv._latex(), sv.load_settings(), [0, 0, 30]
+        both, _, _ = sv._two_outer(latex, self.TWO, s)
+        plain, _ = sv._outer(latex)
+        n, top, low = [0, 1, 0], [q, [0, 0, 1]], [q, [0, 0, -1]]
+        front = [self.TWO["point"], n]
+        pieces = lambda a, b: [{"hs": [front, top], "pull": a}, {"hs": [front, low], "pull": b}, {"hs": [[self.TWO["point"], [0, -1, 0]]], "pull": [0, -1, 0]}]  # noqa: E731
+        self.assertEqual(sv._edge_catches(plain, both, pieces(n, n), 2.0), [])
+        self.assertEqual(sv._edge_catches(plain, both, pieces([0, 1, 0], [0, 0.2, -1]), 2.0), [2])  # down across its keys
+        self.assertEqual(sv._edge_catches(plain, both, pieces([0, -0.3, 1], n), 2.0), [1])  # up and back over its own edge
 
     def test_layouts_keep_the_choice(self):
         sv = self.load("Layout")

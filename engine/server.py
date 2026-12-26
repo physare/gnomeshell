@@ -727,6 +727,35 @@ def _two_outer(latex, two, settings, P=None):
     return obj, spouts, P
 
 
+EDGE_CATCH_MM2 = 60.0  # judgment: less of the rubber edge than this in a piece's way isn't worth a word
+
+
+def _edge_catches(skin_only, outer, specs, draft_deg):
+    """The pieces, counted from 1, that the way they pull off would catch on the
+    edges of a two-piece skin more than on the skin itself."""
+    tol, faces = math.sin(math.radians(float(draft_deg))), []
+    for o in (skin_only, outer):
+        faces.append(ms._tri_data(*ms._world_tris(o)))
+
+    def caught(cen, nrm, area, cells, pull):
+        inside = np.zeros(len(cen), bool)
+        for hs in cells:
+            m = np.ones(len(cen), bool)
+            for pt, n in hs:
+                m &= (cen - np.array(pt, float)) @ np.array(n, float) > 0
+            inside |= m
+        return float(area[inside & (nrm @ pull < -tol)].sum())
+    out = []
+    for k, sp_ in enumerate(specs, 1):
+        pull = np.array(sp_.get("pull") or (0, 0, 0), float)
+        if np.linalg.norm(pull) < 1e-6:
+            continue
+        a, b = (caught(*f, sp_.get("cells") or [sp_.get("hs") or []], pull / np.linalg.norm(pull)) for f in faces)
+        if b - a > EDGE_CATCH_MM2:
+            out.append(k)
+    return out
+
+
 def _two_info(latex, P, parts, extra_mm3):
     """The two-piece skin in numbers, with the rubber to brush, both edges included."""
     out, c, data = flange.info(P, parts, round(extra_mm3)), _skin(latex), _advisor_data()
@@ -1048,6 +1077,11 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     if two and not slices_only:
         _, fparts, fhalves, two_info = _two_made(latex, two_piece, settings)
         two_bad = _two_open(fparts)
+        held = _edge_catches(skin_only, outer, piece_specs, settings.get("draft_deg", 2.0))
+        if held:
+            two_info = dict(two_info, notes=two_info["notes"] + [
+                f"Shell piece{'s' if len(held) > 1 else ''} {', '.join(map(str, held))} would catch on the rubber edge the way {'they pull' if len(held) > 1 else 'it pulls'} off. "
+                f"Pull {'them' if len(held) > 1 else 'it'} straight away from the parting cut, or change that cut, and build again."])
         rows = _two_rows(fparts + fhalves)
         for q in fparts + fhalves:
             ms._remove(q["obj"])

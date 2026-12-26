@@ -199,8 +199,8 @@ USE
          are our judgment, under Limits. So are the 30 mm width, 3 mm
          thickness and 0.2 mm gap it starts at, and the order of work. None of
          it has been printed and brushed yet: try it on something small first.
-         If you add more cuts, look at their arrows: a piece that would pull
-         back across the rubber edge is named in the panel.
+         If you add more cuts, a piece that would catch on the rubber edge the
+         way it pulls off is named after the build, under Watch for.
        - Mold box (Mold tab, under the advice): a printed box to pour urethane
          or silicone in, round the original as loaded. A planned skin isn't
          used. Pick the rubber and the kind of box, then Show the box: the
