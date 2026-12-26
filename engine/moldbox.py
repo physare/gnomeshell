@@ -939,7 +939,7 @@ def steps(P, rep):
     own = sum(1 for r in P["rods"] if r.get("own"))
     out = []
     if kind == "halves":
-        out.append(f"Stand the original on the pour end and {hold}." + push(now))
+        out.append(("The model's spouts are printed as part of the pour end. " if own else "") + f"Stand the original on the pour end and {hold}." + push(now))
         out.append("Lay it in the bed. Fit the other sides, clamp the box, and seal the joints.")
         out.append("Pour the first half to its fill line and let it cure.")
         out.append("Put base 1 on the rubber, turn the box over, and lift off the bed. Leave the original in the rubber." + push(late))
@@ -958,5 +958,5 @@ def steps(P, rep):
     else:
         out.append("Peel the rubber off the original." if kind == "face" else "Turn the block over and work the original out.")
     if own:
-        out[0] = "Fix the printed spouts to the original. " + out[0]
+        out[0] = "The model's spouts are printed as part of the base. " + out[0]
     return out

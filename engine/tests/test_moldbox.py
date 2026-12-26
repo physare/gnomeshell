@@ -620,6 +620,21 @@ class Engine(unittest.TestCase):
             self.sv.job_send_box(self.sv.load_settings())
         self.assertIn("Build the mold box first", str(e.exception))
 
+    def test_send_puts_every_part_in_the_queue(self):
+        """With stand-ins for GnomeWork and Bambu Studio."""
+        from unittest import mock
+        sv, queued = self.sv, []
+        sv.job_load(self.stl["vase"], "Queue.stl")
+        r = sv.job_box_build({"kind": "halves"}, sv.load_settings())
+        rows = [{"id": 1, "name": "One", "model": "A2L", "state": "free", "queued": 0}]
+        with mock.patch.object(sv.gw, "printers", lambda *a: rows), mock.patch.object(sv, "_slicer_for", lambda s: ("studio", mock.Mock())), \
+                mock.patch.object(sv.bambu, "bed_of", lambda m: (330.0, 320.0, 325.0)), mock.patch.object(sv.bambu, "slice_plate", lambda *a, **k: None), \
+                mock.patch.object(sv.gw, "queue_file", lambda u, t, i, f, title: queued.append(title) or {"id": 1, "ready": True}):
+            out = sv.job_send_box(sv.load_settings())["send"]
+        self.assertEqual(out["kind"], "mold box")
+        self.assertEqual(sum(len(p["parts"]) for p in out["prints"]), r["pieces"])
+        self.assertTrue(all("mold box" in t for t in queued) and queued)
+
 
 GROUPS = ("Face", "Block", "Halves", "Limbs", "Printer", "Choices", "Engine")
 if __name__ == "__main__":
