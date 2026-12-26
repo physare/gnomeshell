@@ -200,6 +200,12 @@ def skins(size, data):
     return [{"id": k, "name": data["materials"][k]["name"], "thickness_mm": skin_thickness(k, size, data)} for k in BRUSHED]
 
 
+def pour_mix(volume_mm3, mat, waste_pct):
+    """The rubber to mix for a pour this big, waste included: liters and kg."""
+    l = volume_mm3 / 1e6 * (1 + waste_pct / 100)
+    return {"l": l, "kg": l * _mid(mat["facts"]["density_g_cc"]["value"])}
+
+
 def _amount(key, m, data, L, mat):
     """Thickness, coats and how much to mix, from the model's own surface or
     box and the sheet's thickness."""
@@ -225,9 +231,8 @@ def _amount(key, m, data, L, mat):
             box = (b["width"] + 2 * t) * (b["length"] + 2 * t) * (b["depth"] + t)
         else:
             box = (w + 2 * t) * (d + 2 * t) * (h + t)
-        net = max(0.0, box - m["volume_mm3"]) / 1e6
-        return {"thickness_mm": t, "coats": "One pour", "l": net * waste, "kg": net * _mid(F["density_g_cc"]["value"]) * waste,
-                "skin_kg": None, "how": "mixed rubber, for a square box around the model"}
+        return {"thickness_mm": t, "coats": "One pour", **pour_mix(max(0.0, box - m["volume_mm3"]), mat, L["waste_pct"]), "skin_kg": None,
+                "how": "mixed rubber, for a square box around the model"}
     t = L["plaster_wall_mm"]
     vol = m["skin_mm2"] * t / 1e6
     b = m.get("back")

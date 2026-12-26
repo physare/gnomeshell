@@ -1289,6 +1289,62 @@
    "min": 0,
    "max": 100,
    "basis": "judgment"
+  },
+  "box_wall_mm": {
+   "value": 6,
+   "unit": "mm",
+   "label": "Mold box: printed wall",
+   "min": 3,
+   "max": 30,
+   "basis": "judgment"
+  },
+  "box_rim_mm": {
+   "value": 8,
+   "unit": "mm",
+   "label": "Mold box: rim above the fill line",
+   "min": 3,
+   "max": 50,
+   "basis": "judgment"
+  },
+  "box_seat_mm": {
+   "value": 1,
+   "unit": "mm",
+   "label": "Mold box: original sits into the base",
+   "min": 0,
+   "max": 10,
+   "basis": "judgment"
+  },
+  "box_gap_mm": {
+   "value": 0.25,
+   "unit": "mm",
+   "label": "Mold box: room in the joints",
+   "min": 0.05,
+   "max": 1,
+   "basis": "judgment"
+  },
+  "box_screw_mm": {
+   "value": 4.5,
+   "unit": "mm",
+   "label": "Mold box: screw holes",
+   "min": 2,
+   "max": 10,
+   "basis": "judgment"
+  },
+  "box_key_mm": {
+   "value": 12,
+   "unit": "mm",
+   "label": "Mold box: registration keys, across",
+   "min": 5,
+   "max": 40,
+   "basis": "judgment"
+  },
+  "box_brace_mm": {
+   "value": 200,
+   "unit": "mm",
+   "label": "Mold box: brace walls deeper than",
+   "min": 50,
+   "max": 2000,
+   "basis": "judgment"
   }
  },
  "points": {
