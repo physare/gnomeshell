@@ -8,7 +8,7 @@ import { LEN, convText, kgText, lText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.23.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.23.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1902,6 +1902,21 @@ $("#volUnit").addEventListener("change", () => {
   showFill();
 });
 
+// the "still has the floor" tip can be dismissed for a scan that doesn't need cleaning up; remembered per scan
+function cleanTipOff() {
+  try { const v = JSON.parse(localStorage.getItem("gs.cleanTipOff") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+$("#cleanWarnOff").onclick = () => {
+  const name = S.scan?.name;
+  if (name) {
+    const off = cleanTipOff().filter((n) => n !== name); off.push(name);
+    try { localStorage.setItem("gs.cleanTipOff", JSON.stringify(off.slice(-200))); } catch (e) { /* not kept */ }
+  }
+  $("#cleanWarn").hidden = true;
+  $("#scanWarn").hidden = !!S.scan?.watertight; // a holes warning was waiting behind the tip
+  $$('[data-prep=repair]:not(#scanWarnFix)').forEach((b) => b.hidden = !$("#scanWarn").hidden);
+  $("#cleanBtn").hidden = false;
+};
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
@@ -1916,8 +1931,8 @@ async function showScan(info, keepCuts, restore, quiet) {
   const tried = S.repairTried === info.name;
   $("#scanHealth").textContent = info.watertight ? "Mesh is closed and ready." : tried ?
     `Still ${info.open_edges} open edges after repair.` : `${info.open_edges} open edges.`;
-  $("#cleanWarn").hidden = !info.floor_share;
-  $("#scanWarn").hidden = info.watertight || !!info.floor_share; // cleaning up closes it too
+  $("#cleanWarn").hidden = !info.floor_share || cleanTipOff().includes(info.name);
+  $("#scanWarn").hidden = info.watertight || !$("#cleanWarn").hidden; // cleaning up closes it too
   $("#scanWarnText").textContent = tried ?
     `Repair couldn't close every hole in this scan (${info.open_edges} open edges left). Fix it in your scan software, then load it again. The shell can't be built until then.` :
     `This scan has holes in its surface (${info.open_edges} open edges). The shell can't be carved around it properly until they're closed.`;
@@ -3950,6 +3965,7 @@ function resAdvice(r) { // what was measured and advised when it was recorded
 function resFormRender(focus) {
   const f = $("#resForm"), F = RES.form;
   f.hidden = !F; $("#resNew").hidden = !!F;
+  if (UPDATING) updPing().catch(() => {}); // tell a waiting update at once that a result is being typed
   if (!F) { f.innerHTML = ""; return; }
   const v = F.v, n = RES.d.names, r = F.id ? resBy(F.id) : null, seams = v.method ? Object.fromEntries(RES.d.seams_for[v.method].map((k) => [k, n.seams[k]])) : {};
   const adv = ADV.r?.methods.find((m) => m.id === v.method), ph = (t) => (t == null ? "" : ` placeholder="${maskEsc(t)}"`), val = (x) => (x == null ? "" : maskEsc(x));
@@ -4133,9 +4149,14 @@ async function takeFile(file) {
 }
 $("#fileInput").onchange = (e) => takeFile(e.target.files[0]);
 const view = $("#view");
-["dragenter", "dragover"].forEach((t) => view.addEventListener(t, (e) => { e.preventDefault(); $("#drop").classList.add("over"); if (S.step !== "load") $("#drop").hidden = false; }));
-["dragleave", "drop"].forEach((t) => view.addEventListener(t, (e) => { e.preventDefault(); $("#drop").classList.remove("over"); if (S.step !== "load") $("#drop").hidden = true; }));
-view.addEventListener("drop", (e) => takeFile(e.dataTransfer.files[0]));
+// only a file dragged in from outside shows the drop screen: dragging the view round
+// can start the browser's own drag of a label or selected text, which isn't a file
+const dragsFile = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+["dragenter", "dragover"].forEach((t) => view.addEventListener(t, (e) => { if (!dragsFile(e)) return; e.preventDefault(); $("#drop").classList.add("over"); if (S.step !== "load") $("#drop").hidden = false; }));
+["dragleave", "drop"].forEach((t) => view.addEventListener(t, (e) => { if (!dragsFile(e)) return; e.preventDefault(); $("#drop").classList.remove("over"); if (S.step !== "load") $("#drop").hidden = true; }));
+view.addEventListener("drop", (e) => { if (dragsFile(e) && e.dataTransfer.files[0]) takeFile(e.dataTransfer.files[0]); });
+// and the view's own bits (labels, the canvas) are never dragged by the browser
+view.addEventListener("dragstart", (e) => { if (!dragsFile(e)) e.preventDefault(); });
 
 // a scan that came in only millimetres across gets scaled up on loading: say so
 function grownNote(info) {
@@ -4588,25 +4609,52 @@ $("#updIgnore").onclick = () => {
   try { localStorage.setItem("gs.skipUpdate", $("#updatePop").dataset.v); } catch (e) { /* not kept */ }
   $("#updatePop").hidden = true;
 };
-$("#updGo").onclick = () => {
-  const v = $("#updatePop").dataset.v;
+$("#updGo").onclick = () => updateNow($("#updatePop").dataset.v);
+// Update works while GnomeShell is busy: it downloads straight away, and the
+// engine installs it and restarts once the job on screen, queued builds and
+// phone scans are done. The window then reloads by itself. A mold result that
+// is typed but not saved holds it too, since reloading would lose it.
+const resUnsaved = () => !!RES.form || Object.keys(RES.drafts).length > 0;
+const updPing = async () => (await fetch(`/api/ping?hold=${resUnsaved() ? 1 : 0}`)).json();
+const updScreen = (v) => { $("#busy").hidden = false; $("#busyTitle").textContent = `Updating GnomeShell to ${v}…`; $("#busySub").textContent = "Restarting with the new version…"; };
+function updWaitText(v, waiting) {
+  const words = { job: "what it's doing now", "phone scan": "the phone scan", "result form": "the mold result you're typing (save or cancel it)" };
+  const what = waiting.map((w) => words[w] || `the ${w} in the queue`).join(" and ");
+  return `GnomeShell ${v} is downloaded. It installs and restarts by itself after ${what}. Keep working: the window reloads then.`;
+}
+async function updateNow(v) {
   $("#updatePop").hidden = true;
-  withBusy(`Updating GnomeShell to ${v}`, async () => {
+  let r = null;
+  await withBusy(`Downloading GnomeShell ${v}`, async () => {
     UPDATING = true;
-    try { await api("/api/update_install", {}); } catch (e) { UPDATING = false; throw e; }
-    $("#busySub").textContent = "Restarting with the new version…";
-    for (let i = 0; i < 45; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
-      try {
-        const j = await (await fetch("/api/ping")).json();
-        if (j.version === v) { location.reload(); return; }
-        if (j.restart_error) break;
-      } catch (e) { /* still restarting */ }
-    }
-    UPDATING = false;
-    throw new Error(`GnomeShell ${v} is installed, but it couldn't restart by itself. Close this window and open GnomeShell again from its shortcut.`);
+    try { r = await api("/api/update_install", { hold: resUnsaved() }); } catch (e) { UPDATING = false; throw e; }
   });
-};
+  if (!r) return;
+  const waiting = r.waiting || [];
+  if (waiting.length) toast(updWaitText(v, waiting), true, 12000);
+  else updScreen(v);
+  waitForVersion(v);
+}
+async function waitForVersion(v) {
+  // a restart that waits for builds can take a long time: keep looking until the engine says
+  let gone = 0;
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 1000));
+    try {
+      const j = await updPing();
+      if (j.version === v) { location.reload(); return; }
+      if (j.restart_error) { updFailed(j.restart_error); return; }
+      gone = 0;
+      if (j.restarting) updScreen(v);
+    } catch (e) { updScreen(v); if (++gone > 180) break; } // restarting
+  }
+  updFailed(`GnomeShell ${v} is installed, but it couldn't restart by itself. Close this window and open GnomeShell again from its shortcut.`);
+}
+function updFailed(msg) {
+  UPDATING = false;
+  $("#busy").hidden = true;
+  toast(msg, false, 20000);
+}
 addEventListener("pagehide", () => navigator.sendBeacon("/api/bye", ""));
 
 // ------------------------------------------------------------ scan tabs
