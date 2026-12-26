@@ -1,4 +1,4 @@
 {
-  "version": "0.26.0",
-  "notes": "- The Mold advisor shows its findings on the model. Press a reason with an eye and the view turns to the place: each closed gap with its number, the suggested seam, parting line or cuts, thin parts, and overhang that remains.\n- One button takes a marked gap to Gap webs with its web already in place, and a suggested seam to Seam card, Two-piece skin, Mold box or Cuts.\n- Arms, legs and the head are measured one by one. A part that is too tight on its own gets an opening of its own, and the reason says so.\n- Suggest a spot under Seam card places a card for those parts too.\n- Turn the marks off with Mold findings in the Show menu."
+  "version": "0.27.0",
+  "notes": "- Seam cards can lean. A card can follow an arm or a leg that is held out, all the way to level, so every opening marked on the Mold tab that a flat card can follow goes into the Seam card tool.\n- Each card has a Lean slider. One that leans also has Turn, and a length instead of a top.\n- A leaning card says when a piece of the mother mold would catch on it, and Build shell asks first.\n- Seam cards now stay in place when you turn or resize the model.\n- Upright cards are made exactly as before."
 }

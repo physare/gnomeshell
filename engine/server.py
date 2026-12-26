@@ -63,7 +63,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.26.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.27.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -668,7 +668,7 @@ def _seam_parts(cards, folder):
     parts, files = [], []
     for k, (card, info, c) in enumerate(made, 1):
         co, tris = ms._world_tris(card)
-        A = seam.flat_matrix(co, info["out"])
+        A = seam.flat_matrix(co, info["out"], info.get("normal"))
         name = f"{STATE['name']} - seam card {k}.stl" if len(made) > 1 else f"{STATE['name']} - seam card.stl"
         ms._write_stl(os.path.join(folder, name), _xf(A, co), tris)
         files.append(name)
@@ -1865,6 +1865,7 @@ def _skin_info(latex):
 def _apply_matrix(latex, mat):
     latex.data.transform(mat)
     latex.data.update()
+    STATE["moved"] = mat @ STATE.get("moved", Matrix.Identity(4))
     sps = _spouts(latex)
     if sps:  # a spout moves and turns with the model
         rot = mat.to_3x3()
@@ -2072,6 +2073,7 @@ def job_prep(op, value=None):
         return _scan_hist(op)
     latex = _latex()
     snap = _scan_snap(latex)
+    STATE["moved"] = Matrix.Identity(4)
     if op == "skin":  # what the model is: the mesh itself stays as it is
         _set_skin(latex, skin.check(value))
         try:
@@ -2229,6 +2231,7 @@ def job_prep(op, value=None):
     co, tris = ms._world_tris(latex)
     ms._write_stl(os.path.join(STATE["folder"], "prepared.stl"), co, tris)
     info = _scan_info(latex)
+    info["moved"] = [list(r) for r in STATE["moved"]]  # how what was placed on the model goes along with it
     _scan_push(snap)
     if op == "repair":
         info["repair_note"] = STATE.pop("repair_note", "")
@@ -2411,32 +2414,47 @@ def _parts_report(co, cuts, vol):
     return parts
 
 
-def _seam_cards(cards):
+def _seam_cards(cards, said=False):
+    """The cards as solids: [(card, info, what the screen sent)]. said: one that
+    can't be made comes back as (None, {"error"}) for the screen to say so."""
     latex = _latex()
     s = load_settings()
     out = []
     for c in cards or []:
-        card, info = seam.card_solid(latex, c["point"], c["out"], float(c["top"]), bottom=c.get("bottom"), width=float(s["seam_w_mm"]),
-                                     thick=float(s["seam_t_mm"]), gap=float(s["seam_gap_mm"]),
-                                     rim_w=float(s["seam_rim_w_mm"]), rim_t=float(s["seam_rim_t_mm"]))
+        try:
+            card, info = seam.solid(latex, c, width=float(s["seam_w_mm"]), thick=float(s["seam_t_mm"]), gap=float(s["seam_gap_mm"]),
+                                    rim_w=float(s["seam_rim_w_mm"]), rim_t=float(s["seam_rim_t_mm"]))
+        except RuntimeError as e:
+            if not said:
+                raise RuntimeError(f"Seam card {len(out) + 1}: {e}")
+            card, info = None, {"error": str(e)}
         out.append((card, info, c))
     return out
 
 
 def job_seam_preview(cards):
     """The seam cards in place against the model, for the view."""
-    made = _seam_cards(cards)
+    # only the card that changed is worked out again
+    s, had, now = load_settings(), STATE.get("seam_seen") or {}, {}
+    base = [STATE.get("name"), STATE.get("latex_rev"), {k: s[k] for k in SEAM_KEYS}]
     co_all, tri_all, infos, off = [], [], [], 0
-    for card, info, _ in made:
-        co, tris = ms._world_tris(card)
-        co_all.append(co)
-        tri_all.append(tris + off)
-        off += len(co)
+    for c in cards or []:
+        key = json.dumps([base, c])
+        if key not in had:
+            card, info, _ = _seam_cards([c], True)[0]
+            had[key] = (None, None, info) if card is None else (*ms._world_tris(card), info)
+            if card is not None:
+                ms._remove(card)
+        co, tris, info = now[key] = had[key]
         infos.append(info)
-        ms._remove(card)
+        if co is not None:
+            co_all.append(co)
+            tri_all.append(tris + off)
+            off += len(co)
+    STATE["seam_seen"] = now
     STATE["seam_rev"] = STATE.get("seam_rev", 0) + 1
     if not co_all:
-        return {"url": None, "cards": []}
+        return {"url": None, "cards": infos}
     ms._write_stl(os.path.join(PREVIEW_DIR, "SEAM.stl"), np.vstack(co_all), np.vstack(tri_all))
     return {"url": f"/api/preview/SEAM.stl?rev={STATE['seam_rev']}", "cards": infos}
 
@@ -2457,7 +2475,7 @@ def job_seam_save(cards, open_folder=False):
             os.remove(os.path.join(folder, f))
     files = []
     for k, (card, info, c) in enumerate(made, 1):
-        pts, tris = seam.lay_flat(card, info["out"])
+        pts, tris = seam.lay_flat(card, info["out"], info.get("normal"))
         name = f"{STATE['name']} - seam card {k}.stl" if len(made) > 1 else f"{STATE['name']} - seam card.stl"
         ms._write_stl(os.path.join(folder, name), pts, tris)
         files.append({"file": name, "size": [round(float(x), 1) for x in pts.max(0)], "closed": not ms._open_edges(card.data)})
@@ -2555,7 +2573,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 1"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 2"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
