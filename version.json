@@ -1,4 +1,4 @@
 {
-  "version": "0.23.0",
-  "notes": "- Two-piece brushed skins. On the Mold tab, open Two-piece skin and pick Two halves. GnomeShell makes a printed flange that stands against the original along an upright cut, so you can brush one half, take the flange off, and brush the other half against it.\n- Keys on the flange make the halves line up. The flange stands on its own feet, splits to fit your printer, and comes off without lifting the first half.\n- Build shell leaves room for both rubber edges and clamps them shut. The panel lists the rubber to brush, edges included, and what the seam doesn't free.\n- With a silicone insert on, the concrete amount is now what goes around it, on the Scan tab, in the advice and on the build sheet.\n- The flange sizes, keys and order of work are our judgment. Try them on something small first."
+  "version": "0.24.0",
+  "notes": "- The model's size now shows inches beside mm, everywhere it appears: the Scan and Mold tabs, the top bar, your recent scans, results and the build sheet.\n- Switch between mm, cm and inches right beside the size on the Scan and Mold tabs. It's the same setting as Show sizes in, and it never changes the model."
 }

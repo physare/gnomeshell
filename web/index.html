@@ -236,8 +236,12 @@
             <p id="scanWarnText"></p>
             <button type="button" class="btn sm" id="scanWarnFix" data-prep="repair">Repair mesh</button>
           </div>
+          <div class="model-size">
+            <span id="modelSize"></span>
+            <div class="pills" role="group" aria-label="Show sizes in"><button type="button" data-units="mm">mm</button><button type="button" data-units="cm">cm</button><button type="button" data-units="in">inches</button></div>
+          </div>
           <details class="group pnl" id="prepBox" data-in="scan" data-pnl="size" open>
-            <summary><span>Size</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Or drag a gold corner of the box round the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span><span class="sum-meta mono" id="sizeSum"></span></summary>
+            <summary><span>Size</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Or drag a gold corner of the box round the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span></summary>
             <div class="group-body">
               <div class="small faint" id="sizeLoaded"></div>
               <div class="fields size3">
@@ -671,7 +675,7 @@
           <h2 class="settings-head" data-in="settings">Settings</h2>
           <div class="units-row" data-in="settings">
             <span>Show sizes in</span>
-            <div class="seg" role="group" aria-label="Units shown">
+            <div class="pills" role="group" aria-label="Units shown">
               <button type="button" data-units="mm">mm</button>
               <button type="button" data-units="cm">cm</button>
               <button type="button" data-units="in">inches</button>
