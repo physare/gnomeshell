@@ -4,11 +4,11 @@ import { OrbitControls } from "./vendor/OrbitControls.js";
 import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
-import { LEN, convText, kgText, lText } from "./units.js";
+import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.23.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.24.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1926,7 +1926,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   showFill();
   $("#fileName").textContent = info.file || info.name;
   renderOutliner(); // it shows the name too
-  $("#fileMeta").textContent = `${info.dims.join(" × ")} mm · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
+  $("#fileMeta").innerHTML = `${sizeHTML(info.dims)} · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
   $("#fileMeta").classList.toggle("bad", !info.watertight);
   const tried = S.repairTried === info.name;
   $("#scanHealth").textContent = info.watertight ? "Mesh is closed and ready." : tried ?
@@ -1992,14 +1992,17 @@ $$("[data-rot]").forEach((b) => b.onclick = () => {
 // one number sets the other two. The cuts stay put on the model.
 const sizeIds = ["sizeX", "sizeY", "sizeZ"];
 let sizeF = null; // the one factor when proportions are kept
+const unitNow = () => window.__units?.get() || "mm";
+// a whole size in both units; it follows the unit switch by itself (see apply() under "Units shown")
+const sizeHTML = (d) => `<span data-raw data-size="${d.map(Number).join(",")}">${sizeText(d.map(Number), unitNow())}</span>`;
 const fmtDims = (d) => d.map((v) => (+v).toFixed(1)).join(" × ");
 function fillSize() {
   const sz = S.scan && (S.scan.size || S.scan.dims); if (!sz) return;
   sizeIds.forEach((id, i) => { $("#" + id).value = (+sz[i]).toFixed(1); });
   $("#sizePct").value = "100"; sizeF = null;
-  $("#sizeSum").textContent = fmtDims(sz) + " mm";
+  $("#modelSize").innerHTML = sizeHTML(sz);
   const L = S.scan.loaded_dims;
-  $("#sizeLoaded").textContent = L && L.some((v, i) => Math.abs(v - sz[i]) > 0.05) ? `· as loaded ${fmtDims(L)} mm` : "";
+  $("#sizeLoaded").innerHTML = L && L.some((v, i) => Math.abs(v - sz[i]) > 0.05) ? `As loaded ${sizeHTML(L)}` : "";
   sizeDirty(false);
 }
 function sizeDirty(on) { $("#sizeApply").disabled = $("#sizeCancel").disabled = !on; }
@@ -3351,7 +3354,7 @@ function advCard(x) {
 }
 function advMeasured(r) {
   const m = r.measures, b = m.back, last = m.cuts.at(-1), one = m.cuts[0], pc = (v) => `${+v.toFixed(1)}%`;
-  const rows = [["Size", `${m.dims.map((v) => +v).join(" × ")} mm`], ["Volume", m.closed ? advL(m.volume_mm3 / 1e6) : "unknown, the mesh has holes"],
+  const rows = [["Size", sizeHTML(m.dims)], ["Volume", m.closed ? advL(m.volume_mm3 / 1e6) : "unknown, the mesh has holes"],
     ["Surface", `${(m.area_mm2 / 100).toFixed(0)} cm²`], [r.insert_mm3 ? "Cast weight, around the insert" : "Cast weight", r.cast_kg == null ? "unknown" : advKg(r.cast_kg)],
     ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
   if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
@@ -3958,7 +3961,7 @@ async function resEdit(id) {
 const resOpts = (o, v, first) => `<option value="">${first}</option>` + Object.entries(o).map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${maskEsc(t)}</option>`).join("");
 function resAdvice(r) { // what was measured and advised when it was recorded
   const m = r.measures, a = r.advice?.methods?.[0];
-  const rows = [["Recorded", resDate(r.created)], r.updated !== r.created ? ["Changed", resDate(r.updated)] : null, ["Size", `${m.dims.map((v) => +v).join(" × ")} mm`], ["Stretch to come off whole", `${m.stretch.toFixed(1)}×`],
+  const rows = [["Recorded", resDate(r.created)], r.updated !== r.created ? ["Changed", resDate(r.updated)] : null, ["Size", sizeHTML(m.dims)], ["Stretch to come off whole", `${m.stretch.toFixed(1)}×`],
     ["Overhang after cuts", `${+m.cuts.at(-1)[1].toFixed(1)}%`], ["Closed gaps", m.gaps_cm2.length || "none"], a ? ["Recommended", `${maskEsc(a.name)}, ${maskEsc(a.seam.name.toLowerCase())}`] : null, a ? ["Mother mold advised", maskEsc(a.mother)] : null].filter(Boolean);
   return `<details class="group"><summary><span>Model and advice at the time</span></summary><div class="group-body"><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div></details>`;
 }
@@ -4193,7 +4196,7 @@ async function loadRecent() {
   box.innerHTML = "";
   list.forEach((r) => {
     const b = document.createElement("button"); b.type = "button";
-    const dims = r.scan_dims ? `${r.scan_dims.map((v) => (+v).toFixed(1)).join(" × ")} mm · ` : "";
+    const dims = r.scan_dims ? `${sizeHTML(r.scan_dims)} · ` : "";
     const what = r.built_at && r.built_at >= (r.saved_at || "") ? (r.slices_only ? `test slices cut ${r.built_at.slice(0, 10)}` : `${r.pieces} pieces · built ${r.built_at.slice(0, 10)}`) : `layout saved ${(r.saved_at || "").slice(0, 10)}`;
     b.innerHTML = `<span class="strong"></span><span class="mono">${dims}${what}${r.layouts ? ` · ${r.layouts} saved` : ""}</span>`;
     b.querySelector(".strong").textContent = r.name;
@@ -6568,7 +6571,8 @@ window.__ms = { sliceShell, suggestMore, sliceCtx, showTab, splitPartOf, SPLIT, 
     mo.disconnect();
     walk(document.body);
     watch();
-    $$("[data-units]").forEach((b) => b.classList.toggle("on", b.dataset.units === U));
+    $$("[data-size]").forEach((el) => { el.textContent = sizeText(el.dataset.size.split(",").map(Number), U); });
+    $$("[data-units]").forEach((b) => { b.classList.toggle("on", b.dataset.units === U); b.setAttribute("aria-pressed", b.dataset.units === U); });
   }
   $$("[data-units]").forEach((b) => b.onclick = () => {
     const vals = new Map();

@@ -1,4 +1,4 @@
 {
-  "version": "0.23.1",
+  "version": "0.24.1",
   "notes": "- Update no longer refuses while GnomeShell is busy. It downloads straight away, then installs and restarts by itself once the job on screen, queued builds and phone scans are done, and any mold result you're typing is saved or canceled. Keep working meanwhile.\n- GnomeShell starts when another program is using its port. It used to share the port without noticing and then say it was taking too long to start.\n- Updating no longer leaves a second GnomeShell running in the background.\n- Dragging the view round no longer brings up the Drop a latex scan here screen; only a file dragged in from outside does.\n- Scan tab: the clean-up tip has a Dismiss button, remembered for that scan."
 }

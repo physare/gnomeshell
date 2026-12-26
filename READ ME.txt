@@ -33,6 +33,10 @@ START
 UNITS
   Settings > Show sizes in: mm, cm or inches. Every size you see or type
   is in that unit; the files are always in mm.
+  The model's whole size also shows the other unit beside it: 152 x 98 x
+  210 mm (6.0 x 3.9 x 8.3 in), or inches first when inches are picked. The
+  same switch is beside the size on the Scan and Mold tabs. Switching
+  changes only what you see, never the model.
 
 PHONE SCANS (the GnomeShell Scan app)
   Turn an object into a scan with your Android phone's camera. The phone
