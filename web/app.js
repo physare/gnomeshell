@@ -368,7 +368,6 @@ function refresh(o = {}) {
 function scanTabQuiet() {
   const quiet = (curTab() === "scan" || curTab() === "mask" || boxOn()) && S.step === "cut";
   labelBox.hidden = quiet;
-  if (S.step === "cut") $("#legend").hidden = $("#hud").hidden = boxOn(); // they are about the shell
   if (!quiet) return;
   groups.planes.visible = groups.regions.visible = groups.arrows.visible = groups.slicePlan.visible = false;
   detachHandle();
@@ -3425,13 +3424,13 @@ $("#advLimitList").addEventListener("change", async (e) => {
   const k = e.target.dataset.lim; if (!k) return;
   try { ADV.opt = await api("/api/advisor_limits", { limits: { [k]: +(+e.target.value / +e.target.dataset.f).toFixed(4) } }); } catch (err) { toast(err.message); advLimits(); return; }
   if (ADV.r) await advAsk();
-  boxOpen(true);
+  boxOpen();
 });
 $("#advLimitReset").onclick = async () => {
   try { ADV.opt = await api("/api/advisor_limits", { reset: true }); } catch (e) { toast(e.message); return; }
   advLimits();
   if (ADV.r) await advAsk();
-  boxOpen(true);
+  boxOpen();
 };
 $$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); resProps(); boxRender(); }, 0)));
 
@@ -3458,20 +3457,20 @@ function boxTake(b) { // undo, a saved layout, or a scan opened again
 function boxClear() { dispose(groups.box); groups.box.clear(); BOX.r = null; BOX.key = null; $("#tBoxRow").hidden = true; }
 function boxReset(keep) { // the model changed: what was worked out is for the shape it had
   const was = !!BOX.r;
-  boxClear(); BOX.seq++; $("#boxApart").value = 0;
+  boxClear(); BOX.seq++; BOX.want = !!keep && (was || BOX.want); $("#boxApart").value = 0;
   if (!keep || !S.box) S.box = { ...boxDefaults(), ...S.scan?.layouts?.auto?.box };
   boxRender();
-  if (was && keep) setTimeout(() => boxOpen(true), 0);
+  if (BOX.want) setTimeout(boxOpen, 0);
 }
-function boxOpen(again) { // worked out again if anything it depends on changed
+function boxOpen() { // worked out again if anything it depends on changed
   if (!S.scan || curTab() !== "mold" || !(BOX.r || BOX.want)) return;
-  if (busyNow()) { setTimeout(() => boxOpen(again), 400); return; }
+  if (busyNow()) { setTimeout(boxOpen, 400); return; }
   if (BOX.key !== boxKey()) boxAsk();
 }
 async function boxAsk() {
   if (!S.scan) return;
   if (!S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
-  const seq = ++BOX.seq, key = boxKey(), first = !BOX.r?.previews;
+  const seq = ++BOX.seq, key = boxKey(), first = !BOX.r?.previews, kind = BOX.r?.kind;
   BOX.want = true;
   await withBusy("Working out the mold box", async () => {
     let r;
@@ -3482,13 +3481,21 @@ async function boxAsk() {
     (r.previews || []).forEach((p, i) => groups.box.add(boxMesh(p, geo[i], 0.3)));
     $("#tBoxRow").hidden = !r.previews;
     boxRender(); boxPlace(); renderOutliner(); refresh({ keepHandle: true });
-    if (first && r.previews) frameGroup(groups.box);
+    if (r.previews && (first || kind !== r.kind)) boxFrame(r);
   }, true);
 }
-const BOX_LOOK = { rubber: ["#4f9be0", 0.26], bed: ["#c9b27a", 1], vent: ["#e6e08a", 1] };
+function boxFrame(r) { // two halves: from the side the first one is poured on, over the bed
+  frameGroup(groups.box);
+  const back = Math.max(1, 1 / camera.aspect); // a narrow window needs more room
+  if (r.kind !== "halves") { camera.position.sub(orbit.target).multiplyScalar(back).add(orbit.target); orbit.update(); return; }
+  const n = new V3(...r.previews.find((p) => p.name === "RUBBER_1").pull), d = camera.position.distanceTo(orbit.target);
+  camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.55).setZ(0.4).normalize(), d * 0.82 * back); orbit.update();
+}
+const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], vent: ["#e6e08a", 1] };
 function boxMesh(p, g, side = 1) {
   const [col, op] = BOX_LOOK[p.kind] || [/_BASE/.test(p.name) ? "#8592a1" : /_END/.test(p.name) ? "#5fa497" : "#5a8cc4", /_BASE/.test(p.name) ? 1 : side];
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.name === "RUBBER_2" ? "#957dcb" : col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
+  if (p.kind === "rubber") Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); // it lies right on the original
   Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op });
   if (op < 1) m.renderOrder = p.kind === "rubber" ? 2 : 3;
   return m;
@@ -3500,6 +3507,7 @@ function boxPlace() {
 function boxVis() { // every frame, like the rest of the scene list
   if (!BOX) return;
   groups.box.visible = boxOn();
+  grid.visible = !groups.box.visible && !(S.step === "done" && S.build?.box && S.show !== "plates"); // its base goes under the floor
   if (!groups.box.visible) return;
   const halves = BOX.r.kind === "halves", two = BOX.pour === 2;
   groups.box.children.forEach((m) => { m.visible = !halves || (two ? !["BOX_BED", "BOX_BASE_2"].includes(m.userData.name) : !["BOX_BASE_1", "BOX_BASE_2", "RUBBER_2"].includes(m.userData.name)); });
@@ -3579,6 +3587,7 @@ $("#boxBuild").onclick = () => {
   }).catch((e) => toast(e.message));
 };
 // ---- the built box, on the Build step
+function boxFit() { if (S.build?.box) frameGroup(groups.pieces); else viewFrom("fit"); } // a box stands well outside the model
 // the original and the rubber wait for With rubber; the bed has no place once the second half is poured
 function boxHides(u) {
   if (S.step !== "done" || !S.build?.box) return false;
@@ -3591,7 +3600,7 @@ function boxDoneLabels(on) {
   $("#sendShell").textContent = on ? "Send mold box to printers" : "Send shell to printers";
   $("#backCuts").textContent = on ? "Back to the mold box" : "Back to cuts";
   $("#openSlices").hidden = on; $("#doneTools [data-show=slices]").hidden = on;
-  $("#openFolder").style.gridColumn = on ? "auto" : "";
+  $("#openBambu").style.gridColumn = on ? "1 / -1" : "";
 }
 async function showBoxBuild(res) {
   const b = res.box, geo = await Promise.all(res.previews.filter((p) => p.kind !== "original").map((p) => loadSTL(p.url)));
@@ -3614,7 +3623,7 @@ async function showBoxBuild(res) {
   const bad = res.open_pieces || [];
   $("#doneWarn").hidden = !bad.length;
   $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} didn't come out closed, so don't print ${bad.length === 1 ? "it" : "them"}. Change the rubber wall a little and build again.` : "";
-  $("#doneKv").innerHTML = `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm over</dd>` + boxNumbers(b) +
+  $("#doneKv").innerHTML = `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>` + boxNumbers(b) +
     `<dt>Fits your printer</dt><dd class="${res.fits_plate ? "good" : "bad"}">${res.fits_plate ? "yes" : "no"}</dd><dt>Plates</dt><dd>${res.plates.length}</dd>` +
     (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. Glue the joints so they don't leak.</dd>` : "");
   $("#doneOrder").innerHTML = `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
@@ -4264,7 +4273,7 @@ $$("#doneTools [data-show]").forEach((b) => b.onclick = () => {
   setShow(b.dataset.show); go("done"); spread();
   if (b.dataset.show === "slices") frameGroup(groups.slices);
   else if (b.dataset.show === "plates") { groups.plates.visible = true; framePlates(); }
-  else viewFrom("fit");
+  else boxFit();
 });
 // The window comes to the front by itself once it shows; Bambu Studio can take a few seconds to start.
 function openOut(what, name) {
@@ -4664,7 +4673,7 @@ async function buildFinished(t) {
   }
   if (j.send) { toast(sentText(t.name, j.result.send), true, 20000); return; }
   if (!here) { t.unseen = true; toast(`${t.name} is ${j.slices_only ? "sliced" : "built"}. Its tab has it.`, true); return; }
-  S.build = j.result; setShow(j.result.slices_only ? "latex" : "shell"); await showBuild(j.result); go("done"); viewFrom("fit");
+  S.build = j.result; setShow(j.result.slices_only ? "latex" : "shell"); await showBuild(j.result); go("done"); boxFit();
 }
 // what Send test slices did, in words
 function sentText(name, r) {
@@ -5847,7 +5856,8 @@ function applyInsView() {
   $("#railIns").setAttribute("aria-pressed", String(on));
   $("#railIns").dataset.tip = S.insert?.on ? "Just the insert and its holder, with the latex and shell grayed out." : "Turn the silicone insert on first, on the Insert tab.";
   paintTabs();
-  if (S.step === "cut") { $("#legend").hidden = on; $("#hud").hidden = on; $("#labels").hidden = on; $("#toggles").hidden = on; }
+  const box = boxOn(); // the box covers the model: what is said about the shell waits
+  if (S.step === "cut") { $("#legend").hidden = $("#hud").hidden = $("#labels").hidden = on || box; $("#toggles").hidden = on; }
   if (!on) return;
   groups.planes.visible = groups.regions.visible = groups.arrows.visible = groups.slicePlan.visible = groups.pour.visible = false;
   detachHandle();

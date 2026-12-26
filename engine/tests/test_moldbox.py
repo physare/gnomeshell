@@ -442,7 +442,8 @@ class Printer(Box):
             co = ms._world_tris(q["obj"])[0] @ q["R"].T
             self.assertTrue(sp.fits((*sp._footprint(co, vol=vol), float(np.ptp(co[:, 2]))), vol)[0], q["name"])
             self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
-            got[q["label"].rstrip("ABCDEFGH")] = got.get(q["label"].rstrip("ABCDEFGH"), 0) + ms._volume(q["obj"])
+            base = q["label"].rstrip("ABCDEFGH").rstrip()
+            got[base] = got.get(base, 0) + ms._volume(q["obj"])
         for k, v in was.items():
             self.assertAlmostEqual(got[k] / v, 1, delta=0.02)  # only the pegs' clearance is gone
 
@@ -524,6 +525,100 @@ class Choices(unittest.TestCase):
         with self.assertRaises(RuntimeError) as e:
             mb.plan(o, {"kind": "block"}, DATA, SET)
         self.assertIn("Repair mesh", str(e.exception))
+
+
+class Engine(unittest.TestCase):
+    """The engine itself, with its own Documents folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.home, "Documents"))
+        os.environ["HOME"] = os.environ["USERPROFILE"] = cls.home
+        import server
+        cls.sv, cls.stl = server, {}
+        for name, make in (("plaque", plaque), ("vase", vase)):
+            shapes.clear()
+            path = os.path.join(cls.home, name + ".stl")
+            ms._write_stl(path, *ms._world_tris(make()))
+            with open(path, "rb") as f:
+                cls.stl[name] = f.read()
+
+    def files(self):
+        return set(os.listdir(self.sv.STATE["folder"]))
+
+    def test_preview(self):
+        sv = self.sv
+        sv.job_load(self.stl["plaque"], "Look.stl")
+        was, names = ms._world_tris(sv._latex())[0].copy(), {o.name for o in bpy.data.objects}
+        r = sv.job_box_preview({})
+        self.assertEqual((r["kind"], r["suggest"]), ("face", "face"))
+        self.assertEqual({p["name"] for p in r["previews"]}, {"BOX_BASE", "BOX_END_1", "BOX_END_2", "BOX_SIDE_1", "BOX_SIDE_2", "RUBBER_1"})
+        for p in r["previews"]:
+            self.assertTrue(os.path.isfile(os.path.join(sv.PREVIEW_DIR, p["name"] + ".stl")))
+        # the amount is the advisor's own sum, waste included, and close to its first estimate
+        mat = DATA["materials"]["urethane_pour"]
+        self.assertAlmostEqual(r["pours"][0]["kg"] / r["pours"][0]["l"], mat["facts"]["density_g_cc"]["value"], places=2)
+        told = next(m for m in sv.job_advise({})["methods"] if m["id"] == "urethane_pour")
+        self.assertIn("box", told["links"])
+        self.assertAlmostEqual(r["pours"][0]["l"] / told["amount"]["l"], 1, delta=0.04)
+        # the model is as it was, and nothing is left lying about
+        self.assertTrue((ms._world_tris(sv._latex())[0] == was).all())
+        self.assertEqual({o.name for o in bpy.data.objects} - names, set())
+        no = sv.job_box_preview({"kind": "halves"})
+        self.assertIn("flat relief", no["unsuited"])
+        self.assertNotIn("previews", no)
+
+    def test_a_planned_skin_is_not_used(self):
+        sv = self.sv
+        sv.job_load(self.stl["plaque"], "Skin.stl")
+        a = sv.job_box_preview({})
+        sv.job_prep("skin", {"model": "original", "material": "latex", "thickness_mm": 9.5, "clearance_mm": 0.5})
+        self.assertEqual(sv.job_box_preview({})["pours"], a["pours"])
+
+    def test_build_saves_plates_and_opens_again(self):
+        sv = self.sv
+        sv.job_load(self.stl["vase"], "Vase.stl")
+        r = sv.job_box_build({"kind": "halves"}, sv.load_settings())
+        self.assertEqual(r["open_pieces"], [])
+        self.assertTrue(r["fits_plate"])
+        self.assertEqual(len([f for f in r["files"] if f["name"].endswith(".stl")]), r["pieces"])
+        self.assertIn("mold box.3mf", {f["name"] for f in r["files"]})
+        on = [it["name"] for pl in r["plates"] for it in pl["items"]]
+        self.assertEqual(sorted(on), sorted(p["name"] for p in r["previews"] if p["kind"] in ("box", "bed", "vent")))
+        for pl in r["plates"]:
+            for it in pl["items"]:
+                self.assertAlmostEqual(np.linalg.det(np.array(it["matrix"]).reshape(4, 4)[:3, :3]), 1, places=5)
+        self.assertEqual(len(r["box"]["pours"]), 2)
+        self.assertGreater(len(r["box"]["steps"]), 5)
+        labels = [p[1] for p in sv._print_parts(sv.STATE["folder"], sv.BOX_PARTS)]
+        self.assertIn("Bed for the first pour", labels)
+        sv.keep_build("Vase", sv.STATE["folder"], r, sv.PREVIEW_DIR)
+        back = sv.job_load_recent("Vase")["last_build"]
+        self.assertEqual((back["box"]["kind"], len(back["previews"])), ("halves", len(r["previews"])))
+
+    def test_a_box_and_a_shell_keep_out_of_each_others_way(self):
+        sv = self.sv
+        sv.job_load(self.stl["vase"], "Both.stl")
+        n = [0, 1, 0]
+        cuts = [{"id": 1, "point": [0, 0.7, 0], "normal": n, "scope": []}]
+        pcs = [{"id": "0.1p", "hs": [[[0, 0.7, 0], n]], "pull": n, "order": 1}, {"id": "0.1n", "hs": [[[0, 0.7, 0], [0, -1, 0]]], "pull": [0, -1, 0], "order": 1}]
+        s = dict(sv.load_settings(), test_slice_whole=False)
+        a = sv.job_build(cuts, s, pcs, [[1, 0, 0], [0, 1, 0]])
+        self.assertIn("shell.3mf", self.files())
+        shell = {f["name"] for f in a["files"]}
+        sv.job_box_build({"kind": "block"}, s)
+        self.assertLessEqual(shell, self.files())
+        box = {f for f in self.files() if f.startswith("mold box")}
+        b = sv.job_build(cuts, s, pcs, [[1, 0, 0], [0, 1, 0]])
+        self.assertLessEqual(box, self.files())
+        self.assertEqual([f["name"] for f in a["files"]], [f["name"] for f in b["files"]])
+
+    def test_send_needs_a_box(self):
+        self.sv.job_load(self.stl["vase"], "Send.stl")
+        with self.assertRaises(RuntimeError) as e:
+            self.sv.job_send_box(self.sv.load_settings())
+        self.assertIn("Build the mold box first", str(e.exception))
 
 
 GROUPS = ("Face", "Block", "Halves", "Limbs", "Printer", "Choices", "Engine")

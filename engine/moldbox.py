@@ -497,7 +497,7 @@ def _sides(P, z_lo, z_hi, base_top=None, fills=()):
     # the ends, at x0 and x1
     ylo, yhi = y0 - w - EAR, y1 + w + EAR
     n_rod = max(2, int(math.ceil(H / 150.0)) + 1)
-    n_strap = max(1, int(round(H / 150.0)))
+    n_strap = max(1, int(round(H / 100.0)))
     for side, (at, s) in enumerate(((x0, -1), (x1, 1))):
         def groove(yc):
             a, b, dp = root / 2 + g, tip / 2 + g, pr + g
@@ -917,7 +917,7 @@ def split_big(parts, vol, settings, progress=None):
             b.data.update()
             tag = chr(65 + k) if len(bits) > 1 else ""
             b.name = b.data.name = q["name"] + tag
-            done.append(dict(q, obj=b, name=q["name"] + tag, label=q["label"] + tag))
+            done.append(dict(q, obj=b, name=q["name"] + tag, label=q["label"] + (tag if q["label"][-1].isdigit() else " " + tag).rstrip()))
         if len(bits) > 1:
             told.append({"piece": q["label"], "parts": len(bits), "pegs": rep.get("pegs", 0), "nudged_mm": rep.get("nudged_mm", 0)})
         if o.name in bpy.data.objects and o not in bits:
