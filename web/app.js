@@ -166,6 +166,7 @@ const size = () => Math.max(...(S.scan?.dims || [200, 200, 200]));
 function viewFrom(dir) {
   const c = center(); const d = size() * 2.6;
   const v = { front: [0, -1, 0.12], side: [1, 0, 0.12], top: [0, -0.02, 1], bottom: [0, -0.02, -1], fit: [0.8, -1, 0.55] }[dir];
+  if (PIECES?.on) { PIECES.look(v); return; } // the preview has a camera of its own
   camera.position.copy(c).add(new V3(...v).normalize().multiplyScalar(d));
   orbit.target.copy(c); orbit.update();
 }
@@ -3660,7 +3661,8 @@ function piecesShot(id) { // the last preview of this method, if it still is wha
 PIECES = initPieces($("#piecesView"), {
   api, toast, text: advText, icon: (on) => svgI(on ? EYE : EYE_OFF), args: piecesArgs, sheetKey: piecesSheetKey,
   methods: () => (ADV.r?.methods || []).map((m) => ({ id: m.id, name: m.name })), scan: () => S.scan?.name, measured: () => !!ADV.r, again: () => advAsk(), busy: busyNow,
-  casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); $("#keys").hidden = true; }, closed: () => {},
+  casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); $("#keys").hidden = true; PIECES.hint ??= $("#hint").textContent; $("#hint").textContent = "Click a piece to find it in the list · Double-click fits the view · Esc closes the preview"; },
+  closed: () => { $("#hint").textContent = PIECES.hint ?? ""; PIECES.hint = null; },
 });
 window.__pieces = PIECES; // for testing
 // ---- the build sheet: one method as a page to print, in its own window
@@ -3693,8 +3695,9 @@ async function sheetOpen(method) {
   if (!win) { toast("The build sheet's window was blocked. Allow pop-ups for GnomeShell, then press Build sheet again."); return; }
   let ok = false;
   await withBusy("Making the build sheet", async () => {
+    const shot = piecesShot(method);
     let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
-    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: piecesShot(method), box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
       shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
     win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
   }, true);

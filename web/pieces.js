@@ -121,12 +121,12 @@ export class PiecesView {
     R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap;
     R.localClippingEnabled = true;
     R.transmissionResolutionScale = 0.6;
-    this.scene = new THREE.Scene(); this.scene.environment = studio(R); this.scene.environmentIntensity = 0.62;
+    this.scene = new THREE.Scene(); this.scene.environment = studio(R); this.scene.environmentIntensity = 0.88;
     this.dark = backdrop("#4d5359", "#33383c"); this.light = backdrop("#ffffff", "#ffffff"); this.scene.background = this.dark;
     this.camera = new THREE.PerspectiveCamera(28, 1, 1, 20000); this.camera.up.set(0, 0, 1);
     this.orbit = new OrbitControls(this.camera, canvas); this.orbit.enableDamping = true; this.orbit.dampingFactor = 0.12;
     this.orbit.addEventListener("change", () => { this.dirty = 2; });
-    const key = this.key = new THREE.DirectionalLight(0xffffff, 2.1); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 7; key.shadow.normalBias = 0.6;
+    const key = this.key = new THREE.DirectionalLight(0xffffff, 1.75); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 7; key.shadow.normalBias = 0.6;
     this.scene.add(key, key.target);
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.34 })); this.floor.receiveShadow = true; this.scene.add(this.floor);
     this.group = new THREE.Group(); this.scene.add(this.group);
@@ -174,7 +174,7 @@ export class PiecesView {
     }
     mesh.geometry.morphAttributes.position = [new THREE.BufferAttribute(d, 3)]; mesh.geometry.morphTargetsRelative = true; mesh.updateMorphTargets();
   }
-  seen(x) { return x.on && !(x.q.only === "apart" && this.s < 0.55); }
+  seen(x, s = this.s) { return x.on && !(x.q.only === "apart" && s < 0.55); }
   apply() { // everything that follows from the slider, the list and the cut
     const box = new THREE.Box3(), b = new THREE.Box3(), off = new V3();
     for (const x of this.items) {
@@ -191,7 +191,7 @@ export class PiecesView {
     if (box.isEmpty()) box.set(new V3(-1, -1, 0), new V3(1, 1, 1));
     this.box = box;
     const c = box.getCenter(new V3()), r = box.getSize(new V3()).length() / 2, k = this.key;
-    k.target.position.copy(c); k.position.copy(c).add(new V3(-0.55, -0.75, 1.25).normalize().multiplyScalar(r * 3)); k.target.updateMatrixWorld();
+    k.target.position.copy(c); k.position.copy(c).add(new V3(-0.42, -0.55, 1.5).normalize().multiplyScalar(r * 3)); k.target.updateMatrixWorld();
     Object.assign(k.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: r * 0.5, far: r * 6 }); k.shadow.camera.updateProjectionMatrix();
     k.shadow.normalBias = r / 700; k.shadow.needsUpdate = true;
     this.floor.scale.setScalar(r * 14); this.floor.position.set(c.x, c.y, box.min.z - r * 0.002);
@@ -297,17 +297,17 @@ async function readPiece(q) {
 }
 
 // the picture with its key under it: each material's color and name
-function withKey(shot, title, mats) {
-  const c = document.createElement("canvas"), g = c.getContext("2d"), k = shot.width / 1600, pad = 48 * k, font = (w, s) => `${w} ${s * k}px Inter, "Segoe UI", sans-serif`;
+function withKey(shot, title, mats, big = 1) {
+  const c = document.createElement("canvas"), g = c.getContext("2d"), k = shot.width / 1600 * big, pad = 48 * k, font = (w, s) => `${w} ${s * k}px Inter, "Segoe UI", sans-serif`;
   g.font = font(400, 24);
-  const rows = [[]]; let x = pad;
+  const rows = [[]], head = title ? 84 * k : 0; let x = pad;
   for (const m of mats) { const w = 34 * k + g.measureText(m.name).width + 36 * k; if (x + w > shot.width - pad && rows.at(-1).length) { rows.push([]); x = pad; } rows.at(-1).push({ ...m, x }); x += w; }
-  c.width = shot.width; c.height = shot.height + 84 * k + rows.length * 44 * k + pad * 0.6;
-  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(shot, 0, 84 * k);
+  c.width = shot.width; c.height = shot.height + head + rows.length * 44 * k + pad * 0.6;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(shot, 0, head);
   g.fillStyle = "#1b1d20"; g.font = font(500, 30); g.textBaseline = "middle"; g.fillText(title, pad, 50 * k, c.width - 2 * pad);
   g.font = font(400, 24);
   rows.forEach((r, i) => r.forEach((m) => {
-    const y = 84 * k + shot.height + (i + 0.5) * 44 * k;
+    const y = head + shot.height + (i + 0.5) * 44 * k;
     g.fillStyle = m.color; g.strokeStyle = "#00000055"; g.lineWidth = 1.5 * k; g.beginPath(); g.roundRect(m.x, y - 11 * k, 22 * k, 22 * k, 5 * k); g.fill(); g.stroke();
     g.fillStyle = "#1b1d20"; g.fillText(m.name, m.x + 34 * k, y + k);
   }));
@@ -321,7 +321,7 @@ export function initPieces(root, ctx) {
   root.innerHTML = `<div class="pv-in">
     <div class="pv-side" aria-label="Mold pieces">
       <div class="pv-block"><div class="row-label">Method</div><div class="pills" id="pvMethods" role="group" aria-label="Method"></div></div>
-      <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll">Show all</button></div><div class="pv-list" id="pvList" role="list"></div></div>
+      <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll" title="Back to the pieces that were out at the start">Reset</button></div><div class="pv-list" id="pvList" role="list"></div></div>
       <div class="pv-block" id="pvOpts"></div>
       <ul class="adv-list" id="pvNotes"></ul>
     </div>
@@ -357,7 +357,7 @@ export function initPieces(root, ctx) {
     if (scroll && name) root.querySelector(`[data-row="${name}"]`)?.scrollIntoView({ block: "nearest" });
   }
   // a picture of a method at its best, for its build sheet: the pieces a little apart
-  const matsOf = () => [...new Set(view.items.filter((x) => view.seen(x)).map((x) => x.q.material))].map((m) => ({ name: name(m), color: MATERIALS[m].color }));
+  const matsOf = (s = view.s) => [...new Set(view.items.filter((x) => view.seen(x, s)).map((x) => x.q.material))].map((m) => ({ name: name(m) + (view.items.some((x) => x.q.material === m && x.q.approx && view.seen(x, s)) ? " (approximate)" : ""), color: MATERIALS[m].color }));
   const name = (m) => (m === "cast" ? ctx.casting() : MATERIALS[m].name);
 
   // the flange's parts, feet and clips are one row: they are used together
@@ -424,7 +424,7 @@ export function initPieces(root, ctx) {
     say();
   }
   function keepShot() { // for the build sheet
-    try { P.shots[P.method] = { key: ctx.sheetKey(P.args), data: withKey(view.shoot(1200, 720, { s: 0.62, dir: view.best() }), P.title, matsOf()).toDataURL("image/jpeg", 0.88) }; } catch (e) { /* the sheet does without */ }
+    try { P.shots[P.method] = { key: ctx.sheetKey(P.args), mother: P.args.mother, data: withKey(view.shoot(1300, 720, { s: 0.7, dir: view.best() }), "", matsOf(0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
   }
   function stop() { P.seq++; clearTimeout(P.timer); if (P.state === "running") ctx.api("/api/pieces", { stop: true }).catch(() => {}); P.state = ""; }
   function close() {
@@ -472,7 +472,7 @@ export function initPieces(root, ctx) {
   async function save() {
     const dir = view.camera.position.clone().sub(view.orbit.target);
     const c = withKey(view.shoot(2400, 1600, { dir }), `${P.scan} · ${P.title}`, matsOf());
-    try { const r = await ctx.api("/api/pieces_picture", { scan: P.scan, title: P.title.replace(/ · /g, ", ").toLowerCase(), picture: c.toDataURL("image/png"), open: true }); ctx.toast(`Saved ${r.file}. The folder is opening with it picked out.`, true); } catch (e) { ctx.toast(e.message); }
+    try { const r = await ctx.api("/api/pieces_picture", { scan: P.scan, title: P.title.replace(/ · /g, " - ").toLowerCase(), picture: c.toDataURL("image/png"), open: true }); ctx.toast(`Saved ${r.file}. The folder is opening with it picked out.`, true); } catch (e) { ctx.toast(e.message); }
   }
   // while it's open, the keys that work on cuts and tools underneath do nothing; Esc closes it
   addEventListener("keydown", (e) => {
@@ -481,9 +481,9 @@ export function initPieces(root, ctx) {
     if (e.target.matches?.("input, select, textarea")) return;
     if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey) { e.stopImmediatePropagation(); view.frame(); return; }
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    if (["Tab", "Enter", " ", "Shift", "Control", "Alt", "Meta"].includes(e.key) || (mod && ["w", "t", "z", "y", "s", "o", "c", "r"].includes(k)) || k === "n" || /^[1-6]$/.test(k) || /^F\d/.test(e.key) || e.key.startsWith("Arrow") || e.key.startsWith("Page")) return;
+    if (["Tab", "Enter", " ", "Shift", "Control", "Alt", "Meta"].includes(e.key) || (mod && ["w", "t", "z", "y", "s", "o", "c", "r"].includes(k)) || k === "n" || /^[1-6]$/.test(k) || /^F\d/.test(e.key) || e.key.startsWith("Arrow") || e.key.startsWith("Page") || e.code.startsWith("Numpad")) return;
     e.stopImmediatePropagation();
   }, true);
 
-  return { P, open, close, get on() { return P.on; }, get view() { return view; }, render() { view.render(); }, shot: (m, key) => (P.shots[m]?.key === key ? P.shots[m].data : null), forget() { P.shots = {}; } };
+  return { P, open, close, get on() { return P.on; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (P.shots[m]?.key === key ? P.shots[m] : null), forget() { P.shots = {}; } };
 }

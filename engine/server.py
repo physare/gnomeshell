@@ -2817,7 +2817,7 @@ def job_sheet(v):
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
                picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
-               pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None)
+               pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None, pieces_mother=v.get("pieces_mother"))
     sid = uuid.uuid4().hex[:12]
     SHEETS[sid] = out
     for k in list(SHEETS)[:-30]:
