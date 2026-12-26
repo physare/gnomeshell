@@ -903,7 +903,12 @@ def info(P, parts, extra_mm3=None):
     """The flange in numbers, for the screen."""
     h, r, _ = P["key"]
     n = [q["kind"] for q in parts]
-    return {"point": [float(v) for v in P["point"]], "normal": [float(v) for v in P["normal"]], "width_mm": P["W"], "thick_mm": P["T"], "gap_mm": P["gap"], "skin_mm": P["t"],
+    M = P["M"]
+    low = P["region"][:, (M.ys >= P["y0"]) & (M.ys <= P["y0"] + 25)].any(1)
+    side, more = P["F"].col[0], P["c"] + RUBBER_ROOM
+    # where both edges stand at the bench, for the insert's lock holes: along the parting line, from the scan's origin
+    span = [float(M.xs[low].min()) - more, float(M.xs[low].max()) + more] if low.any() else None
+    return {"base": span and {"along": [float(side[0]), float(side[1])], "span": span, "half": round(room(P)["half"] + P["L"]["flange_relief_mm"], 2)}, "point": [float(v) for v in P["point"]], "normal": [float(v) for v in P["normal"]], "width_mm": P["W"], "thick_mm": P["T"], "gap_mm": P["gap"], "skin_mm": P["t"],
             "keys": len(P["keys"]), "key_mm": round(2 * r, 1), "key_h_mm": round(h, 1), "parts": n.count("flange"), "feet": n.count("foot"), "clips": n.count("clip"),
             "fill_mm": P["fill_mm"], "overhang_pct": P["overhang_pct"], "gaps": None if P["gaps"] is None else [{"area": w["area"], "free": w["free"]} for w in P["gaps"]],
             "squeeze_mm": round(P["t"] - room(P)["half"], 2), "extra_mm3": extra_mm3, "notes": P["notes"], "steps": steps(P, parts)}

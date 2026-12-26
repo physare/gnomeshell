@@ -153,9 +153,10 @@ def cast_kg(volume_mm3, casting, data):
     return None if rho is None or volume_mm3 is None else volume_mm3 / 1e6 * rho
 
 
-def _weights(m, data, inp):
-    """What a cast weighs, kg (None when the density or the volume isn't known)."""
-    return cast_kg(m["volume_mm3"], inp["casting"], data) if m["closed"] else None
+def _weights(m, data, inp, insert_mm3=0.0):
+    """What a cast weighs, kg (None when the density or the volume isn't known).
+    insert_mm3: what a silicone insert takes up of it."""
+    return cast_kg(max(0.0, m["volume_mm3"] - insert_mm3), inp["casting"], data) if m["closed"] else None
 
 
 def _common(sc, mat, inp, data):
@@ -206,17 +207,18 @@ def pour_mix(volume_mm3, mat, waste_pct):
     return {"l": l, "kg": l * _mid(mat["facts"]["density_g_cc"]["value"])}
 
 
-def planned_amount(key, m, data, thick):
-    """The amount for a brushed skin planned at another thickness."""
+def planned_amount(key, m, data, thick, extra_mm3=0.0):
+    """The amount for a brushed skin planned at another thickness, or with
+    extra_mm3 more finished rubber on it (the edges of a two-piece skin)."""
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
-    return _rounded(_amount(key, m, data, L, data["materials"][key], float(thick)))
+    return _rounded(_amount(key, m, data, L, data["materials"][key], float(thick), extra_mm3))
 
 
 def _rounded(amt):
     return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in amt.items()}
 
 
-def _amount(key, m, data, L, mat, thick=None):
+def _amount(key, m, data, L, mat, thick=None, extra_mm3=0.0):
     """Thickness, coats and how much to mix, from the model's own surface or
     box and the sheet's thickness (or thick, for a brushed skin)."""
     F, waste = mat["facts"], 1 + L["waste_pct"] / 100
@@ -225,7 +227,7 @@ def _amount(key, m, data, L, mat, thick=None):
         thick = thick or skin_thickness(key, m["size"], data)
         coats = F["coats"]["value"]
         coats_s = f"{coats[0]} coats" if coats[0] == coats[1] or (key == "latex" and m["size"] <= L["small_mm"]) else f"{coats[0]} to {coats[1]} coats"
-        dry_l = m["skin_mm2"] * thick / 1e6
+        dry_l = (m["skin_mm2"] * thick + extra_mm3) / 1e6
         rho = _mid(F["density_g_cc"]["value"])
         if key == "latex":
             sol = _mid(F["solids_pct"]["value"]) / 100
@@ -420,11 +422,14 @@ def _rigid(m, data, L, inp, amt):
 def _support(key, seam_id, mother):
     """What GnomeShell can build for a method today."""
     if key in BRUSHED and mother == "printed":
-        if seam_id in ("two_piece", "multi_piece"):
-            return {"builds": "partly", "text": "GnomeShell builds the printed mother mold. It cannot split the skin into pieces yet, so lay those seams by hand."}
+        if seam_id == "two_piece":
+            return {"builds": "yes", "text": "GnomeShell builds the flange to brush both halves against, with keys, and the printed mother mold that clamps them shut. Set the loaded model to the original first."}
+        if seam_id == "multi_piece":
+            return {"builds": "partly", "text": "GnomeShell builds the printed mother mold, and a flange with keys for one seam. It cannot build more seams than that yet, so lay the others by hand."}
         return {"builds": "yes", "text": "GnomeShell builds the printed mother mold from a scan of the finished skin, or from the original with the skin you plan."}
     if key in BRUSHED:
-        return {"builds": "no", "text": "GnomeShell cannot design this mother mold yet. Its cuts still show where to part the shell."}
+        two = " It does build the flange to brush a two-piece skin against." if seam_id == "two_piece" else ""
+        return {"builds": "no", "text": "GnomeShell cannot design this mother mold yet. Its cuts still show where to part the shell." + two}
     if key == "plaster_piece":
         return {"builds": "no", "text": "GnomeShell cannot build plaster piece molds yet. Its cuts still show where the pieces part."}
     if seam_id == "two_piece":
@@ -442,6 +447,8 @@ def _links(key, seam_id, m, supp):
         out.append("cuts")
     if key in BRUSHED and seam_id == "slit":
         out.append("seam")
+    if key in BRUSHED and seam_id in ("two_piece", "multi_piece"):
+        out.append("two")
     if m["gaps_cm2"]:
         out.append("webs")
     if m["air_pockets"] and supp["builds"] != "no" and not key.endswith("_pour"):  # a mold box puts in its own
@@ -449,9 +456,11 @@ def _links(key, seam_id, m, supp):
     return out
 
 
-def advise(m, inputs=None, data=None, original=False):
+def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
     """The methods, best first, with everything the screen shows. original:
-    the person said the model is the original, not a scan of a finished skin."""
+    the person said the model is the original, not a scan of a finished skin.
+    insert_mm3: what a silicone insert takes up of the cast. It locks into a
+    printed shell, so the rules for the other mother molds go by the full cast."""
     data = data or load_data()
     inp = check_inputs(data, inputs)
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
@@ -470,8 +479,9 @@ def advise(m, inputs=None, data=None, original=False):
             "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": mat["facts"], "support": supp, "links": _links(key, seam_[0], m, supp)})
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}
     methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
-    kg = _weights(m, data, inp)
-    return {"methods": methods, "inputs": inp, "measures": m, "cast_kg": None if kg is None else round(kg, 2),
+    kg, full = _weights(m, data, inp, insert_mm3), _weights(m, data, inp)
+    return {"methods": methods, "inputs": inp, "measures": m, "cast_kg": None if kg is None else round(kg, 2), "insert_mm3": insert_mm3,
+            "cast_full_kg": None if full is None else round(full, 2),
             "size_word": _size_word(m, L), "relief": _is_relief(m, L), "unknown": not_judged(m, inp, data, original), "sources": data["sources"]}
 
 
