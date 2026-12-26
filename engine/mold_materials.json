@@ -7,210 +7,189 @@
    "title": "HX-974 White Brushable Mold Making Latex, product overview",
    "url": "https://www.smooth-on.com/tb/files/HX-974.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "hx874": {
    "maker": "Smooth-On (Holden's)",
    "title": "HX-874 latex, product overview",
    "url": "https://www.smooth-on.com/tb/files/HX-874.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "howto": {
    "maker": "Smooth-On",
    "title": "How-to booklet: mold rubber types",
    "url": "https://www.smooth-on.com/assets/pdf/Smoothon_HTB_2008.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "brush50": {
-   "maker": "Smooth-On",
-   "title": "Brush-On 50, product page",
-   "url": "https://www.smooth-on.com/products/brush-on-50/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "guide"
   },
   "brushtb": {
    "maker": "Smooth-On",
    "title": "Brush-On series, technical bulletin",
    "url": "https://www.smooth-on.com/tb/files/BRUSH_ON_TB.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "undercut": {
-   "maker": "Smooth-On",
-   "title": "Handling large undercuts in the brush-on process",
-   "url": "https://www.smooth-on.com/tutorials/handling-large-undercuts-brush-mold-making-process/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "vyta40": {
-   "maker": "Smooth-On",
-   "title": "VytaFlex 40, product page",
-   "url": "https://www.smooth-on.com/products/vytaflex-40/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "vytatb": {
    "maker": "Smooth-On",
    "title": "VytaFlex series, technical bulletin",
    "url": "https://www.smooth-on.com/tb/files/Vytaflex_Series_TB.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "rebound": {
-   "maker": "Smooth-On",
-   "title": "Rebound 25, product page",
-   "url": "https://www.smooth-on.com/products/rebound-25/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "reboundtb": {
    "maker": "Smooth-On",
    "title": "Rebound 25 and 40, technical bulletin",
    "url": "https://www.smooth-on.com/tb/files/REBOUND_25_AND_40_TB.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "star30": {
-   "maker": "Smooth-On",
-   "title": "Mold Star 30, product page",
-   "url": "https://www.smooth-on.com/products/mold-star-30/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "startb": {
    "maker": "Smooth-On",
    "title": "Mold Star 15, 16 and 30, technical bulletin",
    "url": "https://www.smooth-on.com/tb/files/MOLD_STAR_15_16_30_TB.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "concrete_app": {
-   "maker": "Smooth-On",
-   "title": "Concrete casting materials",
-   "url": "https://www.smooth-on.com/applications/concrete-casting/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "block": {
-   "maker": "Smooth-On",
-   "title": "Poured mold guide: at least 1/2 in of rubber all round",
-   "url": "https://www.smooth-on.com/assets/pdf/Smoothon_HTB_2008.pdf",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "pourbrush": {
    "maker": "Smooth-On",
-   "title": "Pour-on or brush-on: which method",
-   "url": "https://www.smooth-on.com/support/faq/125/",
+   "title": "Choosing the right mold rubber",
+   "url": "https://www.smooth-on.com/learning-articles/mold-rubber-selection/",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "inhib": {
-   "maker": "Smooth-On",
-   "title": "What is cure inhibition?",
-   "url": "https://www.smooth-on.com/support/faq/104/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "web page"
   },
   "uvprint": {
    "maker": "Smooth-On",
    "title": "Molding UV cured resin, best practices guide",
    "url": "https://www.smooth-on.com/assets/pdf/Molding%20UV%20Cured%20Resin%20Best%20Practices%20Guide.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "pt_concrete": {
-   "maker": "Polytek",
-   "title": "Should I cast concrete in a polyurethane or silicone mold?",
-   "url": "https://support.polytek.com/hc/en-us/articles/360047128653-Should-I-Cast-Concrete-in-a-Polyurethane-or-Silicone-Mold",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "guide"
   },
   "pt_tin": {
    "maker": "Polytek",
    "title": "Casting concrete in polyurethane vs. silicone rubber molds",
    "url": "https://polytek.com/tutorial/casting-concrete-polyurethane-vs-silicone-rubber-molds",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "web page"
   },
   "pt_life": {
    "maker": "Polytek",
    "title": "How many castings can I expect to get from my mold?",
    "url": "https://support.polytek.com/hc/en-us/articles/360047036813-How-many-castings-can-I-expect-to-get-from-my-mold",
    "read": "2026-12-26",
-   "how": "search excerpt"
-  },
-  "pt_blanket": {
-   "maker": "Polytek",
-   "title": "Rubber blanket molds: the basics",
-   "url": "https://polytek.com/blog/rubber-blanket-molds-the-basics/",
-   "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "web page"
   },
   "pt_clay": {
    "maker": "Polytek",
    "title": "Preparing a clay model for mold making",
    "url": "https://support.polytek.com/hc/en-us/articles/360047226873-How-should-I-prepare-a-clay-model-or-surface-for-mold-making",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "web page"
   },
   "usg1": {
    "maker": "USG",
    "title": "No. 1 Pottery Plaster, submittal sheet IG1366",
    "url": "https://www.usg.com/content/dam/USG/pdpmovedocuments/usg-no1-pottery-plaster-data-en-IG1366.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "usgpage": {
    "maker": "USG",
    "title": "No. 1 Pottery Plaster, product page",
    "url": "https://www.usg.com/en-US/p/product/no-1-pottery-plaster-105619",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "web page"
   },
   "fgr": {
    "maker": "USG",
    "title": "Hydrocal FGR 95, submittal sheet IG1960",
    "url": "https://www.usg.com/content/dam/USG_Marketing_Communications/united_states/product_promotional_materials/finished_assets/usg-hydrocal-brand-fgr-95-gypsum-cement-southard-submittal-sheet-IG1960.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "paste": {
    "maker": "Smooth-On",
    "title": "Plasti-Paste II, technical bulletin",
    "url": "https://www.smooth-on.com/tb/files/Plasti-Paste-II_TB.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "pla": {
    "maker": "Bambu Lab",
    "title": "PLA Basic, technical data sheet",
    "url": "https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "plahdt": {
    "maker": "Bambu Lab",
    "title": "PLA Basic, technical data sheet (reseller's copy)",
    "url": "https://www.additive-x.com/shop/mpattachments/file/viewonline/id/494/product_id/2236",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
   },
   "cip36": {
    "maker": "NRMCA",
    "title": "Concrete in Practice CIP 36",
-   "url": "https://assets.noviams.com/novi-file-uploads/tca/static-content/36pr.pdf",
+   "url": "https://www.nrmca.org/wp-content/uploads/2021/01/36pr.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "guide"
   },
   "sc300": {
    "maker": "Smooth-On",
    "title": "Smooth-Cast 300 series, technical bulletin",
    "url": "https://www.smooth-on.com/tb/files/Smooth-Cast_300q,_300,_305___310.pdf",
    "read": "2026-12-26",
-   "how": "search excerpt"
+   "how": "data sheet"
+  },
+  "urefil": {
+   "maker": "Smooth-On",
+   "title": "URE-FIL 9 thickener, product page",
+   "url": "https://www.smooth-on.com/products/ure-fil-9/",
+   "read": "2026-12-26",
+   "how": "web page"
+  },
+  "reoflex": {
+   "maker": "Smooth-On",
+   "title": "ReoFlex series, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/REOFLEX_SERIES.pdf",
+   "read": "2026-12-26",
+   "how": "data sheet"
+  },
+  "rl451": {
+   "maker": "Silpak (Polytek)",
+   "title": "RL-451-80 brush-on latex, technical bulletin",
+   "url": "https://silpak.com/content/pdf/Silpak_RL-451-80HighSolidsBrushOnLatex_TDB.pdf",
+   "read": "2026-12-26",
+   "how": "data sheet"
+  },
+  "accucast": {
+   "maker": "Smooth-On",
+   "title": "Accu-Cast head casting procedure",
+   "url": "https://www.smooth-on.com/assets/accu-cast/instructions/HeadCastingProcedure.pdf",
+   "read": "2026-12-26",
+   "how": "guide"
+  },
+  "igi5000": {
+   "maker": "IGI Wax",
+   "title": "5000 Series microcrystalline wax, safety data sheet",
+   "url": "https://igiwax.com/app/uploads/2026/09/5000-Series-921278_USA_English.pdf",
+   "read": "2026-12-26",
+   "how": "safety data sheet"
+  },
+  "aardvark": {
+   "maker": "Aardvark Clay",
+   "title": "Basics of slip casting, Cone 06 casting slip",
+   "url": "https://www.aardvarkclay.com/pdf/technical/Basicsofslipcasting.pdf",
+   "read": "2026-12-26",
+   "how": "guide"
+  },
+  "quikrete": {
+   "maker": "Quikrete",
+   "title": "Cast concrete borders, project guide",
+   "url": "https://www.quikrete.com/athome/castconcreteborders.pdf",
+   "read": "2026-12-26",
+   "how": "guide"
   }
  },
  "materials": {
@@ -236,12 +215,17 @@
      "source": null
     },
     "elongation_pct": {
-     "value": null,
-     "source": null
+     "value": [
+      700,
+      800
+     ],
+     "source": "rl451",
+     "note": "Silpak RL-451-80, not HX-974"
     },
     "tear": {
-     "value": null,
-     "source": null
+     "value": "450 to 500 pli (ASTM D624)",
+     "source": "rl451",
+     "note": "Silpak RL-451-80, not HX-974"
     },
     "shrinkage_pct": {
      "value": [
@@ -270,17 +254,21 @@
     "cure": {
      "value": "7 days for a full cure",
      "source": "hx974"
+    },
+    "recoat": {
+     "value": "1 to 4 hours, while still tacky",
+     "source": "hx974"
     }
    },
    "casting": {
     "concrete": {
      "rating": "good",
-     "text": "Latex is a standard choice for concrete statuary. Wipe the mold with castor oil before each pour.",
+     "text": "Latex suits cast concrete. Use HX-Castor Oil as the release agent on the mold before each pour.",
      "source": "hx874"
     },
     "plaster": {
      "rating": "good",
-     "text": "The maker rates latex molds for plaster.",
+     "text": "The maker rates latex molds for plaster. Wet the mold with a 1% detergent solution; no other release agent is usually needed.",
      "source": "hx874"
     },
     "wax": {
@@ -290,7 +278,7 @@
     },
     "resin": {
      "rating": "no",
-     "text": "Latex molds are generally not suitable for casting resins.",
+     "text": "Latex molds are generally not suitable for casting resins. The HX-974 sheet allows only limited casting of some, which wears the mold fast.",
      "source": "howto"
     },
     "slip": {
@@ -302,8 +290,38 @@
    "original": {
     "clay_sulfur": {
      "rating": "care",
-     "text": "Seal sulfur clay before the first coat, or the latex may not cure.",
+     "text": "Seal sulfur clay before the first coat, with HX Barrier Coat or spray shellac.",
      "source": "hx874"
+    },
+    "print_fdm": {
+     "rating": "neutral",
+     "text": "Usually no sealer or release agent. Test a spot, and seal with HX Barrier Coat or spray shellac if the latex sticks or darkens.",
+     "source": "hx974"
+    },
+    "print_resin": {
+     "rating": "neutral",
+     "text": "Usually no sealer or release agent. Test a spot, and seal with HX Barrier Coat or spray shellac if the latex sticks or darkens.",
+     "source": "hx974"
+    },
+    "clay_free": {
+     "rating": "neutral",
+     "text": "Usually no sealer or release agent. Test a spot, and seal with HX Barrier Coat or spray shellac if the latex sticks or darkens.",
+     "source": "hx974"
+    },
+    "plaster": {
+     "rating": "neutral",
+     "text": "Usually no sealer or release agent. Test a spot, and seal with HX Barrier Coat or spray shellac if the latex sticks or darkens.",
+     "source": "hx974"
+    },
+    "wood": {
+     "rating": "neutral",
+     "text": "Usually no sealer or release agent. Test a spot, and seal with HX Barrier Coat or spray shellac if the latex sticks or darkens.",
+     "source": "hx974"
+    },
+    "wax": {
+     "rating": "neutral",
+     "text": "Usually no sealer or release agent. Test a spot, and seal with HX Barrier Coat or spray shellac if the latex sticks or darkens.",
+     "source": "hx974"
     }
    },
    "risks": [
@@ -312,8 +330,12 @@
      "source": "hx974"
     },
     {
-     "text": "Each coat has to dry before the next, so a mold can take weeks.",
-     "source": "pt_blanket"
+     "text": "Each coat has to dry before the next: the maker's booklet counts ten days or more for a mold.",
+     "source": "howto"
+    },
+    {
+     "text": "Most originals need no sealer or release agent under latex. Test a spot first.",
+     "source": "hx974"
     }
    ]
   },
@@ -328,19 +350,19 @@
     },
     "hardness_shore_a": {
      "value": 50,
-     "source": "brush50"
+     "source": "brushtb"
     },
     "elongation_pct": {
      "value": 400,
-     "source": "brush50"
+     "source": "brushtb"
     },
     "tear": {
      "value": "80 pli (Die C)",
-     "source": "brush50"
+     "source": "brushtb"
     },
     "shrinkage_pct": {
      "value": "under 0.1",
-     "source": "brush50"
+     "source": "brushtb"
     },
     "thickness_mm": {
      "value": [
@@ -359,28 +381,40 @@
     },
     "cure": {
      "value": "16 hours",
-     "source": "brush50"
+     "source": "brushtb"
+    },
+    "recoat": {
+     "value": "30 to 40 minutes, once tacky",
+     "source": "brushtb"
+    },
+    "pot_life": {
+     "value": "20 minutes",
+     "source": "brushtb"
+    },
+    "mix_ratio": {
+     "value": "1A:1B by volume, 100A:125B by weight",
+     "source": "brushtb"
     }
    },
    "casting": {
     "concrete": {
      "rating": "good",
-     "text": "Made for concrete: high abrasion resistance. Use a concrete release agent every pour.",
-     "source": "brush50"
+     "text": "Made for concrete: high abrasion resistance. In & Out II release agent is recommended.",
+     "source": "brushtb"
     },
     "plaster": {
      "rating": "good",
-     "text": "Urethane rubber is well suited to gypsum.",
-     "source": "concrete_app"
+     "text": "Made for hard plasters too. Sponge the mold with a soap solution before each cast.",
+     "source": "brushtb"
     },
     "wax": {
      "rating": "good",
-     "text": "Urethane rubber is well suited to wax.",
-     "source": "concrete_app"
+     "text": "Use a spray release agent made for mold making before each cast.",
+     "source": "brushtb"
     },
     "resin": {
      "rating": "avoid",
-     "text": "Resin grips urethane rubber hard, so every cast depends on the release agent.",
+     "text": "Resin grips urethane rubber hard, so every cast depends on a spray release agent.",
      "source": "howto"
     },
     "slip": {
@@ -392,8 +426,8 @@
    "original": {
     "clay_sulfur": {
      "rating": "care",
-     "text": "Seal sulfur clay first, or the rubber stays sticky.",
-     "source": "inhib"
+     "text": "Seal sulfur clay with shellac first, then use release agent.",
+     "source": "brushtb"
     },
     "clay_water": {
      "rating": "avoid",
@@ -402,19 +436,34 @@
     },
     "plaster": {
      "rating": "care",
-     "text": "Seal a porous original and let it dry, then use release agent.",
+     "text": "Seal a porous original with SuperSeal, One Step or shellac, let it dry, then use release agent.",
      "source": "brushtb"
     },
     "wood": {
      "rating": "care",
-     "text": "Seal a porous original and let it dry, then use release agent.",
+     "text": "Seal a porous original with SuperSeal, One Step or shellac, let it dry, then use release agent.",
+     "source": "brushtb"
+    },
+    "clay_free": {
+     "rating": "neutral",
+     "text": "Sulfur-free clay needs no sealer, only release agent.",
+     "source": "brushtb"
+    },
+    "print_fdm": {
+     "rating": "neutral",
+     "text": "Hard plastic needs only release agent. The maker says to seal thermoplastics with shellac or PVA first.",
+     "source": "brushtb"
+    },
+    "print_resin": {
+     "rating": "neutral",
+     "text": "Hard plastic needs only release agent. The maker says to seal thermoplastics with shellac or PVA first.",
      "source": "brushtb"
     }
    },
    "risks": [
     {
-     "text": "Urethane sticks to almost anything. Release agent on the original is not optional.",
-     "source": "howto"
+     "text": "Urethane sticks to almost anything. Release agent on the original is not optional: brush on Universal Mold Release and let it dry 30 minutes.",
+     "source": "brushtb"
     },
     {
      "text": "Brush the next coat while the last is still tacky, or the layers can separate.",
@@ -429,30 +478,30 @@
    "facts": {
     "density_g_cc": {
      "value": 1.14,
-     "source": "rebound"
+     "source": "reboundtb"
     },
     "hardness_shore_a": {
      "value": 25,
-     "source": "rebound"
+     "source": "reboundtb"
     },
     "elongation_pct": {
      "value": 690,
-     "source": "rebound"
+     "source": "reboundtb"
     },
     "tear": {
      "value": "102 pli (Die B)",
-     "source": "rebound"
+     "source": "reboundtb"
     },
     "shrinkage_pct": {
      "value": "under 0.1",
-     "source": "rebound"
+     "source": "reboundtb"
     },
     "thickness_mm": {
      "value": [
       9.5,
       9.5
      ],
-     "source": "rebound",
+     "source": "reboundtb",
      "note": "minimum"
     },
     "coats": {
@@ -460,33 +509,45 @@
       4,
       4
      ],
-     "source": "rebound"
+     "source": "reboundtb"
     },
     "cure": {
      "value": "6 hours",
-     "source": "rebound"
+     "source": "reboundtb"
+    },
+    "recoat": {
+     "value": "60 minutes, once tacky",
+     "source": "reboundtb"
+    },
+    "pot_life": {
+     "value": "20 minutes",
+     "source": "reboundtb"
+    },
+    "mix_ratio": {
+     "value": "1A:1B by volume or weight",
+     "source": "reboundtb"
     }
    },
    "casting": {
     "concrete": {
      "rating": "care",
-     "text": "Releases concrete without a release agent, but can leave a white haze on it and wears faster than urethane.",
-     "source": "pt_concrete"
+     "text": "Releases concrete without a release agent, but leaves white salt deposits more often and wears faster than urethane.",
+     "source": "pt_tin"
     },
     "plaster": {
      "rating": "good",
-     "text": "The maker lists gypsum as a casting material.",
+     "text": "The maker lists gypsum as a casting material, with no release agent needed.",
      "source": "reboundtb"
     },
     "wax": {
      "rating": "good",
-     "text": "The maker lists wax as a casting material.",
+     "text": "The maker lists wax as a casting material, with no release agent needed.",
      "source": "reboundtb"
     },
     "resin": {
      "rating": "good",
-     "text": "Silicone has the best release of the mold rubbers for resin.",
-     "source": "howto"
+     "text": "Silicone releases resin best. Use Ease Release 200 release agent to spare the mold.",
+     "source": "reboundtb"
     },
     "slip": {
      "rating": "no",
@@ -502,19 +563,33 @@
     },
     "print_resin": {
      "rating": "care",
-     "text": "A resin print must be fully UV cured, inside corners too, or the silicone stays sticky.",
+     "text": "A resin print must be fully UV cured, inside corners too, or the silicone stays sticky. Then seal with clear acrylic spray and use Ease Release 200.",
      "source": "uvprint"
     },
     "wood": {
      "rating": "care",
-     "text": "Some woods stop platinum silicone curing. Test a hidden spot.",
-     "source": "rebound"
+     "text": "Some woods stop platinum silicone curing. Test a hidden spot, and seal with clear acrylic lacquer.",
+     "source": "reboundtb"
+    },
+    "clay_free": {
+     "rating": "neutral",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "source": "pt_clay"
+    },
+    "clay_water": {
+     "rating": "neutral",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "source": "pt_clay"
     }
    },
    "risks": [
     {
      "text": "Latex gloves, latex residue and sulfur stop platinum silicone curing. Test a small spot first.",
-     "source": "rebound"
+     "source": "reboundtb"
+    },
+    {
+     "text": "Silicone does not stick to most originals, so little preparation or release agent is needed.",
+     "source": "reboundtb"
     }
    ]
   },
@@ -529,56 +604,64 @@
     },
     "hardness_shore_a": {
      "value": 40,
-     "source": "vyta40"
+     "source": "vytatb"
     },
     "elongation_pct": {
      "value": 660,
-     "source": "vyta40"
+     "source": "vytatb"
     },
     "tear": {
      "value": "82 pli (Die C)",
-     "source": "vyta40"
+     "source": "vytatb"
     },
     "shrinkage_pct": {
      "value": "under 0.1",
-     "source": "vyta40"
+     "source": "vytatb"
     },
     "thickness_mm": {
      "value": [
       12.7,
       12.7
      ],
-     "source": "block",
-     "note": "minimum, all round"
+     "source": "vytatb",
+     "note": "minimum over the highest point"
     },
     "coats": {
      "value": "one pour",
-     "source": "block"
+     "source": "vytatb"
     },
     "cure": {
-     "value": "16 hours",
-     "source": "vyta40"
+     "value": "16 to 24 hours",
+     "source": "vytatb"
+    },
+    "pot_life": {
+     "value": "30 minutes",
+     "source": "vytatb"
+    },
+    "mix_ratio": {
+     "value": "1A:1B by volume or weight",
+     "source": "vytatb"
     }
    },
    "casting": {
     "concrete": {
      "rating": "good",
-     "text": "Works especially well for concrete, plain or pigmented. Use a concrete release agent every pour.",
+     "text": "Works especially well for concrete, plain or pigmented. Use In & Out II or AquaCon release agent every pour.",
      "source": "vytatb"
     },
     "plaster": {
      "rating": "good",
-     "text": "Urethane rubber is well suited to gypsum.",
-     "source": "concrete_app"
+     "text": "Smooth-On's ReoFlex urethanes are made for plaster (VytaFlex is for concrete). Sponge the mold with a soap solution first.",
+     "source": "reoflex"
     },
     "wax": {
      "rating": "good",
-     "text": "Urethane rubber is well suited to wax.",
-     "source": "concrete_app"
+     "text": "Smooth-On's ReoFlex urethanes are made for wax (VytaFlex is for concrete). Use a spray release agent.",
+     "source": "reoflex"
     },
     "resin": {
      "rating": "avoid",
-     "text": "Resin grips urethane rubber hard, so every cast depends on the release agent.",
+     "text": "Resin grips urethane rubber hard, so every cast depends on a spray release agent.",
      "source": "howto"
     },
     "slip": {
@@ -590,8 +673,8 @@
    "original": {
     "clay_sulfur": {
      "rating": "care",
-     "text": "Seal sulfur clay first, or the rubber stays sticky.",
-     "source": "inhib"
+     "text": "Seal sulfur clay with shellac first, then use release agent.",
+     "source": "vytatb"
     },
     "clay_water": {
      "rating": "avoid",
@@ -600,19 +683,34 @@
     },
     "plaster": {
      "rating": "care",
-     "text": "Seal a porous original and let it dry, then use release agent.",
+     "text": "Seal a porous original with SuperSeal, One Step or shellac, let it dry, then use release agent.",
      "source": "vytatb"
     },
     "wood": {
      "rating": "care",
-     "text": "Seal a porous original and let it dry, then use release agent.",
+     "text": "Seal a porous original with SuperSeal, One Step or shellac, let it dry, then use release agent.",
+     "source": "vytatb"
+    },
+    "clay_free": {
+     "rating": "neutral",
+     "text": "Sulfur-free clay needs no sealer, only release agent.",
+     "source": "vytatb"
+    },
+    "print_fdm": {
+     "rating": "neutral",
+     "text": "Hard plastic needs only release agent. The maker says to seal thermoplastics with shellac or PVA first.",
+     "source": "vytatb"
+    },
+    "print_resin": {
+     "rating": "neutral",
+     "text": "Hard plastic needs only release agent. The maker says to seal thermoplastics with shellac or PVA first.",
      "source": "vytatb"
     }
    },
    "risks": [
     {
-     "text": "Urethane sticks to almost anything. Release agent on the original is not optional.",
-     "source": "howto"
+     "text": "Urethane sticks to almost anything. Release agent on the original is not optional: brush on Universal Mold Release and let it dry 30 minutes.",
+     "source": "vytatb"
     },
     {
      "text": "Fix the original down and seal the mold box, or the rubber runs under it.",
@@ -627,19 +725,19 @@
    "facts": {
     "density_g_cc": {
      "value": 1.12,
-     "source": "star30"
+     "source": "startb"
     },
     "hardness_shore_a": {
      "value": 30,
-     "source": "star30"
+     "source": "startb"
     },
     "elongation_pct": {
      "value": 339,
-     "source": "star30"
+     "source": "startb"
     },
     "tear": {
      "value": "88 pli (Die B)",
-     "source": "star30"
+     "source": "startb"
     },
     "shrinkage_pct": {
      "value": "under 0.1",
@@ -650,38 +748,46 @@
       12.7,
       12.7
      ],
-     "source": "block",
-     "note": "minimum, all round"
+     "source": "startb",
+     "note": "minimum over the highest point"
     },
     "coats": {
      "value": "one pour",
-     "source": "block"
+     "source": "startb"
     },
     "cure": {
      "value": "6 hours",
-     "source": "star30"
+     "source": "startb"
+    },
+    "pot_life": {
+     "value": "45 minutes",
+     "source": "startb"
+    },
+    "mix_ratio": {
+     "value": "1A:1B by volume, 100A:96B by weight",
+     "source": "startb"
     }
    },
    "casting": {
     "concrete": {
      "rating": "care",
-     "text": "Releases concrete without a release agent, but can leave a white haze on it and wears faster than urethane.",
-     "source": "pt_concrete"
+     "text": "Releases concrete without a release agent, but leaves white salt deposits more often and wears faster than urethane.",
+     "source": "pt_tin"
     },
     "plaster": {
      "rating": "good",
-     "text": "Silicone releases gypsum cleanly.",
-     "source": "howto"
+     "text": "Silicone releases gypsum cleanly, usually with no release agent.",
+     "source": "startb"
     },
     "wax": {
      "rating": "good",
-     "text": "Silicone releases wax cleanly.",
-     "source": "howto"
+     "text": "Silicone releases wax cleanly, usually with no release agent.",
+     "source": "startb"
     },
     "resin": {
      "rating": "good",
-     "text": "Silicone has the best release of the mold rubbers for resin.",
-     "source": "howto"
+     "text": "Silicone releases resin best. Ease Release 200 release agent makes demolding easier.",
+     "source": "startb"
     },
     "slip": {
      "rating": "no",
@@ -697,18 +803,32 @@
     },
     "print_resin": {
      "rating": "care",
-     "text": "A resin print must be fully UV cured, inside corners too, or the silicone stays sticky.",
+     "text": "A resin print must be fully UV cured, inside corners too, or the silicone stays sticky. Then use Ease Release 200.",
      "source": "uvprint"
     },
     "wood": {
      "rating": "care",
-     "text": "Some woods stop platinum silicone curing. Test a hidden spot.",
+     "text": "Some woods stop platinum silicone curing. Test a hidden spot, and seal with clear acrylic lacquer.",
      "source": "startb"
+    },
+    "clay_free": {
+     "rating": "neutral",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "source": "pt_clay"
+    },
+    "clay_water": {
+     "rating": "neutral",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "source": "pt_clay"
     }
    },
    "risks": [
     {
      "text": "Latex gloves, latex residue and sulfur stop platinum silicone curing. Test a small spot first.",
+     "source": "startb"
+    },
+    {
+     "text": "Silicone does not usually need a release agent on the original. Seal inhibiting surfaces with clear acrylic lacquer.",
      "source": "startb"
     },
     {
@@ -763,8 +883,8 @@
      "source": null
     },
     "cure": {
-     "value": null,
-     "source": null
+     "value": "sets in 14 to 24 minutes, then dry to a constant weight",
+     "source": "usg1"
     }
    },
    "casting": {
@@ -818,7 +938,7 @@
     },
     {
      "text": "Keep plaster molds under 49 °C (120 °F) when drying.",
-     "source": "usgpage"
+     "source": "usg1"
     }
    ]
   }
@@ -835,7 +955,7 @@
     "softens_c": {
      "value": 54,
      "source": "plahdt",
-     "note": "under load"
+     "note": "heat deflection at 1.8 MPa"
     },
     "thickness_mm": {
      "value": null,
@@ -858,8 +978,9 @@
      "source": null
     },
     "thickness_mm": {
-     "value": null,
-     "source": null
+     "value": "3 to 4 layers",
+     "source": "accucast",
+     "note": "no maker's figure in mm"
     }
    },
    "risks": [
@@ -883,6 +1004,10 @@
     "thickness_mm": {
      "value": null,
      "source": null
+    },
+    "cure": {
+     "value": "45 to 75 minutes to set",
+     "source": "fgr"
     }
    },
    "risks": [
@@ -906,11 +1031,15 @@
       12.7
      ],
      "source": "paste"
+    },
+    "cure": {
+     "value": "90 minutes to handle, 24 hours to full strength",
+     "source": "paste"
     }
    },
    "risks": [
     {
-     "text": "Seal the rubber and use release agent, or the shell bonds to it.",
+     "text": "Seal the rubber with Sonite Wax, then use a release agent such as Universal Mold Release, or the shell bonds to it.",
      "source": "paste"
     }
    ]
@@ -945,6 +1074,11 @@
      2.4
     ],
     "source": "cip36"
+   },
+   "cure": {
+    "value": "48 hours",
+    "source": "quikrete",
+    "note": "Quikrete mixes in a border mold, before the mold comes off"
    }
   },
   "plaster": {
@@ -956,6 +1090,11 @@
     ],
     "source": "fgr",
     "note": "Hydrocal FGR 95"
+   },
+   "cure": {
+    "value": "45 to 75 minutes to set",
+    "source": "fgr",
+    "note": "Hydrocal FGR 95"
    }
   },
   "resin": {
@@ -964,20 +1103,33 @@
     "value": 1.05,
     "source": "sc300",
     "note": "unfilled urethane"
+   },
+   "cure": {
+    "value": "10 minutes",
+    "source": "sc300",
+    "note": "Smooth-Cast 300; 305 takes 30 minutes, 310 3 to 4 hours"
    }
   },
   "wax": {
    "name": "Wax",
    "density_g_cc": {
-    "value": null,
-    "source": null
+    "value": [
+     0.91,
+     0.94
+    ],
+    "source": "igi5000",
+    "note": "IGI 5000 Series microcrystalline, 77 °F"
    }
   },
   "slip": {
    "name": "Clay slip",
    "density_g_cc": {
-    "value": null,
-    "source": null
+    "value": [
+     1.75,
+     1.8
+    ],
+    "source": "aardvark",
+    "note": "Aardvark Cone 06 casting slip"
    }
   }
  },

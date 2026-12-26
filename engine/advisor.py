@@ -17,6 +17,7 @@ DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mold_mater
 DEFAULTS = {"casting": "concrete", "casts": 10, "original": "unknown"}
 RUBBERS = ("latex", "urethane_brush", "silicone_brush", "urethane_pour", "silicone_pour")
 BRUSHED = ("latex", "urethane_brush", "silicone_brush")
+SHEET_FACTS = ("recoat", "pot_life", "mix_ratio")  # printed on the build sheet, which reads the data itself
 
 
 def load_data(own=None):
@@ -182,7 +183,7 @@ def _casts(sc, key, inp, L):
         if key.startswith("urethane"):
             sc.add("many_urethane", f"For {n} casts, urethane lasts: Polytek quotes 250 to over 1,000 concrete casts.", "pt_life")
         elif key.startswith("silicone") and inp["casting"] == "concrete":
-            sc.add("many_silicone_concrete", f"Over {n} concrete casts, the abrasion wears detail out of silicone.", "concrete_app")
+            sc.add("many_silicone_concrete", f"Over {n} concrete casts, the abrasion wears detail out of silicone.", "reboundtb")
         elif key == "latex":
             sc.add("many_latex", f"No maker's figure was found for how many casts latex takes, and you plan {n}.")
         elif key == "plaster_piece":
@@ -351,7 +352,7 @@ def _flexible(key, m, data, L, inp, amt):
             elif w > L["skin_kg"]:
                 sc.add("heavy_skin", f"The skin weighs about {{kg:{w:.0f}}}.")
             if left > L["thin_skin_overhang"]:
-                sc.add("overhang_fill", f"{_pct(left)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "undercut")
+                sc.add("overhang_fill", f"{_pct(left)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "urefil")
         if left <= L["thin_skin_overhang"]:
             sc.note(f"The best cuts leave {_pct(left)} overhang, so a rigid shell comes off the skin cleanly.")
     else:
@@ -367,7 +368,7 @@ def _flexible(key, m, data, L, inp, amt):
         elif r > L["block_slit"]:
             sc.add("block_undercut", f"Parts {_x(r)} wider than what is below them sit deep in a stiff block.")
     if rub == "silicone" and (left > L["thin_skin_overhang"] or m["detail_pct"] >= L["detail_share"]):
-        sc.add("release_reach", "Silicone lets go without release agent, which brushes poorly into undercuts and fine detail.", "pt_concrete")
+        sc.add("release_reach", "Silicone lets go without release agent, which brushes poorly into undercuts and fine detail.", "pt_tin")
     if m["detail_pct"] >= L["detail_share"]:
         if brushed and key == "latex":
             sc.add("detail_latex", f"{_pct(m['detail_pct'])} of the surface is fine detail, and latex shrinks as it dries.", "hx974")
@@ -467,7 +468,7 @@ def advise(m, inputs=None, data=None, original=False):
             "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
             "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
             "amount": _rounded(amt),
-            "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": mat["facts"], "support": supp, "links": _links(key, seam_[0], m, supp)})
+            "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": {k: f for k, f in mat["facts"].items() if k not in SHEET_FACTS}, "support": supp, "links": _links(key, seam_[0], m, supp)})
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}
     methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
     kg = _weights(m, data, inp)

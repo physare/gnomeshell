@@ -90,29 +90,51 @@ class Plain(unittest.TestCase):
         self.assertGreater(n, 3000)
 
     def test_unknown_stays_unknown(self):
-        _, _, d = sheets("latex")
+        bare = copy.deepcopy(DATA)  # the facts blanked, so this holds whatever the makers go on to publish
+        for k in ("recoat", "mix_ratio"):
+            for mat in bare["materials"].values():
+                mat["facts"].pop(k, None)
+        bare["castings"]["concrete"].pop("cure", None)
+        bare["castings"]["wax"]["density_g_cc"] = {"value": None, "source": None}
+        bare["materials"]["latex"]["original"].clear()
+        bare["materials"]["latex"]["risks"] = []
+        bare["materials"]["urethane_pour"]["original"].pop("print_fdm", None)
+        _, _, d = sheets("latex", data=bare)
         s = d["sheets"][0]
         self.assertIsNone(row(s, "times", "Between coats")["v"])
         self.assertIsNone(row(s, "times", "Concrete set")["v"])
         self.assertIsNone(row(s, "release", "Release, original")["v"])
-        _, _, d = sheets("plaster_piece", inputs={"casting": "wax"})
-        self.assertIsNone(row(d["sheets"][0], "times", "Set and dry")["v"])
+        _, _, d = sheets("plaster_piece", data=bare, inputs={"casting": "wax"})
+        self.assertIsNone(row(d["sheets"][0], "times", "Wax set")["v"])  # no maker's figure for wax
         self.assertEqual(item(d["sheets"][0], "Wax")["amount"][1], {"v": None, "k": "Weight"})
-        _, _, d = sheets("urethane_pour", inputs={"original": "print_fdm"})
+        _, _, d = sheets("urethane_pour", data=bare, inputs={"original": "print_fdm"})
         self.assertIsNone(row(d["sheets"][0], "release", "3D print, filament")["v"])
         self.assertIsNone(item(d["sheets"][0], "Mix ratio")["amount"][0]["v"])
         m = shape(closed=False)
         self.assertIn("holes", item(sheets("latex", m)[2]["sheets"][0], "Concrete")["amount"][0]["v"])
 
+    def test_the_makers_figures_print_and_only_data_sheets_go_unmarked(self):
+        s = sheets("silicone_pour", inputs={"casting": "plaster"})[2]["sheets"][0]
+        self.assertEqual((row(s, "times", "Working time")["v"], row(s, "times", "Working time")["mark"]), ("45 minutes", False))
+        self.assertEqual(item(s, "Mix ratio")["amount"][0]["v"], "1A:1B by volume, 100A:96B by weight")
+        set_ = row(s, "times", "Plaster set")
+        self.assertEqual((set_["v"], set_["mark"]), ("45 to 75 minutes to set", False))
+        s = sheets("silicone_pour")[2]["sheets"][0]
+        self.assertTrue(row(s, "times", "Concrete set")["mark"])  # from a maker's guide, not a data sheet
+        for key in DATA["materials"]:  # the screen has no label for these, so the advisor leaves them to the sheet
+            self.assertFalse(set(sheets(key)[1]["facts"]) & set(advisor.SHEET_FACTS))
+
     def test_a_fact_added_to_the_data_shows(self):
         d = copy.deepcopy(DATA)
         d["materials"]["latex"]["facts"]["recoat"] = {"value": "4 hours", "source": "hx974"}
+        d["sources"]["hx974"]["how"] = "search excerpt"
         r = row(sheets("latex", data=d)[2]["sheets"][0], "times", "Between coats")
         self.assertEqual((r["v"], r["mark"]), ("4 hours", True))
         d["sources"]["hx974"]["how"] = "data sheet"
         self.assertFalse(row(sheets("latex", data=d)[2]["sheets"][0], "times", "Between coats")["mark"])
         self.assertFalse(sheets("latex", data=d)[2]["sheets"][0]["materials"][0]["mark"])
-        self.assertTrue(sheets("latex")[2]["sheets"][0]["materials"][0]["mark"])
+        d["sources"]["hx974"]["how"] = "web page"
+        self.assertTrue(sheets("latex", data=d)[2]["sheets"][0]["materials"][0]["mark"])
 
     def test_made_by_hand(self):
         for key, mother in (("plaster_piece", None), ("latex", "plaster"), ("latex", "fiberglass")):
