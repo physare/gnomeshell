@@ -8,6 +8,7 @@ lies in one plane, and so does the line it meets the model along: that line is
 where the plane cuts the surface (follow)."""
 import math
 
+import bpy
 import bmesh
 import numpy as np
 from mathutils import Matrix, Vector
@@ -125,7 +126,7 @@ def card_solid(latex_obj, point, out_dir, top, width=50.0, thick=0.56, gap=0.0, 
 
 LEAST_FLAP_MM = 5.0  # judgment: a flap narrower than this can't be held or brushed
 SHORT = "The card can't reach along the whole line there. Make it shorter, or cut that opening by hand."
-BLOCKED = "Another part of the model is in the card's way, so the skin wouldn't open along the whole line. Turn it, or cut that opening by hand."
+BLOCKED = "Another part of the model, or the bench, is in the card's way, so the skin wouldn't open along the whole line. Turn it, or cut that opening by hand."
 
 
 def lean_frame(out_dir, along):
@@ -154,12 +155,12 @@ def follow(co, tris, point, along, out_dir, back, ahead):
             best = (float(d[k]), q, k)
     if best is None or best[0] > max(4.0, 2 * slack):
         return None
-    _, q, k = best
+    near, q, k = best[0] + 1e-3, best[1], best[2]  # the point is a little off the surface's own points
     arms, floor = [], float(co[:, 2].min()) + 0.05
     for way in (1, -1):
         w = np.roll(q[::way], -(k if way > 0 else len(q) - 1 - k), axis=0)
         s = (w - P) @ T
-        end = np.nonzero((s >= ahead) | (s <= -back) | (w[:, 2] <= floor))[0]  # the skin stops at the bench
+        end = np.nonzero((s >= ahead + near) | (s <= -back - near) | (w[:, 2] <= floor))[0]  # the skin stops at the bench
         stop = int(end[0]) if len(end) else len(w) - 1
         arms.append((w[:stop + 1], s[:stop + 1]))
     up = 0 if arms[0][1][-1] >= arms[1][1][-1] else 1
@@ -180,6 +181,31 @@ def follow(co, tris, point, along, out_dir, back, ahead):
     if len(line) < 2 or parts[0][1] + parts[1][1] < 1.0:
         return None
     return line, max(0.0, parts[1][1]), max(0.0, parts[0][1])
+
+
+def _slice(latex_obj, P, n, half):
+    """The model just round the plane (P, n), closed on both sides: all a card
+    there can touch, and far quicker to cut with. The whole model when it
+    doesn't close."""
+    me = latex_obj.data.copy()
+    me.transform(latex_obj.matrix_world)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    for s in (1, -1):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=P + n * (half * s), plane_no=n * s, clear_outer=True)
+        rim = [e for e in bm.edges if e.is_boundary]
+        if rim:
+            bmesh.ops.holes_fill(bm, edges=rim, sides=0)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    if not bm.faces or any(not e.is_manifold for e in bm.edges):
+        bm.free()
+        return ms._new_obj("ms_tmp_cardcut", me)
+    o = ms._new_obj("ms_tmp_cardcut", bm)
+    if ms._volume(o) <= 0:
+        ms._remove(o)
+        return ms._new_obj("ms_tmp_cardcut", me)
+    bpy.data.meshes.remove(me)
+    return o
 
 
 def lean_solid(latex_obj, point, out_dir, along, back, ahead, width=50.0, thick=0.56, gap=0.0, rim_w=0.0, rim_t=2.0, name="ms_tmp_card"):
@@ -225,9 +251,7 @@ def lean_solid(latex_obj, point, out_dir, along, back, ahead, width=50.0, thick=
         span = float(np.ptp(co, axis=0).max())
         cutter = ms._offset_solid(latex_obj, float(gap), max(0.25, min(gap / 2, span / 500.0)), "ms_tmp_cardgap")
     else:
-        me = latex_obj.data.copy()
-        me.transform(latex_obj.matrix_world)
-        cutter = ms._new_obj("ms_tmp_cardcut", me)
+        cutter = _slice(latex_obj, P, n, max(thick, rim_t if rim_w > 0 else 0.0) / 2 + 3.0)
     ms._apply_booleans(card, [cutter], "DIFFERENCE")
     ms._remove(cutter)
     # the piece that lies along the line: what came out the far side of the limb, or past another part, goes
@@ -237,13 +261,13 @@ def lean_solid(latex_obj, point, out_dir, along, back, ahead, width=50.0, thick=
     parts, best = [p for _, p in ms._pieces_by_area(bm)], None
     near = float(gap) + 0.6 + 0.3 * thick
     for p in parts:
-        fs = {f for f in p}
-        tree = BVHTree.FromPolygons(*_faces_of(fs))
-        on = float(np.mean([(tree.find_nearest(Vector(q)) or (None,) * 4)[3] is not None and tree.find_nearest(Vector(q))[3] < near and
-                            _stands(tree, Vector(q), o, float(gap)) for q in want]))
-        if best is None or on > best[0]:
-            best = (on, p)
-    if best is None or best[0] < 0.97:
+        tree = BVHTree.FromPolygons(*_faces_of(p))
+        away = lambda q: (tree.find_nearest(Vector(q))[3] or 0.0) if tree.find_nearest(Vector(q))[0] is not None else math.inf  # noqa: E731
+        on = float(np.mean([away(q) < near for q in want]))
+        flap = float(np.mean([away(q + np.array(o) * (float(gap) + LEAST_FLAP_MM)) < 1.5 for q in want]))
+        if best is None or on + flap > best[0] + best[2]:
+            best = (on, p, flap)
+    if best is None or best[0] < 0.97 or best[2] < 0.85:  # where a limb meets the body the flap runs out to nothing
         bm.free()
         ms._remove(card)
         raise RuntimeError(BLOCKED)
@@ -269,12 +293,6 @@ def _faces_of(faces):
     vs = {}
     fs = [[vs.setdefault(v, len(vs)) for v in f.verts] for f in faces]
     return [tuple(v.co) for v in vs], fs
-
-
-def _stands(tree, q, o, gap):
-    """Whether there's a flap of some width straight out from q."""
-    at = tree.find_nearest(q + o * (gap + LEAST_FLAP_MM * 0.6))
-    return at[3] is not None and at[3] < 1.5
 
 
 def _edges(card, P, o, n, t, a0, a1, s0, s1, z0):

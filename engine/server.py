@@ -2434,18 +2434,24 @@ def _seam_cards(cards, said=False):
 
 def job_seam_preview(cards):
     """The seam cards in place against the model, for the view."""
-    made = _seam_cards(cards, True)
+    # only the card that changed is worked out again
+    s, had, now = load_settings(), STATE.get("seam_seen") or {}, {}
+    base = [STATE.get("name"), STATE.get("latex_rev"), {k: s[k] for k in SEAM_KEYS}]
     co_all, tri_all, infos, off = [], [], [], 0
-    for card, info, _ in made:
-        if card is None:
-            infos.append(info)
-            continue
-        co, tris = ms._world_tris(card)
-        co_all.append(co)
-        tri_all.append(tris + off)
-        off += len(co)
+    for c in cards or []:
+        key = json.dumps([base, c])
+        if key not in had:
+            card, info, _ = _seam_cards([c], True)[0]
+            had[key] = (None, None, info) if card is None else (*ms._world_tris(card), info)
+            if card is not None:
+                ms._remove(card)
+        co, tris, info = now[key] = had[key]
         infos.append(info)
-        ms._remove(card)
+        if co is not None:
+            co_all.append(co)
+            tri_all.append(tris + off)
+            off += len(co)
+    STATE["seam_seen"] = now
     STATE["seam_rev"] = STATE.get("seam_rev", 0) + 1
     if not co_all:
         return {"url": None, "cards": infos}

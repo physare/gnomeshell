@@ -25,7 +25,12 @@ const api = async (path, body, raw) => {
   try { r = await fetch(path, opts); } catch (e) {
     throw new Error("Can't reach GnomeShell's engine, so nothing was done. Close this window and start GnomeShell again.");
   }
-  const j = await r.json().catch(() => ({ error: "No answer from the engine." }));
+  let j = await r.json().catch(() => ({ error: "No answer from the engine." }));
+  // a change to the scan waits its turn when a preview (a seam card, say) is still being worked out
+  for (let k = 0; path === "/api/prep" && k < 40 && /^Still working/.test(j.error || ""); k++) {
+    await new Promise((ok) => setTimeout(ok, 400));
+    r = await fetch(path, opts); j = await r.json().catch(() => ({ error: "No answer from the engine." }));
+  }
   if (r.status === 404 && (j.error === "unknown" || j.error === "old_engine")) { engineWarn("old", OLD_ENGINE); throw new Error(OLD_ENGINE); }
   if (!r.ok || j.error) { if (path === "/api/prep") H.scanMark = null; throw new Error(j.error || r.statusText); }
   return j;
