@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.19.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.20.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -80,7 +80,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -109,6 +109,10 @@ canvas.addEventListener("pointerdown", (e) => {
 addEventListener("pointerup", () => setTimeout(() => gizmos.forEach((g) => (g.enabled = true))), true);
 
 let latexMesh = null, latexTri = null, latexBins = null;
+// what the shell is worked out from: the scan itself, or for an original the outside of the skin planned over it.
+// The inside (concrete, air, insert, seam cards, webs, paint mask, printer parts) stays on latexMesh.
+let outMesh = null, outTri = null, outBins = null;
+const outPos = () => outMesh.geometry.attributes.position.array;
 const latexPos = () => latexMesh.geometry.attributes.position.array;
 const loader = new STLLoader();
 
@@ -190,7 +194,7 @@ const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S
 // call before changing the layout; a run of changes with the same key (one
 // slider drag) is one step back
 // the overhang right now, so the readout in the view can show what a change did
-const curPct = () => (S.T && latexTri && S.cuts.length ? 100 * S.T.bad / latexTri.total : null);
+const curPct = () => (S.T && outTri && S.cuts.length ? 100 * S.T.bad / outTri.total : null);
 function mark(key) {
   if (!sliceApplying) $("#sliceAlts").hidden = true;
   const now = performance.now();
@@ -247,7 +251,7 @@ function newCut(parent, n, pos) {
 // where a suggested plane sits, as a fraction across the part it splits
 function placeFromPoint(c, point) {
   const i = cutIndex(c.id);
-  const T = evaluate(S.cuts, latexTri, latexPos(), opts(), i + 1);
+  const T = evaluate(S.cuts, outTri, outPos(), opts(), i + 1);
   const inf = T.info[i];
   if (!inf || !inf.valid) return;
   const t = cutNormal(c).dot(point);
@@ -263,7 +267,7 @@ const parentIds = (c) => (c.parent == null ? [] : Array.isArray(c.parent) ? c.pa
 function refit(planeOf) {
   for (let j = 0; j < S.cuts.length; j++) {
     const d = planeOf.get(S.cuts[j].id); if (d == null) continue;
-    const inf = evaluate(S.cuts, latexTri, latexPos(), opts(), j + 1).info[j];
+    const inf = evaluate(S.cuts, outTri, outPos(), opts(), j + 1).info[j];
     if (inf && inf.valid) S.cuts[j].pos = clamp((d - inf.range[0]) / (inf.range[1] - inf.range[0] || 1), 0.01, 0.99);
   }
 }
@@ -310,17 +314,17 @@ let pullCache = {};
 const digest = (v) => v.x.toFixed(2) + v.y.toFixed(2) + v.z.toFixed(2);
 // the cuts, pieces, pulls and overhang, without drawing anything
 function compute() {
-  const T = evaluate(S.cuts, latexTri, latexPos(), opts());
+  const T = evaluate(S.cuts, outTri, outPos(), opts());
   group(T, S.joins);
   T.pull = T.pieces.map((P, i) => {
     if (S.pulls[P.id]) return new V3(...S.pulls[P.id]).normalize();
     const key = P.cells.map((ci) => { const L = T.cells[ci]; return `${L.id}:${L.faces.length}:${L.hs.map((h) => h.d.toFixed(2) + h.n.x.toFixed(3) + h.n.y.toFixed(3)).join()}`; }).join("/") +
       `|${T.adj[i].map((e) => digest(e.dir)).join()}|${tol()}`;
-    if (!pullCache[key]) pullCache[key] = bestPull(latexTri, latexBins, P.faces, P.natural, T.adj[i].map((e) => e.dir), tol()).dir;
+    if (!pullCache[key]) pullCache[key] = bestPull(outTri, outBins, P.faces, P.natural, T.adj[i].map((e) => e.dir), tol()).dir;
     return pullCache[key].clone();
   });
   if (Object.keys(pullCache).length > 600) pullCache = {};
-  const tr = latexTri, t = tol(), np = T.pieces.length;
+  const tr = outTri, t = tol(), np = T.pieces.length;
   const badBy = new Float64Array(np), areaBy = new Float64Array(np);
   T.badTri = new Uint8Array(tr.n);
   for (let i = 0; i < tr.n; i++) {
@@ -393,21 +397,27 @@ function paint(T) {
     const c = new THREE.Color(pieceColor(k)).lerp(COL.latex, 0.2);
     return anySel && !S.selPieces.has(P.id) ? c.lerp(COL.ghost, 0.65) : c;
   }) : null;
-  const badDim = COL.bad.clone().lerp(COL.ghost, 0.65);
-  for (let i = 0; i < latexTri.n; i++) {
+  const badDim = COL.bad.clone().lerp(COL.ghost, 0.65), out = outMesh.geometry.attributes.color.array;
+  for (let i = 0; i < outTri.n; i++) {
     const k = T.pieceOf ? T.pieceOf[i] : -1;
     const faded = pc && anySel && k >= 0 && !S.selPieces.has(T.pieces[k].id);
     const col = show && T.badTri[i] ? (faded ? badDim : COL.bad) : pc && k >= 0 ? pc[k] : base;
-    colors[i * 9] = colors[i * 9 + 3] = colors[i * 9 + 6] = col.r;
-    colors[i * 9 + 1] = colors[i * 9 + 4] = colors[i * 9 + 7] = col.g;
-    colors[i * 9 + 2] = colors[i * 9 + 5] = colors[i * 9 + 8] = col.b;
+    out[i * 9] = out[i * 9 + 3] = out[i * 9 + 6] = col.r;
+    out[i * 9 + 1] = out[i * 9 + 4] = out[i * 9 + 7] = col.g;
+    out[i * 9 + 2] = out[i * 9 + 5] = out[i * 9 + 8] = col.b;
   }
-  latexMesh.geometry.attributes.color.needsUpdate = true;
+  outMesh.geometry.attributes.color.needsUpdate = true;
+  if (outMesh !== latexMesh) paintPlain(latexMesh, base); // the original, under its skin
+}
+function paintPlain(m, col) {
+  const c = m.geometry.attributes.color.array;
+  for (let i = 0; i < c.length; i += 3) { c[i] = col.r; c[i + 1] = col.g; c[i + 2] = col.b; }
+  m.geometry.attributes.color.needsUpdate = true;
 }
 function meter(T) {
   drawLabels(T); autosaveSoon();
   const bad = T.bad, badBy = T.badBy;
-  const pct = S.cuts.length ? (100 * bad / latexTri.total) : null;
+  const pct = S.cuts.length ? (100 * bad / outTri.total) : null;
   const m = $("#meter");
   $("#overPct").textContent = pct === null ? "–" : pct.toFixed(1) + "%";
   $("#overBar").style.width = pct === null ? "0" : Math.min(100, pct * 4) + "%";
@@ -543,7 +553,7 @@ function slicePlans(T) {
   // upright: square to the main seam, or along it when turned 90°
   const a = sliceDeg() * Math.PI / 180;
   const n = level ? new V3(0, 0, 1) : T.frame.ex.clone().multiplyScalar(Math.cos(a)).addScaledVector(T.frame.ey, Math.sin(a)).normalize();
-  const pos = latexPos(); let zi = 2;
+  const pos = outPos(); let zi = 2;
   for (let i = 5; i < pos.length; i += 3) if (pos[i] > pos[zi]) zi = i;
   const top = new V3(pos[zi - 2], pos[zi - 1], pos[zi]);
   // channel heights, placed as the engine places them
@@ -586,10 +596,10 @@ function slicePlans(T) {
 const planJSON = (pl) => pl && { point: pl.point.toArray(), normal: pl.normal.toArray(), alt: pl.alt ? pl.alt.toArray() : null, why: pl.why };
 // the line a plane draws across the latex, as flat segment pairs
 const sectionCache = new Map();
-function latexSection(n, d) {
-  const key = `${latexMesh.uuid}|${d.toFixed(3)}|${n.x.toFixed(5)},${n.y.toFixed(5)},${n.z.toFixed(5)}`;
+function latexSection(n, d, mesh = outMesh) {
+  const key = `${mesh.uuid}|${d.toFixed(3)}|${n.x.toFixed(5)},${n.y.toFixed(5)},${n.z.toFixed(5)}`;
   if (sectionCache.has(key)) return sectionCache.get(key);
-  const pos = latexPos(), out = [];
+  const pos = mesh.geometry.attributes.position.array, out = [];
   const sd = (i) => n.x * pos[i] + n.y * pos[i + 1] + n.z * pos[i + 2] - d;
   for (let i = 0; i < pos.length; i += 9) {
     const s = [sd(i), sd(i + 3), sd(i + 6)];
@@ -916,7 +926,7 @@ function sliceCtx(first) {
   const num = (v, d) => (Number.isFinite(+v) && v !== "" ? +v : d);
   return {
     saved: { cuts: S.cuts, joins: S.joins, pulls: S.pulls },
-    tri: latexTri, verts: latexPos(), opts: opts(), tol: tol(), first,
+    tri: outTri, verts: outPos(), opts: opts(), tol: tol(), first,
     centre: new V3(...S.scan.center),
     minFrac: clamp(num(S.settings.min_piece_pct, 7), 1, 45) / 100,
     maxPieces: Math.round(clamp(num(S.settings.auto_max_pieces, 6), 2, 16)),
@@ -944,11 +954,11 @@ function applySlice(r, beforePct) {
   S.active = null; S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
   renderCuts(); refresh();
   $$("#sliceAlts button").forEach((b) => b.classList.toggle("on", b._r === r));
-  toast(`${r.pieces} pieces: ${sliceHow(r)}. Overhang ${beforePct != null ? slicePct(beforePct) + " → " : ""}${slicePct(100 * S.T.bad / latexTri.total)}, smallest piece ${Math.round(100 * r.minShare)}% of the shell.`, true);
+  toast(`${r.pieces} pieces: ${sliceHow(r)}. Overhang ${beforePct != null ? slicePct(beforePct) + " → " : ""}${slicePct(100 * S.T.bad / outTri.total)}, smallest piece ${Math.round(100 * r.minShare)}% of the shell.`, true);
 }
 $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
   if (!S.T || !latexTri) throw new Error("Load a scan first.");
-  const beforePct = S.cuts.length ? 100 * S.T.bad / latexTri.total : null;
+  const beforePct = S.cuts.length ? 100 * S.T.bad / outTri.total : null;
   let first = S.cuts[0] ? { ...S.cuts[0], parent: null } : null;
   if (!first) {
     const sg = await api("/api/suggest", { max_tilt: S.settings.max_tilt_deg });
@@ -1008,7 +1018,7 @@ async function optimize(id, fields) {
   const c = cutById(id); if (!c) return;
   const i = cutIndex(id);
   mark(null);
-  const total = latexTri.total;
+  const total = outTri.total;
   const before = compute();
   const was = { az: c.az, tilt: c.tilt, pos: c.pos };
   optRun = { cancel: false };
@@ -1036,7 +1046,7 @@ async function optimize(id, fields) {
     `Cut ${i + 1} already had its best ${what}.`, true);
 }
 async function lineSearch(c, f, say) {
-  const total = latexTri.total;
+  const total = outTri.total;
   const tm = Math.min(tiltMax(c), +S.settings.max_tilt_deg || 45);
   const spec = f === "az" ? { lo: 0, hi: 180 - 7.5, step: 7.5, min: 0.5, span: 90, wrap: true } :
     f === "tilt" ? { lo: -tm, hi: tm, step: 5, min: 0.5, span: 2 * tm } : { lo: 0.04, hi: 0.96, step: 0.04, min: 0.004, span: 1 };
@@ -1150,7 +1160,7 @@ function mirrorPlane(way) {
   const cands = [new V3(1, 0, 0), new V3(0, 1, 0), S.T.frame.ex.clone(), S.T.frame.ey.clone()];
   let m = cands[0], bd = -1;
   for (const n of cands) { const d = Math.abs(n.dot(want)); if (d > bd + 1e-6) { bd = d; m = n; } }
-  const pos = latexPos(); let lo = Infinity, hi = -Infinity;
+  const pos = outPos(); let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < pos.length; i += 3) { const t = pos[i] * m.x + pos[i + 1] * m.y + pos[i + 2] * m.z; lo = Math.min(lo, t); hi = Math.max(hi, t); }
   return { m: m.normalize(), mid: (lo + hi) / 2 };
 }
@@ -1166,13 +1176,13 @@ function mirrorCuts(ids, way) {
   for (const id of order) {
     const c = cutById(id); if (!c) continue;
     const i = cutIndex(id);
-    const Ti = evaluate(S.cuts, latexTri, latexPos(), opts(), i + 1);
+    const Ti = evaluate(S.cuts, outTri, outPos(), opts(), i + 1);
     const inf = Ti.info[i]; if (!inf || !inf.valid) continue;
     const n2 = canonical(reflN(inf.n)), p2 = reflP(inf.point), d2 = n2.dot(p2);
     let parent = null;
     if (c.parent != null) {
       // the pieces it splits, at the time it splits them, mirrored
-      const before = evaluate(S.cuts, latexTri, latexPos(), opts(), i);
+      const before = evaluate(S.cuts, outTri, outPos(), opts(), i);
       const got = new Set();
       for (const tid of inf.targets) {
         const L = before.cells.find((x) => x.id === tid); if (!L) continue;
@@ -1319,7 +1329,7 @@ function pickAt(e, kind) {
     return hit ? { kind: "seg", key: hit.object.userData.seg } : null;
   }
   if (!$("#tPieces").checked) return null;
-  const onModel = latexMesh && S.T && S.T.pieceOf ? ray.intersectObject(latexMesh, false)[0] : null;
+  const onModel = outMesh && S.T && S.T.pieceOf ? ray.intersectObject(outMesh, false)[0] : null;
   if (onModel && onModel.faceIndex != null) {
     const k = S.T.pieceOf[onModel.faceIndex];
     if (k >= 0 && S.T.pieces[k]) return { kind: "piece", key: S.T.pieces[k].id };
@@ -1657,11 +1667,13 @@ function saveSettings() {
 // a number field's own label, min and max say what it may be
 function badNumber(el) {
   if (el.type !== "number") return null;
-  const v = el.value.trim() === "" ? NaN : +el.value, lo = el.min === "" ? -Infinity : +el.min, hi = el.max === "" ? Infinity : +el.max;
+  // el.value is in mm whatever unit is shown, and so are the limits kept in _mm; el.min and el.max are as shown
+  const end = (k, d) => { const x = el._mm ? el._mm[k] : el[k]; return x == null || x === "" ? d : +x; };
+  const v = el.value.trim() === "" ? NaN : +el.value, lo = end("min", -Infinity), hi = end("max", Infinity);
   const whole = el.step === "1";
   if (Number.isFinite(v) && v >= lo && v <= hi && (!whole || Number.isInteger(v))) return null;
   const name = (el.closest("label")?.childNodes[0]?.textContent || el.id).trim();
-  return `${name} must be ${whole ? "a whole number " : ""}from ${lo} to ${hi}.`;
+  return `${name} must be ${whole ? "a whole number " : ""}from ${el.min === "" ? lo : el.min} to ${el.max === "" ? hi : el.max}.`;
 }
 function fillSettings() {
   SET_FIELDS.forEach((el) => {
@@ -1759,12 +1771,12 @@ function estimate() {
   let bx, by, bz;
   const hug = contourStyle();
   if (hug) {
-    const t = (+S.settings.contour_mm || 4) + (+S.settings.strip_w_mm || 0), [x, y, z] = S.scan.dims;
+    const t = (+S.settings.contour_mm || 4) + (+S.settings.strip_w_mm || 0), [x, y, z] = S.scan.skin?.dims || S.scan.dims;
     bx = x + 2 * t; by = y + 2 * t; bz = z + (+S.settings.contour_mm || 4) + (+S.settings.pour_extend_mm || 0);
   } else if (S.T) { bx = S.T.boxHi[0] - S.T.boxLo[0]; by = S.T.boxHi[1] - S.T.boxLo[1]; bz = S.T.boxHi[2] - S.T.boxLo[2]; }
   else {
     const w = +S.settings.wall_mm || 6.35, pour = +S.settings.pour_extend_mm || 0;
-    const [x, y, z] = S.scan.dims; bx = x + 2 * w; by = y + 2 * w; bz = z + w + pour;
+    const [x, y, z] = S.scan.skin?.dims || S.scan.dims; bx = x + 2 * w; by = y + 2 * w; bz = z + w + pour;
   }
   const fits = fitsVol([bx, by, bz], printerVol());
   const n = S.T ? S.T.pieces.length : 2;
@@ -1915,6 +1927,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   groups.latex.add(latexMesh);
   latexTri = prepTriangles(g);
   latexBins = binFaces(latexTri);
+  await skinLoad();
   maskNewMesh(info);
   pullCache = {};
   grid.position.set(0, 0, 0);
@@ -3152,6 +3165,115 @@ $("#saveModel").onclick = () => withBusy(baseH() ? "Adding the base and saving" 
 $("#showModel").onclick = () => api("/api/show_model", {}).catch((e) => toast(e.message));
 baseLabels();
 
+// ------------------------------------------------------------ what the model is
+// A scan of the finished skin (the shell is carved to it), or the original with
+// a skin still to be brushed on: then the engine works out the outside of that
+// skin, and everything about the shell uses it (outMesh).
+const SKIN_COL = "#7fb0dc", BRIDGE_COL = "#ff9d3b";
+var skinLook = null; // var: the render loop runs before this line. { ghost, gaps }: the see-through skin over the original, and where it closes a gap
+const skinIs = () => S.scan?.skin?.model === "original";
+const skinMM = () => (skinIs() ? S.scan.skin.thickness_mm + S.scan.skin.clearance_mm : 0);
+function skinClear() {
+  dispose(groups.skin); groups.skin.clear(); skinLook = null;
+  outMesh = latexMesh; outTri = latexTri; outBins = latexBins;
+}
+async function skinLoad() {
+  skinClear(); skinFill();
+  const k = S.scan.skin;
+  if (!skinIs() || !k.url) return;
+  const scan = S.scan, g = await loadSTL(k.url), b = k.bridge_url ? await loadSTL(k.bridge_url) : null;
+  if (S.scan !== scan || S.scan.skin !== k) return; // another scan opened meanwhile
+  g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
+  outMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
+  outTri = prepTriangles(g); outBins = binFaces(outTri);
+  const ghost = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: SKIN_COL, transparent: true, opacity: 0.34, roughness: 0.6, depthWrite: false }));
+  ghost.renderOrder = 2;
+  const gaps = b && new THREE.Mesh(b, new THREE.MeshStandardMaterial({ color: BRIDGE_COL, transparent: true, opacity: 0.85, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  if (gaps) gaps.renderOrder = 3;
+  skinLook = { ghost, gaps };
+  groups.skin.add(outMesh, ghost); if (gaps) groups.skin.add(gaps);
+}
+// every frame, like the scene list: solid where the shell is the subject (Cuts, Insert, Settings, the built
+// shell), see-through over the original on the Scan and Mold tabs, away while the model itself is worked on
+function skinVis() {
+  if (!latexMesh) return;
+  const has = !!skinLook, tab = curTab();
+  const work = insViewOn() || KEEP?.on || groups.latex.scale.x !== 1 || groups.latex.scale.y !== 1 || groups.latex.scale.z !== 1 || splitApart?.children.length;
+  const on = has && $("#tSkin").checked && !work && (S.step === "cut" ? tab !== "mask" : S.step === "done" && S.show === "latex");
+  const solid = on && (S.step === "done" || !["scan", "mold"].includes(tab));
+  latexMesh.layers.mask = solid ? 2 : 1; // out of the camera's sight, whatever else turns it on
+  if (!has) return;
+  groups.skin.visible = on;
+  outMesh.visible = solid; skinLook.ghost.visible = !solid;
+  if (skinLook.gaps) skinLook.gaps.visible = !solid;
+}
+$("#tSkin").onchange = () => {};
+function skinPlaces(k) { // where it closes a gap
+  const list = k.bridges || [], most = 6;
+  if (!list.length) return '<div class="ok">The skin closes no gaps.</div>';
+  const row = (p, i) => `<button type="button" class="gap-row" data-bridge="${i}"><i class="sw" aria-hidden="true"></i><span>${p.hollow_mm3 != null ? `Hollow closed over, ${p.hollow_mm3 >= 1000 ? `${f1(p.hollow_mm3 / 1000)} cm³` : `${p.hollow_mm3} mm³`}` :
+    `Gap up to ${p.gap_mm[1]} mm wide, ${p.size_mm} mm long`}</span><span class="mono faint">${Math.round(p.at[2])} mm up</span></button>`;
+  return `<div class="row-label">The skin fills ${advPlural(list.length, "gap")}</div>${list.slice(0, most).map(row).join("")}` +
+    (list.length > most ? `<div class="faint small">and ${list.length - most} smaller</div>` : "");
+}
+function skinFill() {
+  const k = S.scan?.skin; if (!k) return;
+  const orig = skinIs(), sum = $("#skinSum");
+  $$("#skinModel button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.model === k.model)));
+  $("#skinBody").hidden = !orig;
+  sum.textContent = orig ? `original · ${k.thickness_mm} mm skin` : "finished skin";
+  $("#tSkinRow").hidden = !orig;
+  if (!orig) return;
+  $("#skinMat").innerHTML = k.materials.map((m) => `<button type="button" data-mat="${m.id}" aria-pressed="${m.id === k.material}">${maskEsc(m.name.replace(/^Brushed (.)/, (_, c) => c.toUpperCase()))}</button>`).join("");
+  $("#skin_t_mm").value = k.thickness_mm; $("#skin_c_mm").value = k.clearance_mm;
+  $("#skinTotal").textContent = `${+(k.thickness_mm + k.clearance_mm).toFixed(2)} mm`;
+  $("#skinGaps").innerHTML = k.error ? `<div class="bad">${maskEsc(k.error)}</div>` : skinPlaces(k);
+}
+function skinOpen() {
+  const d = $('details[data-pnl="skin"]'); d.open = true;
+  setTimeout(() => d.scrollIntoView({ block: "start" }), 60);
+}
+// change what the model is, or its skin; the cuts stay where they are
+function skinSet(v) {
+  const k = S.scan.skin;
+  const want = { model: k.model, material: k.material, thickness_mm: k.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default, ...v };
+  if (want.model === "original" && want.thickness_mm == null) {
+    const m = k.materials.find((x) => x.id === k.suggest) || k.materials[0];
+    want.material = m.id; want.thickness_mm = m.thickness_mm;
+  }
+  return withBusy(want.model === "original" ? "Working out the skin" : "Going back to the scan itself", async () => {
+    let r;
+    try { r = await api("/api/prep", { op: "skin", value: want }); } catch (e) { skinFill(); throw e; }
+    const planes = new Map(S.cuts.map((c, i) => [c.id, S.T?.info[i]?.valid ? S.T.info[i].d : null]));
+    S.scan.skin = r.skin;
+    await skinLoad();
+    pullCache = {};
+    if (S.cuts.length) refit(planes);
+    renderCuts(); refresh(); updatePour(); renderOutliner(); scanMarked();
+    if (ADV.r) advReset();
+  });
+}
+$$("#skinModel button").forEach((b) => b.onclick = () => { if (S.scan && b.dataset.model !== S.scan.skin.model) skinSet({ model: b.dataset.model }); });
+$("#skinMat").addEventListener("click", (e) => {
+  const m = S.scan?.skin.materials.find((x) => x.id === e.target.closest("[data-mat]")?.dataset.mat);
+  if (m && (m.id !== S.scan.skin.material || m.thickness_mm !== S.scan.skin.thickness_mm)) skinSet({ material: m.id, thickness_mm: m.thickness_mm });
+});
+[["skin_t_mm", "thickness_mm"], ["skin_c_mm", "clearance_mm"]].forEach(([id, key]) => $("#" + id).addEventListener("change", (e) => {
+  const bad = badNumber(e.target);
+  if (bad) { toast(bad); skinFill(); return; }
+  if (+e.target.value !== S.scan.skin[key]) skinSet({ [key]: +e.target.value });
+}));
+$("#skinGaps").addEventListener("click", (e) => { // look at the gap
+  const p = S.scan?.skin.bridges?.[+e.target.closest("[data-bridge]")?.dataset.bridge]; if (!p) return;
+  const at = new V3(...p.at), way = at.clone().sub(center()); way.z = 0;
+  if (way.lengthSq() < 4) way.copy(camera.position).sub(orbit.target).setZ(0);
+  orbit.target.copy(at);
+  camera.position.copy(at).addScaledVector(way.normalize().setZ(0.35).normalize(), Math.max(60, size() * 0.9)); orbit.update();
+});
+const skinBuilt = (res) => (res.skin ? `
+    <dt>Built around</dt><dd>the original with a ${res.skin.thickness_mm} mm skin and ${res.skin.clearance_mm} mm clearance</dd>
+    <dt>Check the fit</dt><dd>a brushed skin varies in thickness: try the test slice first</dd>` : "");
+
 // ------------------------------------------------------------ mold advisor
 // The engine measures the model and ranks the ways to mold it; this shows them.
 var ADV = { opt: null, r: null, open: new Set(), seq: 0 }; // var: showScan may run before this line
@@ -3168,7 +3290,7 @@ const ADV_FACTS = {
   thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"],
 };
 const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
-const ADV_LINKS = { cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
+const ADV_LINKS = { skin: "Design from the original", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
 const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
 function advSource(id, text) {
   const s = ADV.r.sources[id];
@@ -3283,6 +3405,12 @@ $("#advOut").addEventListener("click", (e) => {
   if (row) { resEdit(row); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
   if (to === "cuts") { showTab("cuts"); return; }
+  if (to === "skin") {
+    const x = ADV.r.methods.find((m) => m.links.includes("skin") && e.target.closest(`[data-adv="${m.id}"]`));
+    showTab("scan"); skinOpen();
+    skinSet({ model: "original", material: x.id, thickness_mm: x.amount.thickness_mm });
+    return;
+  }
   showTab("scan");
   const d = $(`details[data-pnl="${{ seam: "seam", webs: "webs", vents: "spout" }[to]}"]`);
   d.open = true;
@@ -3548,7 +3676,7 @@ function go(step) {
     const op = m.userData.op ?? 1, o = see ? Math.min(op, 0.32) : op;
     m.material.transparent = o < 1; m.material.opacity = o; m.material.depthWrite = o >= 1; m.material.needsUpdate = true;
   });
-  if (latexMesh) { latexMesh.material.transparent = step === "done"; latexMesh.material.opacity = step === "done" ? 0.9 : 1; latexMesh.material.depthWrite = true; latexMesh.material.needsUpdate = true; }
+  for (const m of new Set([latexMesh, outMesh])) if (m) { m.material.transparent = step === "done"; m.material.opacity = step === "done" ? 0.9 : 1; m.material.depthWrite = true; m.material.needsUpdate = true; }
   applyInsView();
   maskVis();
   if (offPlates && step === "cut") viewFrom("fit");
@@ -3780,7 +3908,7 @@ async function showBuild(res) {
   const only = !!res.slices_only;
   $("#doneTools [data-show=shell]").hidden = only;
   $("#doneTools [data-show=plates]").hidden = !(res.plates || []).length;
-  $("#doneTools [data-show=latex]").textContent = only ? "On the latex" : "With latex";
+  $("#doneTools [data-show=latex]").textContent = res.skin ? (only ? "On the skin" : "With skin") : only ? "On the latex" : "With latex";
   $("#openBambu").hidden = only; $("#buildNow").hidden = !only; $("#sendShell").hidden = only;
   $("#shellNext").hidden = !only;
   $("#doneTitle").textContent = only ? `Test slices cut in ${res.seconds} s` : `Shell built in ${res.seconds} s`;
@@ -3794,7 +3922,7 @@ async function showBuild(res) {
     $("#doneKv").innerHTML = `
     <dt>Shell box</dt><dd>${d.join(" × ")} mm</dd>
     <dt>Fits your plate</dt><dd style="color:${res.fits_plate ? "var(--ok)" : "#f08a70"}">${res.fits_plate ? "yes" : "no"}</dd>
-    <dt>Slices</dt><dd>${S.settings.test_slice_style === "VERTICAL" ? "upright, across the seam" : "level"}</dd>`;
+    <dt>Slices</dt><dd>${S.settings.test_slice_style === "VERTICAL" ? "upright, across the seam" : "level"}</dd>` + skinBuilt(res);
     $("#doneOrder").innerHTML = "";
     showFolder(res.folder);
     return;
@@ -3811,7 +3939,7 @@ async function showBuild(res) {
       ? `${res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}`).join(", ")}. Too thin for pegs: glue the parts together.`
       : res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}, ${s.pegs ? `${s.pegs} pegs` : "glue (too thin for pegs)"}`).join("; ")}${res.split_pieces.some((s) => s.nudged_mm)
       ? ` ${res.split_pieces.filter((s) => s.nudged_mm).map((s) => `${s.piece.replace("SHELL_", "Piece ")}'s cut was moved ${Math.abs(s.nudged_mm)} mm so every part came out closed.`).join(" ")}` : ""}</dd>` : "") + `
-    <dt>Pour collar</dt><dd>${+S.settings.pour_extend_mm ? S.settings.pour_extend_mm + " mm" : "off"}</dd>` + (res.bits_joined || res.bits_own_piece ? `
+    <dt>Pour collar</dt><dd>${+S.settings.pour_extend_mm ? S.settings.pour_extend_mm + " mm" : "off"}</dd>` + skinBuilt(res) + (res.bits_joined || res.bits_own_piece ? `
     <dt>Stray bits</dt><dd>${[res.bits_joined ? `${res.bits_joined} joined onto the piece beside ${res.bits_joined === 1 ? "it" : "them"}` : "", res.bits_own_piece ? `${res.bits_own_piece} big enough to be ${res.bits_own_piece === 1 ? "a piece of its own" : "pieces of their own"}` : ""].filter(Boolean).join(", ")}</dd>` : "") + (res.insert ? `
     <dt>Thinnest concrete</dt><dd style="color:${res.insert.thinnest_mm >= (S.insert.least || 20) ? "var(--ok)" : "#f08a70"}">${res.insert.thinnest_mm} mm</dd>
     <dt>Silicone to mix</dt><dd>about ${res.insert.silicone_l} L</dd>
@@ -4112,7 +4240,7 @@ async function showKept(info) {
   return true;
 }
 function showBlank() { // a new tab: the Load scan screen
-  S.scan = null; S.build = null; S.T = null; groups.pieces.clear(); groups.slices.clear(); groups.latex.clear(); latexMesh = null;
+  S.scan = null; S.build = null; S.T = null; groups.pieces.clear(); groups.slices.clear(); groups.latex.clear(); latexMesh = null; skinClear();
   $("#fileName").textContent = ""; $("#fileMeta").textContent = "Open a scan in this tab"; $("#fileMeta").classList.remove("bad");
   go("load");
 }
@@ -5127,7 +5255,7 @@ function insSlotRoom(T, bc, spot, R, theta) {
   let least = Infinity;
   for (let k = 0; k <= 8; k++) {
     const t = a - theta / 2 + theta * k / 8, x = bc[0] + R * Math.cos(t), y = bc[1] + R * Math.sin(t);
-    for (const dz of [5, 9.5]) least = Math.min(least, -latexDistance(frameToWorld(T, x, y, z0 + dz)).d - holeR);
+    for (const dz of [5, 9.5]) least = Math.min(least, -latexDistance(frameToWorld(T, x, y, z0 + dz)).d - skinMM() - holeR);
   }
   return least;
 }
@@ -5135,7 +5263,7 @@ function insSlotRoom(T, bc, spot, R, theta) {
 // between it and the latex. Worked out once per shell box and peg size.
 let pegCache = null;
 function insPegsClear(T) {
-  const [x0, y0] = T.boxLo, [x1, y1] = T.boxHi, key = [x0, y0, x1, y1, T.boxLo[2], INS.foot_r].map((v) => v.toFixed(2)).join(",");
+  const [x0, y0] = T.boxLo, [x1, y1] = T.boxHi, key = [x0, y0, x1, y1, T.boxLo[2], INS.foot_r, skinMM()].map((v) => v.toFixed(2)).join(",");
   if (pegCache && pegCache.key === key && pegCache.tri === latexTri) return pegCache.L;
   const def = insPegs(x0, y0, x1, y1), bc = [(x0 + x1) / 2, (y0 + y1) / 2];
   const L = { ...def, Rs: [def.R, def.R, def.R, def.R], rooms: def.spots.map((sp) => insSlotRoom(T, bc, sp, def.R, def.theta)), moved: [], shifted: false };
@@ -5270,7 +5398,7 @@ const insValid = (s) => Math.min(s.w, insD(s)) - 2 * s.wall >= 10 && s.h - s.wal
 // the spot in the opening farthest from its edge, so the insert has the most room there
 function insCentreOnOpening(T) {
   const L = insLayout(S.insert, T);
-  const seg = latexSection(T.frame.ez.clone(), L.z0 + 3), n = seg.length / 6;
+  const seg = latexSection(T.frame.ez.clone(), L.z0 + 3, latexMesh), n = seg.length / 6;
   if (!n) { const w = frameToWorld(T, L.bc[0], L.bc[1], 0); S.insert.cx = +w.x.toFixed(2); S.insert.cy = +w.y.toFixed(2); return null; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < seg.length; i += 3) { x0 = Math.min(x0, seg[i]); x1 = Math.max(x1, seg[i]); y0 = Math.min(y0, seg[i + 1]); y1 = Math.max(y1, seg[i + 1]); }
@@ -5922,6 +6050,7 @@ var HID = new Set();
 var OL = { open: new Set(["shell", "split", "insert", "cut-scan", "cut-guides"]), closed: new Set(), sel: null };
 function applyHidden() {
   if (!HID) return;
+  skinVis();
   if (HID.has("latex") && S.step === "cut") groups.latex.visible = false;
   for (const g of [groups.pieces, groups.slices]) g.children.forEach((m) => { m.visible = !HID.has(m.userData.name); });
   groups.plates.children.forEach((pl) => pl.children.forEach((m) => { if (m.userData.name) m.visible = !HID.has(m.userData.name); }));
@@ -5929,6 +6058,7 @@ function applyHidden() {
 // the cut step's rows stand for the Show menu's switches, so the two always agree
 const CUT_ROWS = [
   { id: "latex", name: "Latex scan", kind: "scan" },
+  { id: "tSkin", name: "Planned skin", kind: "scan", box: true },
   { id: "tPlanes", name: "Cut planes", kind: "cut", box: true },
   { id: "tPieces", name: "Piece colors", kind: "piece", box: true },
   { id: "tPour", name: "Pour collar", kind: "pour", box: true },
@@ -5973,9 +6103,9 @@ function builtTree() {
   return tree;
 }
 function cutTree() {
-  const rows = CUT_ROWS.filter((r) => r.id !== "tSeam" || SEAM.cards.length).map((r) => ({ ...r }));
+  const rows = CUT_ROWS.filter((r) => (r.id !== "tSeam" || SEAM.cards.length) && r.id !== "tSkin").map((r) => ({ ...r })), sk = outMesh !== latexMesh ? [CUT_ROWS.find((r) => r.id === "tSkin")] : [];
   return [
-    { id: "cut-scan", name: "Scan", folder: true, kids: [{ ...rows[0], name: S.scan?.file || S.scan?.name || "Latex scan" }] },
+    { id: "cut-scan", name: "Scan", folder: true, kids: [{ ...rows[0], name: S.scan?.file || S.scan?.name || "Latex scan" }, ...sk] },
     { id: "cut-guides", name: "Guides", folder: true, kids: rows.slice(1) },
   ];
 }

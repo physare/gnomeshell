@@ -29,6 +29,7 @@ NAME = "SKIN"
 GRID_FINE, GRID_SPAN = 0.35, 500.0  # the finest grid (mm), and how many steps along the longest side
 BRIDGE_RAYS = 60000
 BRIDGE_MIN_MM2, BRIDGE_MIN_D2 = 20.0, 4.0  # judgment: spots smaller than this, or than 4 times the skin squared (a pore, the bottom of a crease), aren't listed
+HOLLOW_MIN_MM3 = 100.0  # judgment: and so are smaller hollows
 
 
 def check(v):
@@ -210,7 +211,8 @@ def find_bridges(original, skin_obj, d, hollows=()):
                         "size_mm": round(float(np.ptp(m, axis=0).max()), 1)})
             kept = np.vstack([kept, m])
     for mid, v in hollows:
-        out.append({"at": [round(float(x), 1) for x in mid], "hollow_mm3": round(v)})
+        if v >= HOLLOW_MIN_MM3:
+            out.append({"at": [round(float(x), 1) for x in mid], "hollow_mm3": round(v)})
     out.sort(key=lambda p: -(p.get("area_mm2") or p["hollow_mm3"] ** (2 / 3)))
     sco, stris = ms._world_tris(skin_obj)
     over = np.zeros(len(stris), bool)
@@ -220,5 +222,5 @@ def find_bridges(original, skin_obj, d, hollows=()):
         for i, p in enumerate(kept):
             kd.insert(p, i)
         kd.balance()
-        over[:] = [kd.find(p)[2] <= d * 1.03 for p in sco[stris].mean(axis=1)]
+        over[:] = [kd.find(p)[2] <= d * 1.15 for p in sco[stris].mean(axis=1)]
     return out, over

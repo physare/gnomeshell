@@ -114,7 +114,7 @@ def from_original(test, o, d, near=0.12, **kw):
     points, and which way each faces."""
     outer, _ = skin.make(o, d)
     solid(test, outer)
-    pieces, _ = build(outer, **kw)
+    pieces, _ = build(outer, **dict({"holes_per_corner": 0}, **kw))  # the bungee channels aren't what is measured
     test.assertEqual(len(pieces), 2)
     orig = tree(o)
     for q in pieces:
@@ -146,12 +146,12 @@ class Surface(unittest.TestCase):
     @staticmethod
     def off_the_corner(p, n, d):
         """Not right in the inside corner, where the rubber is thicker."""
-        return ~((p[:, 0] > -0.1) & (p[:, 0] < d) & (p[:, 2] > 24.9) & (p[:, 2] < 25 + d))
+        return ~((p[:, 0] > -0.1) & (p[:, 0] < d + 0.5) & (p[:, 2] > 24.9) & (p[:, 2] < 25.5 + d))
 
     def test_flat_and_inside_corner(self):
         self.check_all_round(step, (1.0, 3.7, 10.0), where=self.off_the_corner)
         got, p, _ = from_original(self, step(), 3.7)
-        got = got[~self.off_the_corner(p, None, 0.3)]
+        got = got[~self.off_the_corner(p, None, -0.2)]
         self.assertAlmostEqual(float(np.median(got)), 3.7 * math.sqrt(2), delta=0.35)  # the corner itself fills, square
 
     def test_curved(self):

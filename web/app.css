@@ -745,3 +745,12 @@ body.no-panel .panel { display: none; }
   .mold-pane .fields label > input, .mold-pane .fields label > select, .res-form .two { width: 100%; }
 }
 @media (max-width: 620px) { .ptabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .res-row { grid-template-columns: minmax(0, 1fr); } .res-row .chip { justify-self: start; } }
+
+/* what the loaded model is, and the skin planned over an original */
+.skin-body { display: grid; gap: 8px; }
+.fields label > .help { margin-right: auto; }
+.skin-gaps { display: grid; gap: 4px; }
+.skin-gaps .bad { color: #f08a70; }
+.gap-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 8px; min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-align: left; font-size: 12.5px; }
+.gap-row:hover { border-color: var(--line-2); }
+.gap-row .sw { background: #ff9d3b; }
