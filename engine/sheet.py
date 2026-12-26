@@ -210,8 +210,8 @@ class _Sheet:
         if mo and mo["id"] == "printed":
             s = self.shell
             add("Mother mold", mo["example"], "Set by the slicer", f"{_n(s['pieces'], 'shell part')} on {_n(s['plates'], 'plate')}." if s and s["standing"]["state"] != "old" else None)
-            if s and s["standing"]["state"] != "old" and s.get("channels"):
-                add("Bungee cord", None, f"{_n(s['channels'], 'channel')}, {s['hole_d_mm']:g} mm", None)
+            if s and s["standing"]["state"] != "old" and (s.get("channels") or s.get("notches")):
+                add("Bungee cord", None, f"{_n(s['channels'], 'channel')}, {s['hole_d_mm']:g} mm" if s.get("channels") else f"{s['notches']} cord notch{'' if s['notches'] == 1 else 'es'}")
         elif mo:
             w, rm = mo["weight_kg"], self.mark((mo["facts"].get("density_g_cc") or {}).get("source"))
             if mo["id"] == "paste":  # a plastic: what is mixed is what is left

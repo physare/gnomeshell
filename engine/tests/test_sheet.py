@@ -129,6 +129,14 @@ class Plain(unittest.TestCase):
         self.assertTrue(any("insert mold" in q["text"] for q in s["steps"]))
         self.assertEqual(s["parts"]["extra"], ["Seam card 1", "Seam card 2"])
 
+    def test_cord_for_either_shell(self):
+        built = {"pieces": 2, "plates": 1, "parts": ["Shell 1", "Shell 2"], "file": "shell.3mf", "hole_d_mm": 6, "standing": {"state": "current", "text": None}}
+        for more, want in (({"channels": 16, "notches": 0}, "16 channels, 6 mm"), ({"channels": 0, "notches": 9}, "9 cord notches")):
+            d = sheets("latex", shell=dict(built, **more))[2]
+            self.assertEqual(item(d["sheets"][d["start"]], "Bungee cord")["amount"][0]["v"], want)
+        d = sheets("latex", shell=dict(built, channels=16, standing={"state": "old", "text": "Out of date."}))[2]
+        self.assertFalse([q for q in d["sheets"][d["start"]]["materials"] if q["what"] == "Bungee cord"])
+
     def test_record_has_the_result_forms_fields(self):
         r = sheets("latex")[2]["sheets"][0]["record"]
         self.assertEqual((r["outcomes"], r["failures"]), (list(results.OUTCOMES.values()), list(results.FAILURES.values())))

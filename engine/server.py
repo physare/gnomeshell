@@ -60,7 +60,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.21.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.22.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -982,7 +982,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     if not slices_only:
         _built_keep("shell", inputs, summary, [part_label(o.name) for o in pieces] + [part_label(o.name) for o in ms._pieces(tests=True)] +
                     (["Insert holder", "Insert mold"] if insert_info else []) + [part_label(p["name"]) for p in extras if p["name"].startswith("SEAM_CARD_")],
-                    channels=summary["channels"] if not contour else 0, hole_d_mm=settings["hole_d_mm"], insert=insert_info)
+                    channels=summary["channels"], notches=summary["notches"], hole_d_mm=settings["hole_d_mm"], insert=insert_info)
     progress("Done")
     return summary
 
