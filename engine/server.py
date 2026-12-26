@@ -874,8 +874,10 @@ def job_box(cuts, settings, frame=None, two=None):
     a corner lacks the room, so moving a cut can change the answer."""
     check_settings(settings)
     report = _measure_box(_latex(), cuts, settings, frame, two=two)
-    return {"grown_mm": report.get("box_grown_mm", 0), "tight": bool(report.get("corners_tight")),
-            "box": [round(float(v), 3) for v in report["box_frame"]] if two else None}
+    out = {"grown_mm": report.get("box_grown_mm", 0), "tight": bool(report.get("corners_tight"))}
+    if two:  # its edges make the box bigger on some sides only, so the whole box
+        out["box"] = [round(float(v), 3) for v in report["box_frame"]]
+    return out
 
 
 def job_insert_only(spec_in, cuts, settings, frame=None, two=None):
