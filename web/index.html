@@ -157,6 +157,13 @@
           <div class="modal-btns"><button type="button" class="btn" id="closeAskNo">Keep it open</button><button type="button" class="btn primary" id="closeAskYes">Close tab</button></div>
         </div>
       </div>
+      <div class="modal" id="resAsk" role="dialog" aria-modal="true" aria-labelledby="resAskTitle" hidden>
+        <div class="modal-card">
+          <div class="modal-title" id="resAskTitle">Delete this result?</div>
+          <p class="modal-text" id="resAskText"></p>
+          <div class="modal-btns"><button type="button" class="btn" id="resAskNo">Keep it</button><button type="button" class="btn primary" id="resAskYes">Delete result</button></div>
+        </div>
+      </div>
       <div class="modal" id="cutAsk" role="dialog" aria-modal="true" aria-labelledby="cutAskTitle" hidden>
         <div class="modal-card">
           <div class="modal-title" id="cutAskTitle"></div>
@@ -314,8 +321,8 @@
             <summary><span>Pour spout</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A round spout joined onto the model for pouring. Click Place by clicking, then click the model where it goes; it shows in green. The shell is left open where the spout comes out. Reset scan takes it off.">?</span></summary>
             <div class="group-body">
               <div class="fields">
-                <label for="spoutD">Diameter (mm)<input id="spoutD" type="number" step="1" min="3" max="100" value="20"></label>
-                <label for="spoutH">Height (mm)<input id="spoutH" type="number" step="1" min="2" max="200" value="30"></label>
+                <label for="spoutD">Diameter (mm)<input id="spoutD" type="number" step="1" min="5" max="100" value="20"></label>
+                <label for="spoutH">Height (mm)<input id="spoutH" type="number" step="1" min="5" max="200" value="30"></label>
               </div>
               <div class="seg" role="group" aria-label="Spout direction" id="spoutDir">
                 <button type="button" data-dir="up" class="on">Straight up</button>
@@ -404,6 +411,17 @@
                 <button type="button" class="btn" data-keepbox title="Set a box round the latex mold: everything outside it (a bench, a table, the floor) is cut away and the cut closed flat. Ctrl+Z puts it back. (K)">Keep box</button>
               </div>
               <p class="muted small" id="scanHealth"></p>
+              <div class="fill-row" id="fillRow" hidden>
+                <span title="What the mold holds: the model with its spouts and webs, at the density of normal concrete (about 2.3 kg per liter). A mix with light aggregate weighs less.">Concrete to fill: <b class="mono" id="fillVol"></b> <span class="muted" id="fillKg"></span></span>
+                <select id="volUnit" aria-label="Volume units" data-raw>
+                  <option value="l">liters</option>
+                  <option value="cm3">cm³</option>
+                  <option value="usgal">US gallons</option>
+                  <option value="qt">US quarts</option>
+                  <option value="in3">cubic inches</option>
+                  <option value="ft3">cubic feet</option>
+                </select>
+              </div>
             
             </div>
           </details>
@@ -417,6 +435,14 @@
             </div>
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
+            <div id="resProps" class="mold-pane"></div>
+            <h2 id="resHead">Results</h2>
+            <button type="button" class="btn slice-go" id="resNew">Record a result</button>
+            <form class="res-form" id="resForm" hidden novalidate></form>
+            <input class="res-find" id="resFind" type="text" placeholder="Search results" aria-label="Search results" autocomplete="off" hidden>
+            <div class="small muted" id="resCount" role="status"></div>
+            <div class="res-list" id="resList"></div>
+            <button type="button" class="btn sm" id="resMore" hidden>Show more</button>
             <details class="group" id="advLimits">
               <summary><span>Limits</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="These numbers are our judgment, not manufacturer data. Change them as your own molds show better. They are kept for every scan.">?</span></summary>
               <div class="group-body">
