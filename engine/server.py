@@ -44,6 +44,7 @@ import cleanup as scanclean  # noqa: E402
 import paint_mask  # noqa: E402
 import measure  # noqa: E402
 import advisor  # noqa: E402
+import results as moldlog  # noqa: E402
 import bambu  # noqa: E402
 import gnomework as gw  # noqa: E402
 import winfocus  # noqa: E402
@@ -1356,7 +1357,11 @@ def _scan_info(latex):
     co_, tris = ms._world_tris(latex)
     ms._write_stl(path, co_, tris)
     STATE["latex_rev"] = STATE.get("latex_rev", 0) + 1
+    # what it holds, spouts and webs included: the concrete it takes (only when it's closed)
+    volume = ms._tri_volume(co_, tris) if open_edges == 0 else None
     return {
+        "volume_mm3": None if volume is None else round(volume),
+        "concrete_kg": None if volume is None else round(advisor.cast_kg(volume, "concrete", advisor.load_data()), 3),
         "name": STATE["name"],
         "dims": [round(x, 1) for x in latex.dimensions],
         "triangles": len(latex.data.polygons),
@@ -1966,9 +1971,70 @@ def job_advise(inputs=None, peek=False):
         return {"methods": []}
     inp = advisor.check_inputs(data, inputs or kept.get("inputs"))
     m = kept["measures"] if same else measure.measure(latex, s, lim, progress)
+    out = advisor.advise(m, inp, data)
     if not peek:
-        _write_json(path, {"key": key, "measures": m, "inputs": inp})
-    return advisor.advise(m, inp, data)
+        _write_json(path, {"key": key, "measures": m, "inputs": inp, "given": moldlog.snapshot(out, data)})
+    try:
+        out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
+    except RuntimeError:  # the results can't be read; the Results panel says so
+        out["similar"] = []
+    return out
+
+
+# How real molds turned out, kept in Documents, "mold results.json"
+def _results():
+    return moldlog.Store(OUT_ROOT)
+
+
+def results_all():
+    """Every result, newest first, and the limit changes they call for."""
+    d, data = _results().read(), _advisor_data()
+    names = lambda g: {k: v["name"] for k, v in data[g].items()}  # noqa: E731
+    return {"results": sorted(d["results"], key=lambda r: r["created"], reverse=True),
+            "proposals": moldlog.proposals(d["results"], data, d.get("dismissed")), "changes": d.get("changes") or [],
+            "names": {"methods": names("materials"), "examples": {k: v["example"] for k, v in data["materials"].items()},
+                      "mothers": names("mothers"), "castings": names("castings"), "seams": moldlog.SEAMS, "outcomes": moldlog.OUTCOMES,
+                      "failures": moldlog.FAILURES},
+            "seams_for": {k: moldlog.SEAMS_FOR[moldlog.kind(k)] for k in data["materials"]}}
+
+
+def job_result_new(fields, scan, inputs=None):
+    """A new result for the open scan, with its measurements and the advice it
+    was last given (worked out now if it never was)."""
+    if scan != STATE["name"]:
+        raise RuntimeError("Another scan is open now. Go back to its tab, then save.")
+    data = _advisor_data()
+    moldlog.check(fields, data)  # say what's missing before measuring anything
+    if not job_advise(None, True)["methods"]:
+        job_advise(inputs)
+    kept = _read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}
+    given = kept.get("given") or moldlog.snapshot(advisor.advise(kept["measures"], kept["inputs"], data), data)
+    return _results().save(fields, data, {"scan": STATE["name"], "app": APP_VERSION, "measures": kept["measures"], "advice": given})
+
+
+def results_op(data, busy):
+    op = data.get("op")
+    if op == "save" and not data.get("id"):
+        rid = busy(job_result_new, data.get("fields") or {}, data.get("scan"), data.get("inputs"))["id"]
+        return dict(results_all(), saved=rid)
+    if op == "save":
+        _results().save(data.get("fields") or {}, _advisor_data(), rid=data["id"])
+        return dict(results_all(), saved=data["id"])
+    if op == "delete":
+        _results().delete(data.get("id"))
+        return results_all()
+    if op in ("accept", "dismiss"):
+        with moldlog.LOCK:  # the change must still be the one that was shown
+            p = next((p for p in results_all()["proposals"] if p["limit"] == data.get("limit") and p["to"] == data.get("to")), None)
+            if p is None:
+                raise RuntimeError("The results have changed since this was suggested. Look at the new suggestion.")
+            if op == "accept":
+                advisor_limits({"limits": {p["limit"]: p["to"]}})
+                _results().accepted(p)
+            else:
+                _results().dismiss(p)
+        return results_all()
+    raise RuntimeError("Unknown results request.")
 
 
 def _web_list(webs):
@@ -2565,6 +2631,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, load_settings())
         if p == "/api/advisor":
             return self._send(200, advisor_options())
+        if p == "/api/results":
+            try:
+                return self._send(200, results_all())
+            except RuntimeError as e:
+                return self._send(400, {"error": str(e)})
         if p == "/api/recent":
             return self._send(200, recent())
         if p.startswith("/api/preview/"):
@@ -2643,6 +2714,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_seam_preview, data.get("cards") or []))
             if p == "/api/advise":
                 return self._send(200, self._busy(job_advise, data.get("inputs"), bool(data.get("peek"))))
+            if p == "/api/results":
+                return self._send(200, results_op(data, self._busy))
             if p == "/api/advisor_limits":
                 return self._send(200, advisor_limits(data))
             if p == "/api/web_find":
