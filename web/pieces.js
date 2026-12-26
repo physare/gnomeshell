@@ -62,9 +62,9 @@ vec2 grainAt(){
   #elif GRAIN == 2
     return vec2(0.32 * fbm(p * 0.55) + 0.08 * n3(p * 3.0), 0.10 * fbm(p * 0.12) + 0.12 * smoothstep(0.78, 0.9, n3(p * 1.3)));
   #elif GRAIN == 3
-    vec2 g = q * 0.62; float f = fadeAt(max(fwidth(g.x), fwidth(g.y))); vec2 w = abs(fract(g) - 0.5);
+    vec2 g = q * 0.85 + 0.5 * vec2(fbm(p * 0.07), fbm(p.zxy * 0.07 + 5.0)); float f = fadeAt(max(fwidth(g.x), fwidth(g.y))); vec2 w = abs(fract(g) - 0.5);
     float weave = max(smoothstep(0.34, 0.12, w.x), smoothstep(0.34, 0.12, w.y));
-    return vec2(0.34 * weave * f + 0.5 * fbm(p * 0.16), (0.22 * (1.0 - weave)) * f + 0.12 * fbm(p * 0.1));
+    return vec2(0.16 * weave * f + 0.8 * fbm(p * 0.11), (0.16 * (1.0 - weave)) * f + 0.2 * fbm(p * 0.08));
   #elif GRAIN == 4
     return vec2(0.9 * fbm(vec3(q.x * 0.05, q.y * 0.32, p.z * 0.03)) + 0.12 * n3(p * 1.4), 0.22 * fbm(vec3(q.x * 0.06, q.y * 0.4, 1.0)));
   #elif GRAIN == 5
@@ -171,12 +171,15 @@ export class PiecesView {
     const p = mesh.geometry.attributes.position, d = new Float32Array(p.count * 3), v = new V3(), H = this.size;
     for (const o of opens) {
       const at = new V3(...o.point), out = new V3(...o.out).setZ(0).normalize(), n = new V3(-out.y, out.x, 0), wide = 0.1 * Math.min(H, (o.top - o.bottom) * 1.4), reach = 0.2 * H;
-      let deep = 1;
-      for (let i = 0; i < p.count; i += 7) { v.fromBufferAttribute(p, i).sub(at); if (Math.abs(v.dot(n)) < 0.05 * H && p.getZ(i) < o.top && p.getZ(i) > o.bottom) deep = Math.max(deep, -v.dot(out)); }
+      // how far in the front wall can move at each height: up to the wall behind it, or to where the cut ends
+      const N = 60, bins = Array.from({ length: N }, () => []), bin = (z) => Math.min(N - 1, Math.max(0, Math.floor((z - o.bottom) / Math.max(1, o.top - o.bottom) * N)));
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const z = v.z; if (z > o.top) continue; v.sub(at); if (Math.abs(v.dot(n)) < Math.max(3, 2 * o.wide)) bins[bin(z)].push(v.dot(out)); }
+      const wall = bins.map((q) => { q.sort((x, y) => y - x); if (!q.length) return null; let k = 1; while (k < q.length && q[k - 1] - q[k] < Math.max(4, o.skin * 1.6)) k++; return [q[0], Math.max(k < q.length ? q[k] : q.at(-1), o.deep)]; });
+      const near = wall.map((w, i) => { let f = null; for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 2); j++) if (wall[j]) f = f ? [Math.min(f[0], wall[j][0]), Math.max(f[1], wall[j][1])] : [...wall[j]]; return f; });
       for (let i = 0; i < p.count; i++) {
-        v.fromBufferAttribute(p, i); const z = v.z; v.sub(at); const c = v.dot(n), a = v.dot(out);
-        const up = z >= o.top ? 0 : Math.pow(Math.min(1, (o.top - z) / Math.max(1, o.top - o.bottom)), 0.6);
-        const w = wide * up * Math.exp(-((c / reach) ** 2)) * smooth(1 + a / (0.62 * deep)) * Math.min(1, Math.max(-1, c / (o.wide * 0.5)));
+        v.fromBufferAttribute(p, i); const z = v.z; v.sub(at); const c = v.dot(n), a = v.dot(out), w0 = z < o.top && near[bin(z)]; if (!w0) continue;
+        const up = Math.pow(Math.min(1, (o.top - z) / Math.max(1, o.top - o.bottom)), 0.6), from = w0[1] + 0.08 * Math.max(4, w0[0] - w0[1]);
+        const w = wide * up * Math.exp(-((c / reach) ** 2)) * smooth((a - from) / Math.max(4, (w0[0] - from) * 0.8)) * Math.min(1, Math.max(-1, c / (o.wide * 0.5)));
         d[i * 3] += n.x * w; d[i * 3 + 1] += n.y * w;
       }
     }
@@ -194,7 +197,7 @@ export class PiecesView {
       u.side = cut ? THREE.DoubleSide : THREE.FrontSide; u.shadowSide = cut ? THREE.DoubleSide : THREE.FrontSide;
       u.transmission = cut ? 0 : u.userData.clear;
       u.clippingPlanes = cut ? [x.plane = this.plane(m.position)] : null; u.clipShadows = cut;
-      u.emissive.copy(x.color); u.emissiveIntensity = this.picked === x.q.name ? 0.32 : 0;
+      u.emissive.copy(x.color); u.emissiveIntensity = this.picked?.includes(x.q.name) ? 0.32 : 0;
     }
     if (box.isEmpty()) box.set(new V3(-1, -1, 0), new V3(1, 1, 1));
     this.box = box;
@@ -342,17 +345,21 @@ export function initPieces(root, ctx) {
     cv.addEventListener("contextmenu", (e) => e.preventDefault());
   }
   function pick(name, scroll) {
-    view.picked = view.picked === name ? null : name; view.apply(); list();
+    const row = name && setOf(view.items.find((x) => x.q.name === name)).map((x) => x.q.name);
+    name = row ? row[0] : null;
+    view.picked = !name || view.picked?.[0] === name ? null : row; view.apply(); list();
     if (scroll && name) root.querySelector(`[data-row="${name}"]`)?.scrollIntoView({ block: "nearest" });
   }
   // a picture of a method at its best, for its build sheet: the pieces a little apart
   const matsOf = () => [...new Set(view.items.filter((x) => view.seen(x)).map((x) => x.q.material))].map((m) => ({ name: name(m), color: MATERIALS[m].color }));
   const name = (m) => (m === "cast" ? ctx.casting() : MATERIALS[m].name);
 
+  // the flange's parts, feet and clips are one row: they are used together
+  const setOf = (x) => (x.q.role === "flange" ? view.items.filter((q) => q.q.role === "flange") : [x]);
   function list() {
-    const items = view?.items || [];
-    $("#pvList").innerHTML = items.map((x) => `<div class="pv-row${x.on ? "" : " off"}${view.picked === x.q.name ? " sel" : ""}" role="listitem" data-row="${x.q.name}">
-      <button type="button" class="pv-name" data-pick="${x.q.name}" aria-pressed="${view.picked === x.q.name}"><i class="sw" style="background:#${x.color.getHexString()}" aria-hidden="true"></i><span><span>${esc(x.q.label)}</span><span class="faint small">${x.q.material === "original" ? "As loaded" : esc(name(x.q.material))}${x.q.approx ? '<span class="pv-approx">Approximate</span>' : ""}</span></span></button>
+    const items = (view?.items || []).filter((x) => setOf(x)[0] === x);
+    $("#pvList").innerHTML = items.map((x) => `<div class="pv-row${x.on ? "" : " off"}${view.picked?.includes(x.q.name) ? " sel" : ""}" role="listitem" data-row="${x.q.name}">
+      <button type="button" class="pv-name" data-pick="${x.q.name}" aria-pressed="${!!view.picked?.includes(x.q.name)}"><i class="sw" style="background:#${x.color.getHexString()}" aria-hidden="true"></i><span><span>${esc(setOf(x).length > 1 ? "Printed flange" : x.q.label)}</span><span class="faint small">${x.q.material === "original" ? "As loaded" : esc(name(x.q.material))}${setOf(x).length > 1 ? `, ${setOf(x).length} parts` : ""}${x.q.approx ? '<span class="pv-approx">Approximate</span>' : ""}</span></span></button>
       ${x.q.approx || x.q.about ? `<span class="help" tabindex="0" role="img" aria-label="Help" data-tip="${esc(x.q.approx || x.q.about)}">?</span>` : "<span></span>"}
       <button type="button" class="pv-only" data-only="${x.q.name}">Only</button>
       <button type="button" class="ol-eye" data-eye="${x.q.name}" aria-pressed="${x.on}" title="${x.on ? "Hide" : "Show"} ${esc(x.q.label)}" aria-label="${x.on ? "Hide" : "Show"} ${esc(x.q.label)}">${ctx.icon(x.on)}</button></div>`).join("");
@@ -440,12 +447,12 @@ export function initPieces(root, ctx) {
     const b = e.target.closest("button"); if (!b) return;
     const d = b.dataset, x = (n) => view.items.find((q) => q.q.name === n);
     if (d.pick) pick(d.pick);
-    else if (d.eye) { const q = x(d.eye); q.on = !q.on; if (q.on) { q.q.swap.forEach((n) => { if (x(n)) x(n).on = false; }); if (q.q.only === "apart" && view.s < 0.6) slide(0.7); } view.apply(); list(); }
-    else if (d.only) { view.items.forEach((q) => { q.on = q.q.name === d.only; }); if (x(d.only).q.only === "apart" && view.s < 0.6) slide(0.7); view.apply(); view.frame(); list(); }
+    else if (d.eye) { const q = x(d.eye), to = !q.on; setOf(q).forEach((i) => { i.on = to; }); if (q.on) { q.q.swap.forEach((n) => { if (x(n)) x(n).on = false; }); if (q.q.only === "apart" && view.s < 0.6) slide(0.7); } view.apply(); list(); }
+    else if (d.only) { view.items.forEach((q) => { q.on = setOf(x(d.only)).includes(q); }); if (x(d.only).q.only === "apart" && view.s < 0.6) slide(0.7); view.apply(); view.frame(); list(); }
     else if (b.id === "pvAll") { view.items.forEach((q) => { q.on = q.q.shown; }); view.apply(); view.frame(); list(); }
     else if (b.closest("#pvMethods")) { if (d.v !== P.method) { stop(); P.method = d.v; ask(true); } }
     else if (b.closest("[data-choice]")) { const k = b.closest("[data-choice]").dataset.choice; stop(); P.choice[P.method] = { ...P.choice[P.method], [k]: d.v }; ask(true); }
-    else if (b.closest("#pvCut")) { view.cut = { ...view.cut, way: d.v }; press("#pvCut", d.v); $("#pvCutAt").hidden = d.v === "off"; view.apply(); }
+    else if (b.closest("#pvCut")) { view.cut = { ...view.cut, way: d.v }; press("#pvCut", d.v); $("#pvCutAt").hidden = d.v === "off"; view.apply(); if (d.v !== "off") view.frame({ front: new V3(0.35, -1, 0.3), side: new V3(1, -0.35, 0.3), top: new V3(0.35, -0.6, 1) }[d.v]); }
     else if (b.id === "pvStop") { stop(); if (P.look) { P.stale = true; say(); } else close(); }
     else if (b.id === "pvClose") close();
     else if (b.id === "pvAgain") ctx.again().then(() => { if (P.on && ctx.measured()) ask(false); });

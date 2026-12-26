@@ -3595,6 +3595,7 @@ PIECES = initPieces($("#piecesView"), {
   methods: () => (ADV.r?.methods || []).map((m) => ({ id: m.id, name: m.name })), scan: () => S.scan?.name, measured: () => !!ADV.r, again: () => advAsk(), busy: busyNow,
   casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); $("#keys").hidden = true; }, closed: () => {},
 });
+window.__pieces = PIECES; // for testing
 // ---- the build sheet: one method as a page to print, in its own window
 function modelPicture(w = 1000, h = 1000) { // the model on white, light enough to print without color
   if (!latexMesh) return null;

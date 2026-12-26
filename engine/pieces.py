@@ -197,11 +197,15 @@ def _piece(obj, name, label, material, role, pull=(0, 0, 0), order=0, **more):
 def _slits(body, latex, cards, t, size):
     """Cut the skin open along its seams. Returns the openings, for the screen to spread."""
     out, wide = [], max(1.2, size * SLIT_SHARE)
+    # the card's inner edge a little inside the model, so the cut goes clean through instead of leaving a film
+    core = ms._offset_solid(latex, -max(0.6, size * 0.003), size / 250.0, "ms_tmp_core")
     for c in cards:
-        card, info = seam.card_solid(latex, c["point"], c["out"], float(c["top"]), bottom=c.get("bottom"), width=t * 4 + 6 + size * 0.06, thick=wide)
+        card, info = seam.card_solid(core, c["point"], c["out"], float(c["top"]), bottom=c.get("bottom"), width=t * 4 + 6 + size * 0.06, thick=wide)
         ms._fast_bool(body, card, "DIFFERENCE")
         ms._remove(card)
-        out.append({"point": [float(x) for x in info["point"]], "out": [float(x) for x in info["out"]], "top": info["top"], "bottom": info["bottom"], "wide": round(wide, 2)})
+        deep = float(np.median((ms._world_tris(core)[0] - np.array(info["point"])) @ np.array(info["out"])))  # the card reaches in to the middle of the model
+        out.append({"point": [float(x) for x in info["point"]], "out": [float(x) for x in info["out"]], "top": info["top"], "bottom": info["bottom"], "wide": round(wide, 2), "deep": round(deep, 1), "skin": t})
+    ms._remove(core)
     return out
 
 
