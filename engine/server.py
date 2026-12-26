@@ -15,6 +15,7 @@ import queue
 import re
 import subprocess
 import urllib.request
+import uuid
 import zlib
 import shutil
 import sys
@@ -49,6 +50,7 @@ import measure  # noqa: E402
 import advisor  # noqa: E402
 import moldbox  # noqa: E402
 import results as moldlog  # noqa: E402
+import sheet  # noqa: E402
 import bambu  # noqa: E402
 import gnomework as gw  # noqa: E402
 import winfocus  # noqa: E402
@@ -58,7 +60,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.21.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.22.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -485,6 +487,7 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     prep = _read_json(os.path.join(folder, "prep.json"), {}) if use_prep else {}
     if prep.get("spouts"):
         latex["spouts"] = json.dumps(prep["spouts"])
+    latex["webs"] = int(prep.get("webs") or 0)
     try:
         latex["skin"] = json.dumps(skin.check(_read_json(os.path.join(folder, SKIN_FILE), {})))
     except RuntimeError:  # the file was changed by hand into something that can't be built
@@ -728,6 +731,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     for o in [o for o in bpy.data.objects if o.name.upper().startswith(ms.CUT_PREFIX)]:
         ms._remove(o)
     cut_list = [(c["point"], c["normal"], c.get("scope") or []) for c in cuts]
+    inputs = _shell_inputs(latex, {"cuts": cuts, "pieces": pieces, "frame": frame, "insert": insert, "seam_cards": seam_cards}, settings)
 
     # everything the shell is built round: the scan of a finished skin, or the skin planned over an original
     outer, spouts = _outer(latex)
@@ -975,6 +979,10 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     }
     with open(os.path.join(folder, "info.json"), "w", encoding="utf-8") as f:
         json.dump({k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")}, f, indent=2)
+    if not slices_only:
+        _built_keep("shell", inputs, summary, [part_label(o.name) for o in pieces] + [part_label(o.name) for o in ms._pieces(tests=True)] +
+                    (["Insert holder", "Insert mold"] if insert_info else []) + [part_label(p["name"]) for p in extras if p["name"].startswith("SEAM_CARD_")],
+                    channels=summary["channels"], notches=summary["notches"], hole_d_mm=settings["hole_d_mm"], insert=insert_info)
     progress("Done")
     return summary
 
@@ -991,6 +999,10 @@ def _box_plan(latex, spec, settings):
     return moldbox.plan(latex, spec, _advisor_data(), settings, _spouts(latex), _measured(latex), progress)
 
 
+def _box_mix(pours_mm3, mat, waste_pct):
+    return [{k: round(x, 4) for k, x in advisor.pour_mix(v, mat, waste_pct).items()} for v in pours_mm3]
+
+
 def _box_info(P, rep=None):
     """The box in numbers, for the screen."""
     data = _advisor_data()
@@ -999,8 +1011,7 @@ def _box_info(P, rep=None):
            "waste_pct": P["L"]["waste_pct"]}
     if rep is None:
         return out
-    mix = [advisor.pour_mix(v, mat, P["L"]["waste_pct"]) for v in rep["pours_mm3"]]
-    out.update(pours=[{k: round(x, 4) for k, x in m.items()} for m in mix], box_mm=rep["box_mm"],
+    out.update(pours=_box_mix(rep["pours_mm3"], mat, P["L"]["waste_pct"]), pours_mm3=[round(v, 1) for v in rep["pours_mm3"]], box_mm=rep["box_mm"],
                lift_kg=round(advisor.pour_mix(rep["lift_mm3"], mat, 0)["kg"], 3), screws=len(P["screws"]), screw_mm=P["L"]["box_screw_mm"],
                straps=P["straps"], strap_mm=P["strap_mm"], rods=P["rods_n"], rod_mm=P["rod_mm"], keys=rep.get("keys"), key_mm=rep.get("key_mm"),
                vents=sum(1 for r in P["rods"] if r["kind"] == "vent"), plug=any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]),
@@ -1040,6 +1051,7 @@ def job_box_preview(spec):
             if not sp.fits((*sp._footprint(co[::max(1, len(co) // 20000)], vol=vol), float(np.ptp(co[:, 2]))), vol)[0]:
                 big.append(q["label"])
         out["too_big"] = big
+        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out}  # what the screen shows, for the build sheet
     except moldbox.Unsuited as e:
         out = dict(_box_info(e.plan), unsuited=str(e))
     finally:
@@ -1099,6 +1111,7 @@ def job_box_build(spec, settings):
         "fits_plate": not any(it["too_big"] for pl in plan for it in pl), "order": [], "slices_only": False, "open_pieces": open_pieces,
         "box": _box_info(P, rep), "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "scan_dims": [round(x, 1) for x in latex.dimensions]}
     _write_json(os.path.join(folder, "info.json"), {k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")})
+    _built_keep("box", _box_inputs(latex, spec, settings), summary, [q["label"] for q in parts])
     progress("Done")
     return summary
 
@@ -1503,6 +1516,17 @@ def _set_spouts(latex, spouts):
         _write_json(os.path.join(STATE["folder"], "prep.json"), prep)
 
 
+def _set_webs(latex, n):
+    """How many gap webs were joined onto the model, for the build sheet."""
+    latex["webs"] = int(n)
+    if STATE.get("folder"):
+        path = os.path.join(STATE["folder"], "prep.json")
+        prep = _read_json(path, {}) or {}
+        if int(prep.get("webs") or 0) != int(n):
+            prep["webs"] = int(n)
+            _write_json(path, prep)
+
+
 def _skin(latex):
     """What the loaded model is: a finished skin, or an original with the skin
     planned for it (see skin.check)."""
@@ -1754,7 +1778,7 @@ def _scan_snap(latex):
     """The scan's mesh, spouts and planned skin as plain data, so a later Ctrl+Z can put
     them back (Blender's own data is wiped when a scan is reloaded)."""
     co, tris = ms._world_tris(latex)
-    return (co.copy(), tris.copy(), latex.get("spouts", "[]"), _skin(latex))
+    return (co.copy(), tris.copy(), latex.get("spouts", "[]"), _skin(latex), int(latex.get("webs", 0)))
 
 
 def _scan_hist(op):
@@ -1770,7 +1794,7 @@ def _scan_hist(op):
 
 def _scan_put(latex, snap):
     """Put a snapshot from _scan_snap back on the scan. Returns (co, tris)."""
-    co, tris, spouts, plan = snap
+    co, tris, spouts, plan, webs = snap
     me = bpy.data.meshes.new("LATEX")
     me.from_pydata(co.tolist(), [], tris.tolist())
     me.update()
@@ -1785,6 +1809,7 @@ def _scan_put(latex, snap):
         _set_spouts(latex, [])
     if plan != _skin(latex):
         _set_skin(latex, plan)
+    _set_webs(latex, webs)
     return co, tris
 
 
@@ -1884,7 +1909,8 @@ def job_prep(op, value=None):
             rec["kind"] = "vent" if v.get("kind") == "vent" else "pour"
             _set_spouts(latex, _spouts(latex) + [rec])
     elif op == "add_webs":
-        for k, (w, t) in enumerate(_web_list((value or {}).get("webs")), 1):
+        todo = _web_list((value or {}).get("webs"))
+        for k, (w, t) in enumerate(todo, 1):
             progress(f"Joining gap web {k} onto the model")
             try:
                 obj, _ = gapweb.add_web(latex, w["point"], float(w["az"]), float(w["tilt"]), t)
@@ -1896,6 +1922,7 @@ def job_prep(op, value=None):
             ms._remove(obj)
             if old.users == 0:
                 bpy.data.meshes.remove(old)
+        _set_webs(latex, latex.get("webs", 0) + len(todo))
     elif op == "repair":
         STATE["repair_note"] = _repair(latex)
     elif op == "cleanup":
@@ -2322,6 +2349,182 @@ def results_op(data, busy):
                 _results().dismiss(p)
         return results_all()
     raise RuntimeError("Unknown results request.")
+
+
+# ------------------------------------------------------------ build sheets
+# What the last shell and mold box of a scan were built from is kept in its
+# folder (built.json), so the sheet can say when the parts are out of date.
+BUILT_FILE = "built.json"
+SHEETS = {}  # the sheets made since GnomeShell started, for their windows: {id: sheet}
+SHELL_KEYS = ("wall_mm", "bottom_trim_mm", "pour_extend_mm", "pour_flare_deg", "shell_style", "test_slice_mm", "test_slice_style", "test_slice_at",
+              "test_slice_band", "test_slice_whole", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")
+BOX_KEYS = ("hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm")
+CONTOUR_KEYS = ("contour_mm", "strip_w_mm", "strip_t_mm", "notch_gap_mm", "foot_mm", "bump_r_mm", "stand_h_mm", "stand_wall_mm", "stand_lift_mm")
+SEAM_KEYS = ("seam_t_mm", "seam_w_mm", "seam_gap_mm", "seam_rim_w_mm", "seam_rim_t_mm")
+
+
+def _shape_key(latex):
+    """One shape from another, the same before and after a trip through a file:
+    triangles, size, middle, spread and volume."""
+    co, tris = ms._world_tris(latex)
+    cen, _, area = ms._tri_data(co, tris)
+    w = np.asarray(area) / float(np.sum(area))
+    mid = w @ cen
+    return [len(tris)] + [round(float(x), 3) for x in (*np.ptp(co, axis=0), *(mid - co.min(0)), *np.sqrt(w @ (cen - mid) ** 2))] + [round(float(ms._tri_volume(co, tris)))]
+
+
+def _shell_inputs(latex, args, settings):
+    """Everything a shell depends on, to compare later."""
+    keys = SHELL_KEYS + (CONTOUR_KEYS if str(settings.get("shell_style")).upper() == "CONTOUR" else BOX_KEYS) + (SEAM_KEYS if args.get("seam_cards") else ())
+    return json.loads(json.dumps({
+        "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex),
+        "cuts": [[[c["point"], c["normal"], c.get("scope") or []] for c in args.get("cuts") or []],
+                 [[p.get("pull"), p.get("order")] for p in args.get("pieces") or []], args.get("frame")],
+        "insert": args.get("insert") or None, "seam_cards": args.get("seam_cards") or [], "settings": {k: settings.get(k) for k in keys}}))
+
+
+def _box_inputs(latex, spec, settings):
+    data = _advisor_data()
+    return json.loads(json.dumps({
+        "model": _shape_key(latex), "spouts": _spouts(latex), "spec": moldbox.check(spec, data),
+        "settings": {k: settings.get(k) for k in ("pour_d_mm", "vent_d_mm", "vent_min_mm3", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")},
+        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_"))}}))
+
+
+def _built_keep(kind, inputs, summary, parts, **more):
+    path = os.path.join(summary["folder"], BUILT_FILE)
+    had = _read_json(path, {}) or {}
+    had[kind] = dict(more, inputs=inputs, parts=parts, pieces=summary["pieces"], plates=len(summary["plates"]), split=summary["split_pieces"],
+                     order=summary["order"], built_at=summary["built_at"], scan_dims=summary["scan_dims"], box=summary.get("box"))
+    _write_json(path, had)
+
+
+def _built(folder):
+    """The last shell and mold box still in the scan's folder: {"shell", "box"}.
+    A build from before built.json is read from the last build kept."""
+    had = _read_json(os.path.join(folder, BUILT_FILE), {}) or {}
+    last = last_build(folder)
+    if last and not last.get("slices_only"):
+        kind = "box" if last.get("box") else "shell"
+        if (had.get(kind) or {}).get("built_at", "") < last.get("built_at", ""):
+            skip = ("rubber", "original", "insert", "pour")
+            had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
+                         "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
+                         "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}
+    for kind, f in (("shell", "shell.3mf"), ("box", BOX_FILES + ".3mf")):
+        if had.get(kind):
+            had[kind]["file"] = f
+            if not os.path.isfile(os.path.join(folder, f)):
+                del had[kind]
+    return had
+
+
+def _off_order(order):
+    """"1 and 2, then 3": how the shell's pieces come off."""
+    by = {}
+    for o in order or []:
+        n = re.match(r"SHELL_(\d+)", o["name"])
+        if n and n.group(1) not in by.setdefault(o["order"], []):
+            by[o["order"]].append(n.group(1))
+    return ", then ".join(" and ".join(v) for _, v in sorted(by.items())) if len(by) > 1 else ""
+
+
+def job_sheet(v):
+    """The build sheet of one method for the open scan. v: the method, the
+    advisor's choices, and what the screen holds that the engine doesn't."""
+    latex, data, method = _latex(), _advisor_data(), v.get("method")
+    if v.get("scan") not in (None, STATE["name"]):
+        raise RuntimeError("Another scan is open now. Go back to its tab, then make the sheet.")
+    advice = job_advise(v.get("inputs"), True)
+    if not advice["methods"]:
+        advice = job_advise(v.get("inputs"))
+    s, args = load_settings(), v.get("shell")
+    x = next((q for q in advice["methods"] if q["id"] == method), None)
+    if x is None:
+        raise RuntimeError("Pick a method from the list.")
+    built, dims = _built(STATE["folder"]), [round(q, 1) for q in latex.dimensions]
+    ctx = {"name": STATE["name"], "skin": _skin(latex), "spouts": _spouts(latex), "webs": int(latex.get("webs", 0)), "webs_placed": int(v.get("webs") or 0),
+           "seam_cards": v.get("seam_cards") or [], "pieces": len((args or {}).get("pieces") or [])}
+    shell = built.get("shell")
+    if shell and method in advisor.BRUSHED:
+        had = (shell.get("inputs") or {}).get("seam_cards") or []
+        ctx["seam_cards"] = ctx["seam_cards"] or had  # a card isn't kept on the screen once the scan is closed; the build remembers
+        now = _shell_inputs(latex, dict(args or {}, seam_cards=ctx["seam_cards"]), s)
+        if not args:
+            now.pop("cuts"), now.pop("insert")
+        plan = (shell.get("inputs") or shell).get("skin")
+        ctx["shell"] = dict(shell, standing=sheet.other_skin(plan, method, data) or sheet.standing(shell, dict(now, dims=dims)), order=_off_order(shell.get("order")))
+    want = (args or {}).get("insert")
+    if want:
+        fresh = shell and shell.get("insert") and sheet.same((shell.get("inputs") or {}).get("insert"), want)
+        ctx["insert"] = shell["insert"] if fresh else {"silicone_l": round(ins.silicone_ml(ins.spec_from(want)) / 1000, 2)}
+    if method in moldbox.METHODS:
+        mat, waste = data["materials"][method], data["limits"]["waste_pct"]["value"]
+        spec = v.get("box") if (v.get("box") or {}).get("method") == method else {"method": method}
+        now, box, seen = _box_inputs(latex, spec, s), built.get("box"), STATE.get("box_seen")
+        if box and box["box"]["spec"]["method"] == method:
+            ctx["box_built"] = dict(box, standing=sheet.standing(box, dict(now, dims=dims)))
+        elif box:
+            ctx["box_other"] = box["box"]["material"]
+        b = ctx.get("box_built")
+        if b and b["standing"]["state"] != "old":
+            ctx["box"] = dict(b["box"], built=True)
+        elif seen and not sheet.changes(seen["inputs"], now):
+            ctx["box"] = dict(seen["info"], built=False)
+        if ctx.get("box") and ctx["box"].get("pours_mm3"):  # the waste may have been changed under Limits since
+            ctx["box"]["pours"] = _box_mix(ctx["box"]["pours_mm3"], mat, waste)
+        ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
+        ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
+    out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
+               picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None)
+    sid = uuid.uuid4().hex[:12]
+    SHEETS[sid] = out
+    for k in list(SHEETS)[:-30]:
+        del SHEETS[k]
+    return {"id": sid}
+
+
+def sheet_page(sid):
+    """The sheet's page with its contents in it, so it is whole as soon as it opens."""
+    with open(os.path.join(WEB, "sheet.html"), encoding="utf-8") as f:
+        page = f.read()
+    d = SHEETS.get(sid)
+    d = {k: x for k, x in d.items() if k != "folder"} if d else {"gone": True}
+    return page.replace("/*SHEET*/null", json.dumps(dict(d, id=sid)).replace("<", "\\u003c"))
+
+
+def sheet_pdf(v):
+    """Save a sheet as a PDF in the scan's folder, printed by the browser that shows the app."""
+    d = SHEETS.get(v.get("id"))
+    if not d:
+        raise RuntimeError("This sheet is from before GnomeShell restarted. Make it again on the Mold tab.")
+    exe, k = _app_browser(), max(0, min(len(d["sheets"]) - 1, int(v.get("k") or 0)))
+    s = d["sheets"][k]
+    if not exe:
+        raise RuntimeError("Microsoft Edge wasn't found. Press Print and pick Save as PDF.")
+    name = f"{d['scan']} - build sheet - {s['method']['name'].lower()}.pdf"
+    units = v.get("units") if v.get("units") in ("mm", "cm", "in") else "mm"
+    with tempfile.TemporaryDirectory(prefix="gnomesheet_", ignore_cleanup_errors=True) as tmp:
+        made = os.path.join(tmp, "sheet.pdf")
+        cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer", f"--user-data-dir={os.path.join(tmp, 'profile')}",
+               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}"]
+        if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
+            cmd.insert(1, "--no-sandbox")
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=60,
+                           creationflags=0x08000000 if os.name == "nt" else 0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if not os.path.isfile(made) or not os.path.getsize(made):
+            raise RuntimeError("The PDF couldn't be saved. Press Print and pick Save as PDF.")
+        path = os.path.join(d["folder"], name)
+        try:
+            shutil.copyfile(made, path)
+        except OSError:
+            raise RuntimeError(f"{name} couldn't be replaced. Close it if it's open, then save again.")
+    if v.get("open", True):
+        _show_in_folder(path)
+    return {"file": name, "path": path}
 
 
 def _web_list(webs):
@@ -2959,6 +3162,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(os.path.join(PHONE.scans.folder(p.rsplit("/", 1)[1]), "model.stl"))
             except ValueError:
                 return self._send(404, {"error": "not found"})
+        if p.startswith("/sheet/"):
+            return self._send(200, sheet_page(os.path.basename(p)), "text/html; charset=utf-8")
         if p.startswith("/api/scan/"):
             return self._file(os.path.join(OUT_ROOT, safe_name(p.rsplit("/", 1)[1]), "scan.stl"))
         rel = "index.html" if p in ("/", "") else p.lstrip("/")
@@ -3007,6 +3212,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_seam_preview, data.get("cards") or []))
             if p == "/api/advise":
                 return self._send(200, self._busy(job_advise, data.get("inputs"), bool(data.get("peek"))))
+            if p == "/api/sheet":
+                return self._send(200, self._busy(job_sheet, data))
+            if p == "/api/sheet_pdf":
+                return self._send(200, sheet_pdf(dict(data, port=self.server.server_address[1])))
             if p == "/api/results":
                 return self._send(200, results_op(data, self._busy))
             if p == "/api/advisor_limits":

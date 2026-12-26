@@ -194,6 +194,28 @@ USE
          original sinks 1 mm into the base, so casts are 1 mm shorter; set
          that to 0 to keep the full height. No box has been printed and poured
          yet: try a small one first, and test the joints with water.
+       - Build sheet (Mold tab, on every method): the method as a page for the
+         bench, on US Letter. It opens in its own window with Print and Save as
+         PDF, which saves "<scan> - build sheet - <method>.pdf" in the scan's
+         folder. It has the model's picture and size, the seam plan, the mother
+         mold, materials with amounts to mix (the waste in Limits is included),
+         thickness, coats and times, sealing and release for your original and
+         casting material, the order of work with boxes to tick, the risks,
+         the printed parts, and room to write down the mold result. A long one
+         takes two pages. Sizes are in the unit set under Settings.
+         The amounts are the advisor's. For a poured mold they come from the
+         mold box once it's shown or built, along with its own order of work.
+         The insert, seam cards, gap webs, spouts and planned skin you chose
+         are on it. For a brushed skin, Mother mold at the top picks another
+         kind. Mother molds laid up by hand and plaster piece molds get a
+         sheet too: it says those parts are made by hand.
+         Not published means no value was found, with a line to write your
+         own. A star means the value isn't confirmed against the maker's data
+         sheet yet. Out of date means the model, cuts, planned skin or
+         settings changed after the parts were built: build them again. Shells
+         and boxes built before 0.22.0 didn't keep track of all of that, so
+         check them yourself. The order of work, other than a mold box's own,
+         is our judgment.
        - Results (Mold tab, under the advice): how your molds turned out. Press
          Record a result, on its own or on the card of the method you used
          (that one fills in the material, seam and mother mold for you). Only

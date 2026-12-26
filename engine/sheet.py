@@ -1,0 +1,455 @@
+"""The build sheet: one method for the loaded model, as a page for the bench.
+
+It gathers what was already worked out (the advisor's amounts, the mold box's
+own steps, the planned skin, the parts as built) and puts it in order. A fact
+that wasn't found stays None, which the page prints as "Not published" with a
+line to write on. mark is True for a fact not yet confirmed against the maker's
+data sheet. The order of the work is our judgment.
+
+Text keeps lengths as "12 mm", and weights and volumes as {kg:1.2} and {l:3.4},
+like the advisor's; the page shows them in the person's units."""
+import re
+
+import advisor
+import results
+
+CONFIRMED = "data sheet"  # what a source's `how` says once its full data sheet was read
+AGENT = re.compile(r"release agent|castor oil|separator|\bseal|\bsoak", re.I)
+OLD_BUILD = "Built before build sheets kept track of changes. Check the parts against this model."
+CHANGED = {"model": "the model", "skin": "the planned skin", "spouts": "the spouts", "cuts": "the cuts", "insert": "the insert",
+           "seam_cards": "the seam cards", "settings": "the settings", "spec": "the box choices", "limits": "the limits"}
+SEAM_WHAT = {"glove": "in one piece", "slit": "along one seam"}
+
+
+def _n(k, w):
+    return f"{k} {w}{'' if k == 1 else 's'}"
+
+
+def _kg(v):
+    return None if v is None else f"{{kg:{v:.4f}}}"
+
+
+def _l(v):
+    return None if v is None else f"{{l:{v:.4f}}}"
+
+
+def _and(a):
+    return a[0] if len(a) == 1 else ", ".join(a[:-1]) + " and " + a[-1]
+
+
+# ------------------------------------------------------------ built, and still right?
+
+def same(a, b, tol=0.05):
+    """The same choices, give or take the rounding of a file."""
+    if isinstance(a, bool) or isinstance(b, bool) or isinstance(a, str) or a is None or b is None:
+        return a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) <= tol
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(same(x, y, tol) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k], tol) for k in a)
+    return False
+
+
+def same_shape(a, b):
+    """Two measurements of a shape (see server._shape_key): the same model."""
+    return bool(a and b) and a[0] == b[0] and same(a[1:-1], b[1:-1], 0.05) and abs(a[-1] - b[-1]) <= 1 + 1e-4 * abs(a[-1])
+
+
+def changes(built, now):
+    """What is different now from when the parts were built. now may leave a
+    choice out when the screen no longer has it."""
+    out = []
+    for k, v in now.items():
+        if not (same_shape(built.get(k), v) if k == "model" else same(built.get(k), v)):
+            out.append(k)
+    return out
+
+
+def standing(built, now):
+    """{"state": "current" | "old" | "unknown", "text"} for parts built before."""
+    if not built.get("inputs"):  # built by a version that didn't keep them
+        d, e = built.get("scan_dims"), now.get("dims")
+        if d and e and not same(sorted(d), sorted(e), 0.3):
+            return {"state": "old", "text": "Out of date: the model changed after these parts were built."}
+        return {"state": "unknown", "text": OLD_BUILD}
+    diff = changes(built["inputs"], {k: v for k, v in now.items() if k != "dims"})
+    if not diff:
+        return {"state": "current", "text": None}
+    return {"state": "old", "text": f"Out of date: {_and([CHANGED[k] for k in diff])} changed after these parts were built."}
+
+
+def other_skin(plan, method, data):
+    """Why a shell built round a skin planned in another material doesn't fit
+    this method, or None. A shell round a finished skin fits what was scanned."""
+    if not plan or plan.get("model") != "original" or plan.get("material") == method or plan.get("material") not in data["materials"]:
+        return None
+    return {"state": "old", "text": f"Built for another skin: {data['materials'][plan['material']]['name'].lower()}, {plan['thickness_mm']:g} mm."}
+
+
+# ------------------------------------------------------------ the sheet
+
+class _Sheet:
+    def __init__(self, advice, x, data, ctx):
+        self.a, self.x, self.data, self.c = advice, x, data, ctx
+        self.m, self.inp = advice["measures"], advice["inputs"]
+        self.mat = data["materials"][x["id"]]
+        self.kind = results.kind(x["id"])
+        self.casting = data["castings"][self.inp["casting"]]
+        self.gaps = len(self.m["gaps_cm2"])
+
+    def mark(self, source):
+        s = self.data["sources"].get(source) if source else None
+        return not s or s.get("how") != CONFIRMED
+
+    def fact(self, key, unit="", facts=None):
+        """(text, not confirmed) for a fact, or (None, False) if it wasn't found."""
+        f = (facts or self.mat["facts"]).get(key) or {}
+        t = advisor._span(f.get("value"), unit)
+        return (None, False) if t is None else (t, self.mark(f.get("source")))
+
+    def row(self, k, v, mark=False, **kw):
+        return dict({"k": k, "v": v, "mark": bool(mark and v is not None)}, **kw)
+
+    # what the amounts are
+
+    def amount(self):
+        """(the advisor's amount for this method, the skin thickness planned if it's not the usual one)"""
+        p = self.c.get("skin") or {}
+        if self.kind == "brushed" and p.get("model") == "original" and p.get("material") == self.x["id"] and \
+                not same(p["thickness_mm"], self.x["amount"]["thickness_mm"], 1e-6):
+            return advisor.planned_amount(self.x["id"], self.m, self.data, p["thickness_mm"]), p["thickness_mm"]
+        return self.x["amount"], None
+
+    def make(self, mother=None):
+        self.mother = mother
+        self.amt, self.own_thick = self.amount()
+        self.box = self.c.get("box") if self.kind == "poured" else None
+        self.shell = self.c.get("shell") if mother and mother["id"] == "printed" else None
+        self.listed = self.release()
+        return {"method": {"id": self.x["id"], "name": self.x["name"], "verdict": self.x["verdict"]}, "name": self.c["name"],
+                "mother": mother and {"id": mother["id"], "name": mother["name"]},
+                "facts": self.facts(), "materials": self.materials(), "times": self.times(), "release": self.listed,
+                "steps": self.steps(), "risks": self.risks(), "parts": self.parts(), "record": self.record()}
+
+    # ---- the head
+
+    def facts(self):
+        m, x, c = self.m, self.x, self.c
+        out = [self.row("Size", " × ".join(f"{v:g}" for v in m["dims"]) + " mm"), self.row("Method", x["name"]),
+               self.row("Seam plan", x["seam"]["name"])]
+        if self.mother:
+            cuts = c.get("pieces")
+            n = cuts or self.mother["pieces"]
+            out.append(self.row("Mother mold", f"{self.mother['name']}, {_n(n, 'piece')}" + ("" if cuts else " suggested")))
+        else:
+            out.append(self.row("Mother mold", "None needed"))
+        if self.kind == "rigid" and c.get("pieces"):
+            out.append(self.row("Cuts tab", _n(c["pieces"], "piece")))
+        if self.kind == "brushed":
+            p = c.get("skin") or {}
+            out.append(self.row("Model loaded", "Original" if p.get("model") == "original" else "Finished skin"))
+            if self.shell_from_plan():
+                out.append(self.row("Planned skin", f"{p['thickness_mm']:g} mm + {p['clearance_mm']:g} mm clearance"))
+        out += [self.row("Original", self.data["originals"][self.inp["original"]]), self.row("Casting", f"{self.casting['name']}, {_n(self.inp['casts'], 'cast')}")]
+        v = self.extras()
+        if v:
+            out.append(self.row("Added", ", ".join(v)))
+        return out
+
+    def shell_from_plan(self):
+        p = self.c.get("skin") or {}
+        return p.get("model") == "original" and p.get("material") == self.x["id"]
+
+    def extras(self):
+        """The insert, seam cards, webs, spouts and vents chosen for this scan."""
+        c, out = self.c, []
+        cards = c.get("seam_cards") or []
+        if cards and self.kind == "brushed":
+            out.append(_n(len(cards), "seam card"))
+        if c.get("webs"):
+            out.append(_n(c["webs"], "gap web"))
+        if c.get("webs_placed"):
+            out.append(f"{_n(c['webs_placed'], 'gap web')} placed but not added")
+        for kind, w in (("pour", "pour spout"), ("vent", "vent")):
+            s = [q for q in c.get("spouts") or [] if q.get("kind", "pour") == kind]
+            if s:
+                out.append(f"{_n(len(s), w)}, {_and(sorted({format(float(q['d']), 'g') for q in s}, key=float))} mm across")
+        if self.insert_on():
+            out.append("silicone insert")
+        return out
+
+    def insert_on(self):
+        return bool(self.mother and self.mother["id"] == "printed" and self.c.get("insert"))
+
+    # ---- what to get and mix
+
+    def materials(self):
+        out, a, F = [], self.amt, self.mat["facts"]
+        waste = f"{self.data['limits']['waste_pct']['value']:g}% waste included"
+        rho = self.mark((F.get("density_g_cc") or {}).get("source"))
+
+        def add(what, product, amount, note=None, mark=False, product_mark=False):
+            amount = amount if isinstance(amount, list) else [amount]
+            out.append({"what": what, "product": product, "amount": [{"v": v, "k": k} for v, k in (q if isinstance(q, tuple) else (q, None) for q in amount)],
+                        "note": note, "mark": bool(mark and amount[0] is not None)})
+        both = lambda l, kg: f"{_l(l)}, {_kg(kg)}"  # noqa: E731
+        if self.kind == "poured" and self.box:
+            pours = self.box["pours"]
+            rows = [(both(p["l"], p["kg"]), None) for p in pours]
+            if len(pours) > 1:
+                rows = [(rows[0][0], "First half"), (rows[1][0], "Second half"), (both(sum(p["l"] for p in pours), sum(p["kg"] for p in pours)), "Both")]
+            add("Rubber", self.mat["example"], rows, f"For the {'mold box as built' if self.box['built'] else 'mold box as shown, not built yet'}. {waste}.", rho)
+        elif self.kind == "poured":
+            add("Rubber", self.mat["example"], both(a["l"], a["kg"]), f"Estimate for a square box round the model. {waste}.", rho)
+        elif self.kind == "rigid":
+            wp = F["water_per_100"]
+            rows = [(_kg(a["kg"]), "Dry plaster")]
+            if wp["value"] is not None:
+                rows.append((_kg(a["kg"] * wp["value"] / 100), "Water"))
+            add("Plaster", self.mat["example"], rows, f"All pieces. {waste}." + (f" {wp['value']:g} parts water to 100 plaster by weight." if wp["value"] is not None else ""), rho)
+        else:
+            add("Liquid latex" if self.x["id"] == "latex" else "Rubber", self.mat["example"], both(a["l"], a["kg"]), f"All coats. {waste}.", rho)
+        if self.mat["rubber"] in ("urethane", "silicone"):
+            t, mk = self.fact("mix_ratio")
+            add("Mix ratio", self.mat["example"], t, None, mk)
+        mo = self.mother
+        if mo and mo["id"] == "printed":
+            s = self.shell
+            add("Mother mold", mo["example"], "Set by the slicer", f"{_n(s['pieces'], 'shell part')} on {_n(s['plates'], 'plate')}." if s and s["standing"]["state"] != "old" else None)
+            if s and s["standing"]["state"] != "old" and (s.get("channels") or s.get("notches")):
+                add("Bungee cord", None, f"{_n(s['channels'], 'channel')}, {s['hole_d_mm']:g} mm" if s.get("channels") else f"{s['notches']} cord notch{'' if s['notches'] == 1 else 'es'}")
+        elif mo:
+            w, rm = mo["weight_kg"], self.mark((mo["facts"].get("density_g_cc") or {}).get("source"))
+            if mo["id"] == "paste":  # a plastic: what is mixed is what is left
+                add("Mother mold", mo["example"], _kg(w * (1 + self.data["limits"]["waste_pct"]["value"] / 100)), f"{waste}.", rm)
+            else:
+                add("Mother mold", mo["example"], None, f"The finished shell weighs about {_kg(w)}." if w else None)
+        if self.insert_on():
+            add("Silicone for the insert", None, _l(self.c["insert"]["silicone_l"]), "No waste added.")
+        b = self.box
+        if b:
+            h = []
+            if b.get("screws"):
+                h.append(f"{_n(b['screws'], 'screw')} for {b['screw_mm']:g} mm holes")
+            h.append(f"{_n(b['straps'], 'strap')}, {b['strap_mm']:g} mm round, or {b['rods']} threaded rods, 1/4 in or M6, longer than {b['rod_mm']:g} mm")
+            add("Box hardware", None, h)
+        vol = self.m["volume_mm3"] / 1e6 if self.m["closed"] else None
+        kg, src = self.a["cast_kg"], self.casting["density_g_cc"].get("source")
+        note = "Each cast. No waste added." + (" The insert takes up part of this." if self.insert_on() else "")
+        if vol is None:
+            add(self.casting["name"], self.casting["density_g_cc"].get("note"), "Unknown, the mesh has holes")
+        elif kg is None:
+            add(self.casting["name"], None, [(_l(vol), None), (None, "Weight")], note)
+        else:
+            add(self.casting["name"], None, both(vol, kg), note, self.mark(src))
+        return out
+
+    # ---- thickness and times
+
+    def times(self):
+        a, F, out = self.amt, self.mat["facts"], []
+        t = f"{a['thickness_mm']:g} mm"
+        if self.kind == "brushed":
+            src = F["thickness_mm"].get("source")
+            out.append(self.row("Skin thickness", t + (" planned" if self.own_thick else ""), not self.own_thick and self.mark(src)))
+            out.append(self.row("Coats", a["coats"], self.mark(F["coats"].get("source"))))
+            out.append(self.row("Between coats", *self.fact("recoat")))
+        elif self.kind == "poured":
+            b = self.box
+            if b:
+                out.append(self.row("Rubber", f"{b['spec']['wall_mm']:g} mm wall, {b['spec']['depth_mm']:g} mm deep"))
+            else:
+                out.append(self.row("Rubber wall", t, self.mark(F["thickness_mm"].get("source"))))
+        else:
+            out.append(self.row("Wall", t + ", set under Limits"))
+        if self.mat["rubber"] in ("urethane", "silicone"):
+            out.append(self.row("Working time", *self.fact("pot_life")))
+        cure = self.fact("cure")
+        out.append(self.row("Set and dry" if self.kind == "rigid" else "Full cure" if self.x["id"] == "latex" else "Cure", *cure))
+        mo = self.mother
+        if mo and mo["id"] != "printed":
+            limit = mo["id"] == "plaster"
+            out.append(self.row("Mother mold thickness", mo["thickness"] and mo["thickness"] + (", set under Limits" if limit else ""),
+                                not limit and self.mark(mo["facts"]["thickness_mm"].get("source"))))
+            out.append(self.row("Mother mold set", *self.fact("cure", facts=mo["facts"])))
+        out.append(self.row(f"{self.casting['name']} set", *((None, False) if "cure" not in self.casting else (self.casting["cure"].get("value"), self.mark(self.casting["cure"].get("source"))))))
+        return out
+
+    # ---- sealing and release
+
+    def rule(self, group, key):
+        r = self.mat[group].get(self.inp[key]) or {}
+        return (r.get("text"), self.mark(r.get("source"))) if r.get("text") else (None, False)
+
+    def release(self):
+        out = []
+        self.used = set()
+        o = self.rule("original", "original")
+        name = self.data["originals"][self.inp["original"]]
+        if self.inp["original"] == "unknown":
+            out.append(self.row("Original", "Not noted. Test the rubber on a hidden spot first." if self.mat["rubber"] else "Not noted."))
+        else:
+            out.append(self.row(name, *o))
+        r = next((q for q in self.mat["risks"] if re.search(r"release agent", q["text"], re.I) and "original" in q["text"].lower()), None)
+        if r:
+            self.used.add(r["text"])
+            out.append(self.row("Release, original", r["text"], self.mark(r["source"])))
+        elif not (o[0] and re.search(r"release agent|separator", o[0], re.I)):
+            out.append(self.row("Release, original", None))
+        c = self.rule("casting", "casting")
+        out.append(self.row(f"{self.casting['name']}, each cast", *c))
+        if not (c[0] and AGENT.search(c[0])):
+            out.append(self.row("Release, each cast", None))
+        mo = self.mother
+        if mo and mo["id"] != "printed":
+            q = next((q for q in mo["risks"] if AGENT.search(q["text"])), None)
+            if q:
+                self.used.add(q["text"])
+            out.append(self.row("Release, mother mold", q and q["text"], q and self.mark(q["source"])))
+        return out
+
+    # ---- the order of work (judgment, except the mold box's own list)
+
+    def steps(self):
+        out = []
+
+        def add(text, boxes=None, names=None):
+            out.append({"text": text, "boxes": boxes, "names": names})
+        add("Seal and release the original as listed.")
+        {"brushed": self._brushed, "poured": self._poured, "rigid": self._rigid}[self.kind](add)
+        kg = self.a["cast_kg"]
+        add(f"Prepare the mold as listed for each cast, then pour the {self.casting['name'].lower()}" + (f": {_kg(kg)}." if kg is not None else "."))
+        add("Let the cast set, take it out, and fill in the mold result.")
+        return out
+
+    def _gaps(self, add):
+        if self.gaps:
+            add(f"Fill the {_n(self.gaps, 'closed gap')} in the original with a thin web, so the rubber can't lock through.")
+
+    def _brushed(self, add):
+        x, mo, s, c = self.x, self.mother, self.shell, self.c
+        self._gaps(add)
+        cards, sid = c.get("seam_cards") or [], x["seam"]["id"]
+        if cards:
+            add(f"Stand the {_n(len(cards), 'printed seam card')} against the original where {'it was' if len(cards) == 1 else 'they were'} placed.")
+        elif sid == "slit":
+            add("Mark where the skin will open. No seam card is placed.")
+        if sid in ("two_piece", "multi_piece"):
+            add(f"Lay out the seams of the {x['seam']['name'].lower()} by hand. GnomeShell can't split a skin yet.")
+        a = self.amt
+        coats = [int(q) for q in re.findall(r"\d+", a["coats"])]
+        add(f"Brush on {a['coats']}, to {a['thickness_mm']:g} mm.", max(coats) if coats and max(coats) <= 40 else None)
+        cure = self.fact("cure")[0]
+        add(("Let the skin dry: " if x["id"] == "latex" else "Let the skin cure: ") + (cure + "." if cure else "time not published."))
+        if mo["id"] == "printed":
+            add("Print the test slice, try it on the skin, then print the shell.")
+            add("With the original still inside, close the shell pieces round the skin and hold them with bungee cord.")
+        else:
+            n = c.get("pieces") or mo["pieces"]
+            add(f"With the original still inside, release the skin and lay up the {mo['name'].lower()} mother mold by hand, one piece at a time, parted along the cuts.", n if 1 < n <= 40 else None)
+            add("Let the mother mold set.")
+        order = s and s["standing"]["state"] != "old" and s.get("order")
+        off = f" Pieces come off in this order: {order}." if order else ""
+        if sid in ("two_piece", "multi_piece"):
+            how = "part the skin at its seams"
+        else:
+            how = "open the skin at its seam and take out the original" if sid == "slit" else "peel the skin off the original"
+        add(f"Take off the mother mold, then {how}.{off}")
+        add("Put the skin back in, close the mother mold, and turn its opening up.")
+        if self.insert_on():
+            add("Pour silicone into the insert mold, to the brim. Once it sets, tear off the thin wall and slide the insert onto the holder.")
+            add("Drop the holder's pegs into the slots, turn it clockwise until it clicks, and run a bungee over each corner tab.")
+
+    def _poured(self, add):
+        if not (self.box and self.box["built"]):
+            add("Build and print the mold box. GnomeShell sets its screws and vents then.")
+        else:
+            add("Print the mold box.")
+        if (self.box["kind"] if self.box else self.c["plain_kind"]) != "halves":  # two halves part at a gap
+            self._gaps(add)
+        for t in self.box["steps"] if self.box else self.c["plain_steps"]:
+            add(t)
+
+    def _rigid(self, add):
+        name = self.x["seam"]["name"]
+        n = 1 if self.x["seam"]["id"] == "one_piece" else int((re.match(r"(\d+)", name) or [0, 2])[1])
+        self._gaps(add)
+        if n == 1:
+            add("Build a dam round the original by hand and seal its joints.")
+            add("Mix the plaster and water by the amounts listed, and pour.")
+        else:
+            add(f"Mark {n} pieces on the original along the cuts. The dams, pieces and keys are made by hand.")
+            add("For each piece: dam its edges, mix and pour the plaster, let it set, cut keys in its edges, then seal and release them.", n if n <= 40 else None)
+        add("Take off the mold, clean the edges and let it dry.")
+        if n > 1:
+            add("Fit the pieces together and strap them.")
+
+    # ---- risks
+
+    def risks(self):
+        stop = lambda r: {"text": "Unsuitable. " + r["text"], "mark": False, "stop": True}  # noqa: E731
+        out = [stop(r) for r in self.x["reasons"] if r["points"] <= -100]
+        if self.x["verdict"] == "unsuitable" and not out:
+            bad = next((r for r in self.x["reasons"] if r["points"] < 0), None)
+            if bad:
+                out.append(stop(bad))
+        if not self.m["closed"]:
+            out.append({"text": self.a["unknown"][0], "mark": False})
+        given = [r.get("v") for r in self.listed]
+        for r in self.mat["risks"] + (self.mother["risks"] if self.mother else []):
+            if r["text"] not in self.used:
+                out.append({"text": r["text"], "mark": self.mark(r["source"])})
+        if self.box:
+            if self.box.get("lift_kg"):
+                out.append({"text": f"The rubber can lift the original with up to {_kg(self.box['lift_kg'])}. Hold it down.", "mark": False})
+            out += [{"text": t, "mark": False} for t in self.box["notes"]]
+        seen, few = set(given), []
+        for r in out:
+            if r["text"] not in seen:
+                seen.add(r["text"])
+                few.append(r)
+        return few
+
+    # ---- printed parts
+
+    def parts(self):
+        printed = self.kind == "poured" or (self.mother and self.mother["id"] == "printed")
+        if not printed:
+            what = "The mold pieces" if self.kind == "rigid" else "The mother mold's parts"
+            return {"title": "Parts", "by_hand": f"{what} are made by hand. GnomeShell can't build them yet.", "list": [], "standing": None, "file": None,
+                    "extra": self._loose_cards()}
+        b = self.c.get("box_built") if self.kind == "poured" else self.shell
+        title = "Printed mold box" if self.kind == "poured" else "Printed mother mold"
+        if not b:
+            other = self.c.get("box_other") if self.kind == "poured" else None
+            t = f"Not built yet. The last mold box was for {other.lower()}." if other else "Not built yet."
+            return {"title": title, "by_hand": None, "none": t, "list": [], "standing": None, "file": None, "extra": self._loose_cards()}
+        cut = [f"{q['piece'].replace('SHELL_', 'Shell ')} into {q['parts']}" for q in b.get("split") or []]
+        notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they don't leak." if self.kind == "poured" else ".")] if cut else []
+        return {"title": title, "by_hand": None, "list": b["parts"], "standing": b["standing"], "built_at": b.get("built_at"), "file": b["file"],
+                "plates": b["plates"], "notes": notes, "extra": []}
+
+    def _loose_cards(self):
+        cards = (self.c.get("seam_cards") or []) if self.kind == "brushed" else []
+        return [f"Seam card {k}" if len(cards) > 1 else "Seam card" for k in range(1, len(cards) + 1)]
+
+    # ---- to fill in by hand, the fields of a mold result
+
+    def record(self):
+        brushed = self.kind == "brushed"
+        return {"fields": ["Product", "Seam", "Mother mold", "Casting material"] + (["Coats"] if brushed else []) + ["Thickness", "Amount mixed", "Casts so far"],
+                "outcomes": list(results.OUTCOMES.values()), "failures": list(results.FAILURES.values())}
+
+
+def make(advice, method, data, ctx):
+    """The sheet for one method: {"sheets": [...], "start": n}, one for each
+    mother mold it can have (just one when it needs none)."""
+    x = next((q for q in advice["methods"] if q["id"] == method), None)
+    if x is None:
+        raise RuntimeError("Pick a method from the list.")
+    S = _Sheet(advice, x, data, ctx)
+    ids = [q["id"] for q in x["mothers"]]
+    start = ids.index("printed") if ctx.get("shell") and "printed" in ids else 0
+    return {"sheets": [S.make(q) for q in x["mothers"]] or [S.make()], "start": start}

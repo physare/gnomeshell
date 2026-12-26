@@ -206,13 +206,23 @@ def pour_mix(volume_mm3, mat, waste_pct):
     return {"l": l, "kg": l * _mid(mat["facts"]["density_g_cc"]["value"])}
 
 
-def _amount(key, m, data, L, mat):
+def planned_amount(key, m, data, thick):
+    """The amount for a brushed skin planned at another thickness."""
+    L = {k: float(v["value"]) for k, v in data["limits"].items()}
+    return _rounded(_amount(key, m, data, L, data["materials"][key], float(thick)))
+
+
+def _rounded(amt):
+    return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in amt.items()}
+
+
+def _amount(key, m, data, L, mat, thick=None):
     """Thickness, coats and how much to mix, from the model's own surface or
-    box and the sheet's thickness."""
+    box and the sheet's thickness (or thick, for a brushed skin)."""
     F, waste = mat["facts"], 1 + L["waste_pct"] / 100
     w, d, h = m["dims"]
     if key in BRUSHED:
-        thick = skin_thickness(key, m["size"], data)
+        thick = thick or skin_thickness(key, m["size"], data)
         coats = F["coats"]["value"]
         coats_s = f"{coats[0]} coats" if coats[0] == coats[1] or (key == "latex" and m["size"] <= L["small_mm"]) else f"{coats[0]} to {coats[1]} coats"
         dry_l = m["skin_mm2"] * thick / 1e6
@@ -248,13 +258,21 @@ def _size_word(m, L):
     return "very large" if s >= L["very_large_mm"] else "large" if s >= L["large_mm"] else "small" if s <= L["small_mm"] else "medium"
 
 
+def _span(v, unit=" mm"):
+    """A fact as text: "9.5 to 12.7 mm" (None when it wasn't found)."""
+    if v is None or isinstance(v, str):
+        return v
+    v = v if isinstance(v, (list, tuple)) else [v]
+    return " to ".join(dict.fromkeys(_num(x) for x in v)) + unit
+
+
 def _mothers(m, data, L, inp):
     """The rigid shells a thin skin can go in, best first."""
     kg, size, left = _weights(m, data, inp), m["size"], m["cuts"][-1][1]
     n = _best_cut(m, L["rigid_ok"])[0]
     out = []
     for key, mm in data["mothers"].items():
-        pts, why, no = 70.0, [], False
+        pts, why, w, thick = 70.0, [], None, _span(mm["facts"]["thickness_mm"]["value"])
         if key == "printed":
             if size > L["print_mm"]:
                 pts -= 25
@@ -276,6 +294,7 @@ def _mothers(m, data, L, inp):
                 pts -= 2
                 why.append("Quick and cheap at this size.")
         elif key == "plaster":
+            thick = f"{_num(L['plaster_shell_mm'])} mm"
             w = m["skin_mm2"] * L["plaster_shell_mm"] / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
             if w > L["plaster_kg"]:
                 pts -= 30
@@ -299,7 +318,7 @@ def _mothers(m, data, L, inp):
             why.append("Hand-laid parting lines can follow the undercuts.")
         out.append({"id": key, "name": mm["name"], "example": mm["example"], "points": pts, "why": " ".join(why),
                     "verdict": "suited" if pts >= 65 else "possible" if pts >= 45 else "unsuitable",
-                    "pieces": n, "risks": mm["risks"], "facts": mm["facts"]})
+                    "pieces": n, "risks": mm["risks"], "facts": mm["facts"], "thickness": thick, "weight_kg": w})
     return sorted(out, key=lambda o: -o["points"])
 
 
@@ -447,7 +466,7 @@ def advise(m, inputs=None, data=None, original=False):
             "seam": {"id": seam_[0], "name": seam_[1], "why": seam_[2]},
             "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
             "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
-            "amount": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in amt.items()},
+            "amount": _rounded(amt),
             "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": mat["facts"], "support": supp, "links": _links(key, seam_[0], m, supp)})
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}
     methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
