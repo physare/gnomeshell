@@ -80,11 +80,14 @@ function gather(pts, weight, near) {
 function spotItems(pts, nor, weight, size, name) {
   const all = gather(pts, weight, size * 0.06);
   return all.slice(0, MOST_SPOTS).map((q, k) => {
-    const mid = q.reduce((a, i) => a.add(pts[i]), new V3()).divideScalar(q.length);
-    const at = pts[q.reduce((a, i) => (pts[i].distanceTo(mid) < pts[a].distanceTo(mid) ? i : a), q[0])];
-    const d = q.reduce((a, i) => a.addScaledVector(nor[i], weight(i)), new V3());
-    if (d.length() < 0.2 * q.reduce((a, i) => a + weight(i), 0)) d.copy(nor[q[0]]);
-    return { label: `${name} ${k + 1}`, note: at.z, tag: String(k + 1), tone: MARK.bad, at, pts: q.map((i) => pts[i]), dirs: [d], room: 2.2, objs: [] };
+    // look at the thick of it, and rather at a side that faces up than at one underneath
+    const some = q.length > 300 ? q.filter((_, a) => a % Math.ceil(q.length / 300) === 0) : q, near2 = (size * 0.1) ** 2;
+    const heavy = (i) => q.reduce((a, o) => a + (pts[o].distanceToSquared(pts[i]) < near2 ? weight(o) : 0), 0) * (nor[i].z < -0.3 ? 0.5 : 1);
+    const c = some.map((i) => [heavy(i), i]).reduce((a, b) => (b[0] > a[0] ? b : a))[1], at = pts[c], by = q.filter((o) => pts[o].distanceToSquared(at) < near2);
+    const d = by.reduce((a, o) => (nor[o].dot(nor[c]) > 0 ? a.addScaledVector(nor[o], weight(o)) : a), new V3()).normalize();
+    if (d.z < -0.35) d.setZ(-0.35);
+    if (d.lengthSq() < 0.2) d.set(0.5, -1, -0.35);
+    return { label: `${name} ${k + 1}`, note: at.z, tag: String(k + 1), tone: MARK.bad, at, pts: by.map((o) => pts[o]), dirs: [d], room: 1.8, objs: [] };
   });
 }
 function thinItems(places, size) {

@@ -162,6 +162,16 @@ USE
          kept in Documents\Mold Shells\mold limits.json, so updates leave them
          alone. Reset limits puts them back. The amounts are estimates, and
          the advice is guidance: test on something small first.
+         A reason with an eye can be pressed, and the view turns to the
+         place: each closed gap with its number, the suggested seam, parting
+         line or cuts as a line on the surface, thin parts, and overhang that
+         remains. Press it again to let go. The button under it takes the gap
+         or seam on to Gap webs, Seam card, Two-piece skin, Mold box or Cuts,
+         where you can adjust it; Cuts replaces the ones there, and Ctrl+Z
+         brings them back. The marks show only on the Mold tab or while a
+         reason is picked, and Mold findings in the Show menu turns them off.
+         Arms, legs and a head are measured one by one, and one that is too
+         tight at its narrowest gets an opening of its own.
        - Two-piece skin (Mold tab, under the advice): a brushed skin in two
          halves, with a printed flange to brush both against. The loaded model
          has to be the original, with a planned skin. Pick Two halves. The

@@ -9,7 +9,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.24.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.25.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3334,7 +3334,7 @@ function advCard(x) {
   const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
   const body = `<div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
-    ${ADV.sel?.key === x.id + "|seam" ? `<ul class="adv-list"><li>${advPlace(x.id + "|seam")}</li></ul>` : ""}
+    ${ADV.sel?.key === x.id + "|seam" ? advPlace(x.id + "|seam") : ""}
     ${advSimilar(x.id)}
     <ul class="adv-list">${reasons}</ul>
     <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
@@ -3472,7 +3472,7 @@ async function advCarry() { // on to the tool, with this finding in it
     const same = (a, b) => new V3(...a.point).distanceTo(new V3(...b.point)) < 5;
     SEAM.cards.push(...cards.filter((c) => !SEAM.cards.some((q) => same(c, q))));
     renderSeam(); updateSeam();
-    if (flat) toast(`A seam card stands upright, so ${flat > 1 ? `${flat} openings along level parts have` : "the opening along the level part has"} to be cut by hand.`);
+    if (flat) toast(`A seam card stands upright, so ${flat > 1 ? `${flat} openings along parts that lean out have` : "the opening along the part that leans out has"} to be cut by hand.`);
   } else if (to === "Mold box") { advRender(); boxFrom(x.id); }
   else if (to === "Two-piece skin") {
     advRender(); twoShowPanel();

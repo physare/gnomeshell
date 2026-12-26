@@ -14,13 +14,15 @@ Done in 0.22.0: a printable build sheet for every method, with the amounts, time
 
 Done in 0.23.0: two-piece brushed skins: a printed flange along an upright cut, keys, and a mother mold with room for both rubber edges. The silicone insert comes off the concrete.
 
+Done in 0.25.0: the Mold advisor shows its findings on the model (closed gaps, suggested seams and cuts, thin parts, overhang), takes them on to the tools, and measures arms and legs one by one.
+
 In order:
 
 1. **Read the full data sheets.** The facts in `engine/mold_materials.json` were read from search excerpts of the makers' pages. Open each source, confirm the value, set `how` to `data sheet`, and fill the blanks: latex hardness, elongation, tear strength and castings per mold; plaster bandage and fiberglass thickness; wax and slip density.
 2. **Two-piece skins, checked at the bench.** Print a flange, brush both halves and pour a cast. Set the squeeze on the rubber edges, the key size and the gap to the model from results instead of judgment, and correct the order of work. Then: a parting line that steps or leans to follow the shape, more than one seam for skins that need three pieces, and the overhang on the Cuts tab counting the rubber edges too (now only the build says when a piece catches on them).
 3. **Plaster piece molds.** Turn the cuts into pieces with keys, wall thickness and printed dams to pour against, and check each piece against the pull it needs.
 4. **Hand-laid mother molds.** Parting lines and printed shims for plaster, troweled plastic and fiberglass shells.
-5. **Better measurements.** Overhang that also counts parts hidden behind other parts after every cut, stretch limb by limb instead of from the summed outline, and thickness that ignores a relief's own backing.
+5. **Better measurements.** Overhang that also counts parts hidden behind other parts after every cut, a seam card that can lean along an arm or a leg held out, and thickness that ignores a relief's own backing.
 6. **Estimated prices and times.** Built-in prices in `engine/mold_prices.json`, read from sellers' pages with a date and a link, which he can replace with his own. The cost and the time to a ready mold on every method. A missing price or time says Not available.
 7. **More from the results.** Photos with a result, and advice that counts the person's own product names. When a measurement is changed in the app, measure the scans behind old results again, so old and new numbers can be compared.
 8. **Planned skins, checked against real ones.** Compare a brushed skin with the thickness that was planned, and set the 0.5 mm extra clearance from results instead of judgment. Record the planned thickness with a result. Thicker spots by hand (a filled undercut), and the flap a seam card leaves.
