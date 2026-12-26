@@ -85,8 +85,8 @@ class Case(unittest.TestCase):
         r = server.job_build(cuts, s, seam_cards=cards, pieces=[dict(p) for p in pieces])
         return latex, cards, r
 
-    def check(self, name, **more):
-        latex, cards, r = self.built(name, **more)
+    def check(self, name, cards=None, **more):
+        latex, cards, r = self.built(name, cards=cards, **more)
         self.assertGreaterEqual(len(cards), 1)
         self.assertFalse(r.get("open_pieces"))
         self.assertEqual(r["flap_room"]["cards"], len(cards))
@@ -147,7 +147,10 @@ class Room(Case):
 
 class Box(Case):
     def test_upright_and_leaning_cards_on_an_arm(self):
-        _, cards, r = self.check("raised_arm")
+        latex = load("raised_arm")
+        top = seam.suggest(latex)["top"]
+        lean = [c for c in cards_of(latex) if c.get("along")]
+        _, cards, r = self.check("raised_arm", cards=[{"point": [-75, 0, 60], "out": [-1, 0, 0], "top": top}] + lean)
         self.assertTrue(any(c.get("along") for c in cards) and any(not c.get("along") for c in cards))
         self.assertEqual(r["flap_room"]["caught"], [])  # both lie along the parting cut, so the pieces come off
         self.assertGreater(max(r["flap_room"]["bigger_mm"]), 5)

@@ -11,7 +11,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.27.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.28.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -2463,7 +2463,7 @@ function splitChanged() {
 function renderSplitParts() {
   $("#splitParts").innerHTML = SPLIT.parts.map((p, k) => `<div><i class="sw" style="background:${pieceColor(k)}"></i> Part ${k + 1}: <span class="mono">${p.dims.map((x) => Math.round(x)).join(" × ")} mm</span> · <span class="${p.fits ? "ok" : "bad"}">${p.fits ? "fits" : `${p.over} mm too big`}</span>${Math.min(...p.dims) < 20 ? ` · <span class="bad">a thin sliver: move or remove a cut</span>` : ""}${p.file ? ` · ${p.file}` : ""}</div>`).join("");
   const big = SPLIT.moved ? SPLIT.parts.map((p, k) => [p, k + 1]).filter(([p]) => !p.fits).map(([, k]) => k) : [];
-  if (big.length) $("#splitParts").innerHTML += `<ul class="adv-list"><li class="less"><span>The cuts went along with the model, but ${big.length > 1 ? `parts ${big.join(" and ")} don't` : `part ${big[0]} doesn't`} fit your printer now. Move a cut, or press Suggest cuts.</span></li></ul>`;
+  if (big.length) $("#splitParts").innerHTML += `<ul class="adv-list"><li class="less"><span>The cuts went along with the model, but ${big.length > 1 ? `parts ${big.slice(0, -1).join(", ")} and ${big.at(-1)} don't` : `part ${big[0]} doesn't`} fit your printer now. Move a cut, or press Suggest cuts.</span></li></ul>`;
   $("#splitGo").disabled = !SPLIT.cuts.length;
   $("#splitSend").hidden = SPLIT.saved !== SPLIT.for || !SPLIT.parts.some((p) => p.file);
   pegFields();
@@ -3059,7 +3059,7 @@ function seamTrouble() {
     if (q.error) { out.push({ k, stop: true, text: q.error }); return; }
     if (!q.normal || !S.cuts.length || !(skinIs() || leans(SEAM.cards[k]))) return; // round a finished skin an upright card has always gone in as it is
     const on = cardCatches(q, pieces, tol(), Math.max(2, skinIs() ? skinMM() : 0) + (q.thick || 0) / 2).map((i) => i + 1);
-    if (on.length) out.push({ k, stop: false, text: `Mother mold ${on.length > 1 ? "pieces" : "piece"} ${on.join(" and ")} would catch on this card coming off. Change Turn or Lean, or the ${on.length > 1 ? "pieces' arrows" : "piece's arrow"} or cut on the Cuts tab.` });
+    if (on.length) out.push({ k, stop: false, text: `Mother mold ${on.length > 1 ? "pieces" : "piece"} ${on.join(" and ")} would catch on this card${skinIs() ? "'s flap" : ""} coming off. ${leans(SEAM.cards[k]) ? `Change Turn or Lean, or the ${on.length > 1 ? "pieces' arrows" : "piece's arrow"} or cut on the Cuts tab.` : "Place the card where a cut runs, or turn a cut on the Cuts tab to run along it."}` });
   });
   return out;
 }
