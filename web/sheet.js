@@ -6,10 +6,10 @@ const $ = (s) => document.querySelector(s);
 const D = window.SHEET, Q = new URLSearchParams(location.search);
 const U = LEN[Q.get("units")] ? Q.get("units") : "mm";
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
-const txt = (t) => esc(convText(t, U)).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? kgText : lText)(+v, U === "in"));
+const txt = (t) => esc(convText(t, U)).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? kgText : lText)(+v, U === "in").replace(" ", "\u00a0"));
 const star = (r) => (r.mark ? "*" : "");
 const NONE = '<span class="none">Not published<i></i></span>';
-const val = (r) => (r.write ? '<span class="none"><i></i></span>' : r.v == null ? NONE : txt(r.v) + star(r));
+const val = (r) => (r.v == null ? NONE : txt(r.v) + star(r));
 const rows = (list, cls) => `<dl class="${cls}">${list.map((r) => `<div><dt>${txt(r.k)}</dt><dd>${val(r)}</dd></div>`).join("")}</dl>`;
 const when = (t, opt) => { const d = t ? new Date(t) : new Date(); return isNaN(d) ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", ...opt }); };
 const sq = '<span class="sq"></span>';
@@ -35,23 +35,30 @@ function render(k) {
     <div class="head${D.picture ? "" : " bare"}">${D.picture ? `<img class="pic" src="${D.picture}" alt="Picture of the model">` : ""}
       <div><h1 class="${s.name.length > 42 ? "long" : ""}">${esc(s.name)}</h1>${rows(s.facts, "facts")}</div></div>
     <section><h2>Materials</h2><table><thead><tr><th>Item</th><th>Product</th><th>Amount</th><th>Note</th></tr></thead><tbody>
-      ${s.materials.map((q) => `<tr><td>${esc(q.what)}</td><td class="prod">${q.product ? esc(q.product) : '<span class="none"><i></i></span>'}</td><td class="amt">${amount(q)}</td><td>${q.note ? txt(q.note) : ""}</td></tr>`).join("")}
+      ${s.materials.map((q) => `<tr><td>${esc(q.what)}</td><td class="prod">${q.product ? esc(q.product) : '<span class="none"><i></i></span>'}</td><td class="amt"${q.note ? "" : ' colspan="2"'}>${amount(q)}</td>${q.note ? `<td>${txt(q.note)}</td>` : ""}</tr>`).join("")}
     </tbody></table></section>
-    <div class="cols"><div>
+    <div class="cols"><div id="left">
       <section><h2>Order of work</h2><ol class="steps">${s.steps.map((q, i) => `<li>${sq}<span class="num">${i + 1}</span><div>${txt(q.text)}${q.boxes ? `<div class="track">${Array.from({ length: q.boxes }, (_, n) => `<span>${n + 1}</span>`).join("")}</div>` : ""}</div></li>`).join("")}</ol></section>
-    </div><div>
+    </div><div id="right">
       <section><h2>Thickness and times</h2>${rows(s.times, "kv")}</section>
       <section><h2>Sealing and release</h2>${rows(s.release, "kv text")}</section>
-      <section><h2>${esc(s.parts.title)}</h2>${partsHTML(s.parts)}</section>
-      <section><h2>Risks</h2><ul class="risks">${s.risks.map((q) => `<li class="${q.stop ? "stop" : ""}">${txt(q.text)}${star(q)}</li>`).join("")}</ul></section>
+      <section class="move"><h2>${esc(s.parts.title)}</h2>${partsHTML(s.parts)}</section>
+      <section class="move"><h2>Risks</h2><ul class="risks">${s.risks.map((q) => `<li class="${q.stop ? "stop" : ""}">${txt(q.text)}${star(q)}</li>`).join("")}</ul></section>
     </div></div>
     <section class="record"><h2>Mold result</h2>
       <div class="blanks">${r.fields.map((f) => `<div>${esc(f)}<i></i></div>`).join("")}</div>
       <div class="ticks"><b>How it came off</b>${r.outcomes.map((t) => `<span>${sq}${esc(t)}</span>`).join("")}</div>
       <div class="ticks"><b>What failed</b>${r.failures.map((t) => `<span>${sq}${esc(t)}</span>`).join("")}</div>
-      <div class="notes">Notes<i></i><i></i></div></section>`;
-  const foot = `<div class="foot"><span>Follow each product's own label and safety data sheet.${page.includes("*<") || page.includes("*\n") ? " * Not yet confirmed against the maker's data sheet." : ""}</span><span>GnomeShell ${esc(D.app)}</span></div>`;
+      <div class="notes" id="notes"><b>Notes</b><i></i><i></i></div></section>`;
+  const foot = `<div class="foot"><span>Follow each product's own label and safety data sheet.${page.includes("*<") ? " * Not yet confirmed against the maker's data sheet." : ""}</span><span>GnomeShell ${esc(D.app)}</span></div>`;
   $("#page").innerHTML = page + foot;
+  // the parts and the risks go in the shorter column; of the ways to share them out, the one that stands lowest
+  const L = $("#left"), R = $("#right"), move = [...document.querySelectorAll(".move")];
+  const put = (n) => { move.forEach((m, i) => (n >> i & 1 ? L : R).append(m)); return Math.max(L.offsetHeight, R.offsetHeight); };
+  put([0, 1, 2, 3].map((n) => [put(n), n]).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0][1]);
+  // when it runs to a second page anyway, there's room for more notes
+  const foots = $(".foot").getBoundingClientRect().bottom - $(".kicker").getBoundingClientRect().top;
+  if (foots > 10.2 * 96) $("#notes").insertAdjacentHTML("beforeend", "<i></i>".repeat(8));
 }
 
 if (D?.gone) $("#page").innerHTML = '<p class="wait">This sheet is no longer open in GnomeShell. Press Build sheet on the Mold tab to make it again.</p>';
@@ -64,7 +71,9 @@ else if (D) {
     $("#mother").value = k;
     $("#mother").onchange = (e) => { k = +e.target.value; render(k); $("#said").textContent = ""; };
   }
+  await document.fonts.ready;
   render(k);
+  document.fonts.ready.then(() => render(k)); // the fonts it uses are loaded now: measured again
   $("#print").onclick = () => window.print();
   $("#pdf").onclick = async () => {
     const b = $("#pdf"), said = $("#said");

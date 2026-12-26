@@ -134,8 +134,7 @@ class _Sheet:
         if self.mother:
             cuts = c.get("pieces")
             n = cuts or self.mother["pieces"]
-            how = "from the Cuts tab" if cuts else "suggested"
-            out.append(self.row("Mother mold", f"{self.mother['name']}, {_n(n, 'piece')} {how}"))
+            out.append(self.row("Mother mold", f"{self.mother['name']}, {_n(n, 'piece')}" + ("" if cuts else " suggested")))
         else:
             out.append(self.row("Mother mold", "None needed"))
         if self.kind == "rigid" and c.get("pieces"):
@@ -144,8 +143,8 @@ class _Sheet:
             p = c.get("skin") or {}
             out.append(self.row("Model loaded", "Original" if p.get("model") == "original" else "Finished skin"))
             if self.shell_from_plan():
-                out.append(self.row("Planned skin", f"{p['thickness_mm']:g} mm, plus {p['clearance_mm']:g} mm clearance"))
-        out += [self.row("Original", self.data["originals"][self.inp["original"]]), self.row("Casting", f"{self.casting['name']}, {_n(self.inp['casts'], 'cast')} planned")]
+                out.append(self.row("Planned skin", f"{p['thickness_mm']:g} mm + {p['clearance_mm']:g} mm clearance"))
+        out += [self.row("Original", self.data["originals"][self.inp["original"]]), self.row("Casting", f"{self.casting['name']}, {_n(self.inp['casts'], 'cast')}")]
         v = self.extras()
         if v:
             out.append(self.row("Added", ", ".join(v)))
@@ -267,7 +266,7 @@ class _Sheet:
             out.append(self.row("Mother mold thickness", mo["thickness"] and mo["thickness"] + (", set under Limits" if limit else ""),
                                 not limit and self.mark(mo["facts"]["thickness_mm"].get("source"))))
             out.append(self.row("Mother mold set", *self.fact("cure", facts=mo["facts"])))
-        out.append(self.row(f"{self.casting['name']}, before opening", *((None, False) if "cure" not in self.casting else (self.casting["cure"].get("value"), self.mark(self.casting["cure"].get("source"))))))
+        out.append(self.row(f"{self.casting['name']} set", *((None, False) if "cure" not in self.casting else (self.casting["cure"].get("value"), self.mark(self.casting["cure"].get("source"))))))
         return out
 
     # ---- sealing and release
@@ -301,7 +300,6 @@ class _Sheet:
             if q:
                 self.used.add(q["text"])
             out.append(self.row("Release, mother mold", q and q["text"], q and self.mark(q["source"])))
-        out.append({"k": "Products used", "write": True})
         return out
 
     # ---- the order of work (judgment, except the mold box's own list)
@@ -311,12 +309,11 @@ class _Sheet:
 
         def add(text, boxes=None, names=None):
             out.append({"text": text, "boxes": boxes, "names": names})
-        add("Seal and release the original as listed under Sealing and release.")
+        add("Seal and release the original as listed.")
         {"brushed": self._brushed, "poured": self._poured, "rigid": self._rigid}[self.kind](add)
         kg = self.a["cast_kg"]
         add(f"Prepare the mold as listed for each cast, then pour the {self.casting['name'].lower()}" + (f": {_kg(kg)}." if kg is not None else "."))
-        add("Let the cast set, open the mold and take it out.")
-        add("Fill in the record below, then press Record a result on the Mold tab.")
+        add("Let the cast set, take it out, and fill in the mold result.")
         return out
 
     def _gaps(self, add):
@@ -339,7 +336,7 @@ class _Sheet:
         cure = self.fact("cure")[0]
         add(("Let the skin dry: " if x["id"] == "latex" else "Let the skin cure: ") + (cure + "." if cure else "time not published."))
         if mo["id"] == "printed":
-            add("Print the test slice and try it over the skin. Then print the shell.")
+            add("Print the test slice, try it on the skin, then print the shell.")
             add("With the original still inside, close the shell pieces round the skin and hold them with bungee cord.")
         else:
             n = c.get("pieces") or mo["pieces"]
@@ -352,7 +349,7 @@ class _Sheet:
         else:
             how = "open the skin at its seam and take out the original" if sid == "slit" else "peel the skin off the original"
         add(f"Take off the mother mold, then {how}.{off}")
-        add("Put the skin back in the mother mold, close it, and stand it with the opening up.")
+        add("Put the skin back in, close the mother mold, and turn its opening up.")
         if self.insert_on():
             add("Pour silicone into the insert mold, to the brim. Once it sets, tear off the thin wall and slide the insert onto the holder.")
             add("Drop the holder's pegs into the slots, turn it clockwise until it clicks, and run a bungee over each corner tab.")
@@ -384,11 +381,12 @@ class _Sheet:
     # ---- risks
 
     def risks(self):
-        out = [{"text": r["text"], "mark": False, "stop": True} for r in self.x["reasons"] if r["points"] <= -100]
+        stop = lambda r: {"text": "Unsuitable. " + r["text"], "mark": False, "stop": True}  # noqa: E731
+        out = [stop(r) for r in self.x["reasons"] if r["points"] <= -100]
         if self.x["verdict"] == "unsuitable" and not out:
             bad = next((r for r in self.x["reasons"] if r["points"] < 0), None)
             if bad:
-                out.append({"text": bad["text"], "mark": False, "stop": True})
+                out.append(stop(bad))
         if not self.m["closed"]:
             out.append({"text": self.a["unknown"][0], "mark": False})
         given = [r.get("v") for r in self.listed]
@@ -420,7 +418,8 @@ class _Sheet:
             other = self.c.get("box_other") if self.kind == "poured" else None
             t = f"Not built yet. The last mold box was for {other.lower()}." if other else "Not built yet."
             return {"title": title, "by_hand": None, "none": t, "list": [], "standing": None, "file": None, "extra": self._loose_cards()}
-        notes = [f"{q['piece'].replace('SHELL_', 'Shell ')} is split into {q['parts']}. Glue the joints" + (" so they don't leak." if self.kind == "poured" else ".") for q in b.get("split") or []]
+        cut = [f"{q['piece'].replace('SHELL_', 'Shell ')} into {q['parts']}" for q in b.get("split") or []]
+        notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they don't leak." if self.kind == "poured" else ".")] if cut else []
         return {"title": title, "by_hand": None, "list": b["parts"], "standing": b["standing"], "built_at": b.get("built_at"), "file": b["file"],
                 "plates": b["plates"], "notes": notes, "extra": []}
 
