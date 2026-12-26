@@ -127,15 +127,19 @@ class _Map:
         # distance to the outline, from points all along it (the base line is open air: not an edge)
         ln = np.linalg.norm(b - a, axis=1)
         k = np.maximum(1, np.ceil(ln / 0.4)).astype(int)
-        i = np.repeat(np.arange(len(k)), k)
-        t = (np.arange(len(i)) - np.repeat(np.cumsum(k) - k, k) + 0.5) / k[i]
-        p = a[i] + (b[i] - a[i]) * t[:, None]
+        of = np.repeat(np.arange(len(k)), k)
+        t = (np.arange(len(of)) - np.repeat(np.cumsum(k) - k, k) + 0.5) / k[of]
+        p = a[of] + (b[of] - a[of]) * t[:, None]
         kd = KDTree(len(p))
         for i, (x, y) in enumerate(p):
             kd.insert((x, y, 0), i)
         kd.balance()
         find = kd.find
-        self.d = np.array([[find((x, y, 0))[2] for y in self.ys] for x in self.xs])
+        near = of[np.array([[find((x, y, 0))[1] for y in self.ys] for x in self.xs])]
+        A, e = a[near], b[near] - a[near]  # from the nearest of those to the very edge it is on
+        q = np.stack(np.meshgrid(self.xs, self.ys, indexing="ij"), 2) - A
+        w = np.clip((q * e).sum(2) / np.maximum((e * e).sum(2), 1e-12), 0, 1)
+        self.d = np.linalg.norm(q - e * w[..., None], axis=2)
         self.d[inside] *= -1
         self.inside = inside
         # past the end of a spout nothing may cover its opening
@@ -309,8 +313,9 @@ def _bits(mask, cell, least=60.0):
 def _find_way(M, tree, part, others, L, key_h, thick, far):
     """The way out that catches least. Sets the part's way, and drop: the spots
     to leave out so it can go (a gap to fill by hand)."""
-    ij = np.argwhere(part.mask)
-    d = M.d[part.mask]
+    test = part.mask & (M.d > M.gap + 0.1)  # right against a straight side it only slides along it
+    ij = np.argwhere(test)
+    d = M.d[test]
     pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
     some = np.arange(0, len(pts), max(1, len(pts) // 400))
     best = None
@@ -329,6 +334,7 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     bad = _caught(tree, pts, thick, part.way, far) if len(some) < len(pts) or best[0][1] else np.zeros(len(pts), bool)
     part.drop = np.zeros_like(part.mask)
     part.drop[ij[bad, 0], ij[bad, 1]] = True
+    part.under = None
     part.extra = float(d[bad].max()) if bad.any() else 0.0
     part.lost = float(bad.mean())
     # behind the face the flange follows an original that gets narrower: what of that would catch is left off
@@ -336,8 +342,11 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     ij = np.argwhere(_grow(part.mask, k) & (M.d <= M.gap) & (M.d > -2 * thick - 4 * M.cell) & (M.Y >= M.y0))
     if len(ij):
         pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
+        air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, -thick)) for x, y in pts)])
+        ij, pts = ij[air], pts[air]
         bad = _caught(tree, pts, thick, part.way, far, (-thick,))
-        part.drop[ij[bad, 0], ij[bad, 1]] = True
+        part.under = np.zeros_like(part.mask)
+        part.under[ij[bad, 0], ij[bad, 1]] = True
     return part
 
 
@@ -425,7 +434,7 @@ def _keys_on(M, tree, L, thick, width, region, lines, y0):
     h, r, _ = key_size(thick, L)
     gap = L["flange_key_gap_mm"]
     lo, hi = thick + 1.0 + r, width - r - KEY_RIM
-    ok = _shrink(region, int(math.ceil((r + KEY_RIM) / M.cell))) & (M.d >= lo) & (M.d <= hi) & (M.Y > y0 + r + KEY_RIM + 1)
+    ok = _shrink(region, int(math.ceil((r + KEY_RIM) / M.cell))) & (M.d >= lo) & (M.d <= hi) & (M.Y > y0 + r + max(KEY_RIM, thick) + 1)
     for ax, at, _, mask in lines:
         near = np.abs((M.X if ax == 0 else M.Y) - at) < r + 3
         ok &= ~(near & _grow(mask, 3))
@@ -511,7 +520,9 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         air = (M.field(W) < 0) & (M.d > gap)
         k = max(1, int(round(NARROW / 2 / M.cell)))
         region = _grow(_shrink(air, k), k) & air & (M.Y >= M.y0)  # stretches too narrow for a flange go
-        thin = sum(float(b.sum()) for b in _bits(air & ~_grow(region, 1) & (M.Y >= M.y0), M.cell, 15.0)) * M.cell ** 2
+        thin = np.zeros_like(region)
+        for b in _bits(air & ~_grow(region, 1) & (M.Y >= M.y0), M.cell, 15.0):
+            thin |= b
         far = float(np.ptp(lc, axis=0).max()) * 2 + 4 * W
         parts, lines = _divide(M, tree, L, h, T, vol, far, region)
         lost = sum(p.drop.sum() for p in parts) * M.cell ** 2
@@ -528,11 +539,14 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         y = float(M.Y[p.drop].mean()) - M.y0
         raise RuntimeError(f"The original reaches round behind the flange about {y:.0f} mm up, so it couldn't be taken off there. Move or turn the cut.")
     P = {"F": F, "M": M, "tree": tree, "L": L, "W": W, "T": T, "gap": gap, "t": float(thick), "c": float(clear), "key": (h, r, tip), "parts": parts, "lines": lines,
-         "region": region, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "co": lc, "tris": np.asarray(tris)}
+         "region": region, "thin": narrow, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "co": lc, "tris": np.asarray(tris)}
     drop = np.zeros_like(region)
     for p in parts:
         drop |= p.drop
     P["drop"] = _grow(drop, 1) if drop.any() else drop
+    for p in parts:
+        if p.under is not None:
+            P["drop"] = P["drop"] | p.under
     P["fill_mm"] = round(worst + gap + M.cell, 1) if worst > 0 else 0.0
     P["keys"] = _keys_on(M, tree, L, thick, W, region & ~P["drop"], lines, M.y0)
     # what the seam doesn't free
@@ -541,7 +555,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     base = (nrm[:, 2] < -0.98) & (cen[:, 2] < float(co[:, 2].min()) + 0.5)
     P["overhang_pct"] = round(100 * ms._overhang_score(cen[~base], nrm[~base], area[~base], nn, d0, tol) / float(area.sum()), 1)
     P["gaps"] = None if webs is None else [dict(w, free=_freed(M, F, w)) for w in webs]
-    _say_notes(P, narrow)
+    _say_notes(P, narrow.any())
     return P
 
 
@@ -603,7 +617,17 @@ def _keys(P, z0, grow=0.0, up=0.0):
     h, r, _ = P["key"]
     top, k = h + grow, draft()
     r0 = r + grow / math.cos(math.radians(KEY_DRAFT)) + up  # at z = 0
-    return _joined([_cone(x, y, z0, top + up, r0 - z0 * k, r0 - (top + up) * k) for x, y in P["keys"]]) if P["keys"] else None
+    if not P["keys"]:
+        return None
+    out = []
+    for x, y in P["keys"]:
+        o = _cone(x, y, z0, top + up, r0 - z0 * k, r0 - (top + up) * k)
+        if y - r0 + z0 * k < P["y0"] + 0.1:  # level with the bench
+            floor = _box(x - 99, P["y0"], z0 - 9, x + 99, y + 99, top + up + 9)
+            ms._fast_bool(o, floor, "INTERSECT")
+            ms._remove(floor)
+        out.append(o)
+    return _joined(out)
 
 
 def _tabs(P):
@@ -723,9 +747,10 @@ def build(latex, P, progress=None):
     say("Shaping the flange")
     M, T, gap = P["M"], P["T"], P["gap"]
     k = 2.0 * T + 4 * M.cell
-    drop = P["drop"] | (_grow(P["region"], 2) & ~P["region"] & (M.d > 1.0) & (M.d < P["W"] - 2 * M.cell))  # what's too narrow, or can't come off
+    drop = P["drop"] | P["thin"]  # what can't come off, or is too narrow
     f = np.maximum(M.field(P["W"], drop), -M.d - k)
     plate = _slab(f, M.xs, M.ys, -T, 0.0)
+    _open_ends(P, plate, P["W"])
     tabs, clips, feet = _tabs(P)
     P["feet"], P["clips"] = len(feet), len(clips)
     for x0, y0, x1, y1 in tabs:
@@ -798,6 +823,15 @@ def build(latex, P, progress=None):
     return _world(P, out)
 
 
+def _open_ends(P, o, width):
+    """Cut a slab off level with the end of every spout it goes round, so nothing covers the opening."""
+    for s in P["spouts"]:
+        if abs(s["top"].z) < s["d"] / 2 + P["t"] + P["c"] + 2:
+            c = mb._cone(s["top"], s["dir"], s["d"] / 2 + width + 1, s["d"] / 2 + width + 1, width + 10)
+            ms._fast_bool(o, c, "DIFFERENCE")
+            ms._remove(c)
+
+
 def _edge(P, width, z0, z1, name="ms_tmp_edge"):
     """The rubber edge as a slab: out to width from the original, down to the bench."""
     M = P["M"]
@@ -805,6 +839,7 @@ def _edge(P, width, z0, z1, name="ms_tmp_edge"):
     floor = _box(-1e4, P["y0"], z0 - 5, 1e4, 1e4, z1 + 5)
     ms._fast_bool(o, floor, "INTERSECT")
     ms._remove(floor)
+    _open_ends(P, o, width)
     return o
 
 
@@ -919,7 +954,7 @@ def way_words(P, q):
     a, d = q
     if d[2] < -0.5 and abs(d[0]) < 0.1 and d[1] < 0.1:
         return "straight back"
-    return "up" if d[1] > 0.9 else "back and out to the side" if d[2] < -0.5 else "out to the side"
+    return "off past the top" if d[1] > 0.9 else "back and out to the side" if d[2] < -0.5 else "out to the side"
 
 
 def steps(P, parts):
@@ -929,13 +964,14 @@ def steps(P, parts):
     slid = [w for w, k in (("feet", feet), ("clips", clips)) if k]
     loose = f - 1 if f > 1 and not clips else 0
     back = {way_words(P, p.way) for p in P["parts"]}
-    away = back.pop() if len(back) == 1 else "back or out to the side"
+    away = back.pop() if len(back) == 1 else "away"
     return [
         f"Stand the flange against the original on the bench, keys toward the first half." + (f" Slide on the {' and '.join(slid)}." if slid else "") + (" Tape the joints on the back." if loose or f > 1 else ""),
         "Fill any gap along the original with clay. Release the flange's face and keys.",
         "Brush the first half over the original and out to the edge of the flange. Let it cure.",
         (f"Slide off the {' and '.join(slid)}. " if slid else "") + "Set the first half of the mother mold on the first half of the skin, and lay both down on it.",
-        f"Draw the flange back off the keys, then {away}{', one part at a time' if f > 1 else ''}. Leave the first half in place.",
+        ("Draw the flange straight back, off its keys and away" if away == "straight back" else f"Draw the flange straight back until its keys are clear, then {away}")
+        + f"{', one part at a time' if f > 1 else ''}. Leave the first half in place.",
         "Put release agent on the bare rubber edge and its sockets, or the halves bond.",
         "Brush the second half over the original and the rubber edge. Let it cure.",
         "Set the second half of the mother mold and tie the halves shut, so both rubber edges are clamped.",
