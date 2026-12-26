@@ -359,7 +359,7 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
     Each new cut splits one piece, upright (any turn) or level. The kept side
     of a cut (normal side) becomes "<piece id>.<cut id>p", the other side
     "<piece id>.<cut id>n". Returns dict(cuts=[{id, parent, point, normal}],
-    before_pct, after_pct)."""
+    before_pct, after_pct, pulls={piece id: the way it comes off})."""
     co, tris = _world_tris(latex_obj)
     cen, nrm, area = _tri_data(co, tris)
     total = float(area.sum())
@@ -385,7 +385,7 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         hs = [h for c in cells for h in c]
         nat = sum((b for _, b in hs), np.zeros(3)) / len(cells)
         over, d = search.best(m, nat)
-        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "nat": nat, "over": over, "stuck": False})
+        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "nat": nat, "over": over, "pull": d, "stuck": False})
     before = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
 
     # upright cuts every 15 degrees plus the box's own axes, and level cuts
@@ -416,8 +416,8 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
                 ap, an = float(area[mp].sum()), float(area[mn].sum())
                 if min(ap, an) < 0.06 * la:
                     continue
-                op, _ = search.best(mp, L["nat"] + n, seams=[-n])
-                on, _ = search.best(mn, L["nat"] - n, seams=[n])
+                op, dp = search.best(mp, L["nat"] + n, seams=[-n])
+                on, dn = search.best(mn, L["nat"] - n, seams=[n])
                 sc = op + on
                 # prefer cuts square to the box, and not stacking layers inside a piece
                 if not (abs(n @ normals[0]) > 0.999 or abs(n @ normals[1]) > 0.999 or n[2] > 0.999):
@@ -425,20 +425,21 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
                 if any(abs(n @ hn) > 0.95 for _, hn in L["hs"]):
                     sc += 0.004 * total
                 if best is None or sc < best[0]:
-                    best = (sc, n, float(dval), mp, mn, op, on)
+                    best = (sc, n, float(dval), mp, mn, op, on, dp, dn)
         if best is None or L["over"] - best[0] < max(0.003 * total, 0.15 * L["over"]):
             L["stuck"] = True
             continue
-        sc, n, dval, mp, mn, op, on = best
+        sc, n, dval, mp, mn, op, on, dp, dn = best
         c = cen[m].mean(0)
         point = c - n * (c @ n - dval)
         cuts.append({"id": cid, "parent": L["id"], "point": point.tolist(), "normal": n.tolist()})
         leaves.remove(L)
-        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "nat": L["nat"] + n, "over": op, "stuck": False})
-        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "nat": L["nat"] - n, "over": on, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "nat": L["nat"] + n, "over": op, "pull": dp, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "nat": L["nat"] - n, "over": on, "pull": dn, "stuck": False})
         cid += 1
     after = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
-    return {"cuts": cuts, "before_pct": round(100 * before / total, 2), "after_pct": round(100 * after / total, 2)}
+    return {"cuts": cuts, "before_pct": round(100 * before / total, 2), "after_pct": round(100 * after / total, 2),
+            "pulls": {l["id"]: [float(x) for x in l["pull"]] for l in leaves}}
 
 
 def _place_cut_plane(name, point, normal, latex_obj):

@@ -141,3 +141,84 @@ def intricate(s=1.0):
 
 
 ALL = {"dome": dome, "relief": relief, "mushroom": mushroom, "figure": figure, "bust": bust, "intricate": intricate}
+
+
+# ---- figures with parts that stand clear of the body, and gaps in known places
+
+def _body(bm, hip=125, head=True):
+    ball(bm, (0, 0, hip + 45), 40, (1, 0.8, 1.35))
+    if head:
+        rod(bm, (0, 0, hip + 90), (0, 0, hip + 120), 20)
+        ball(bm, (0, 0, hip + 138), 30)
+
+
+def _leg(bm, foot, hip, thigh=17, ankle=9, shoe=17):
+    rod(bm, foot, hip, ankle, thigh)
+    ball(bm, foot, shoe, (0.9, 1.3, 0.8))
+
+
+def striding():
+    """Two legs apart front to back on a base: one closed gap, between the legs."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 14), 75)
+    for y in (-45, 45):
+        _leg(bm, (0, y, 18), (0, y * 0.25, 130))
+    _body(bm)
+    return _finish("striding", bm, 2.0)
+
+
+def runner():
+    """One leg on a plinth, the other stretched out behind with a big shoe on it."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 40), 60, 52)
+    _leg(bm, (0, -8, 45), (0, 0, 160), 18, 11, 18)
+    _leg(bm, (0, 120, 120), (0, 10, 165), 17, 9, 19)
+    _body(bm, 155)
+    return _finish("runner", bm, 2.0)
+
+
+def raised_arm():
+    """A figure on one thick stem, an arm up and out with a fist on it."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 120), 40, 36)
+    _body(bm, 110)
+    rod(bm, (25, 0, 185), (95, 0, 260), 9)
+    ball(bm, (100, 0, 266), 21)
+    return _finish("raised_arm", bm, 2.0)
+
+
+def hip_arm():
+    """An arm on the hip of a figure on a thick stem: one closed gap, at x from about 40 to 90."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 130), 40, 36)
+    _body(bm, 110)
+    rod(bm, (30, 0, 190), (105, 0, 150), 10)
+    rod(bm, (105, 0, 150), (25, 0, 112), 10)
+    ball(bm, (105, 0, 150), 11)
+    return _finish("hip_arm", bm, 2.0)
+
+
+def two_gaps():
+    """Legs apart on a base and an arm on the hip: two closed gaps, both facing front."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 14), 75)
+    for x in (-40, 40):
+        _leg(bm, (x, 0, 18), (x * 0.4, 0, 130))
+    _body(bm)
+    rod(bm, (30, 0, 205), (115, 0, 160), 10)
+    rod(bm, (115, 0, 160), (25, 0, 125), 10)
+    ball(bm, (115, 0, 160), 11)
+    return _finish("two_gaps", bm, 2.0)
+
+
+def two_feet():
+    """Standing legs with nothing under them, so each foot is open below."""
+    bm = bmesh.new()
+    for x in (-40, 40):
+        rod(bm, (x, 0, -10), (x, 0, 25), 18)
+        rod(bm, (x, 0, 15), (x * 0.4, 0, 130), 10, 18)
+    _body(bm)
+    return _finish("two_feet", bm, 2.0)
+
+
+POSED = {"striding": striding, "runner": runner, "raised_arm": raised_arm, "hip_arm": hip_arm, "two_gaps": two_gaps, "two_feet": two_feet}

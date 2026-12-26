@@ -63,7 +63,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.25.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.26.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2416,7 +2416,7 @@ def _seam_cards(cards):
     s = load_settings()
     out = []
     for c in cards or []:
-        card, info = seam.card_solid(latex, c["point"], c["out"], float(c["top"]), width=float(s["seam_w_mm"]),
+        card, info = seam.card_solid(latex, c["point"], c["out"], float(c["top"]), bottom=c.get("bottom"), width=float(s["seam_w_mm"]),
                                      thick=float(s["seam_t_mm"]), gap=float(s["seam_gap_mm"]),
                                      rim_w=float(s["seam_rim_w_mm"]), rim_t=float(s["seam_rim_t_mm"]))
         out.append((card, info, c))
@@ -2555,7 +2555,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 1"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
@@ -2580,15 +2580,20 @@ def job_advise(inputs=None, peek=False, insert=None):
     if peek and not same:
         return {"methods": []}
     inp = advisor.check_inputs(data, inputs or kept.get("inputs"))
-    m = kept["measures"] if same else measure.measure(latex, s, lim, progress)
+    if same:
+        m, places = kept["measures"], kept.get("places") or {}
+    else:
+        m = measure.measure(latex, s, lim, progress, _gaps_of(latex))
+        places = m.pop("places")
     out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
-        _write_json(path, {"key": key, "measures": m, "inputs": inp, "given": moldlog.snapshot(out, data)})
+        _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "given": moldlog.snapshot(out, data)})
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data))
     try:
         out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
     except RuntimeError:  # the results can't be read; the Results panel says so
         out["similar"] = []
+    out["places"] = places
     return out
 
 
@@ -2845,7 +2850,7 @@ def _web_list(webs):
 
 def job_web_find():
     progress("Looking for gaps")
-    return {"webs": gapweb.find(_latex(), progress)}
+    return {"webs": _gaps_of(_latex())}
 
 
 def job_web_click(point, look):
