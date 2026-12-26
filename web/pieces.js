@@ -436,6 +436,7 @@ export function initPieces(root, ctx) {
   function open(method) {
     P.on = true; P.method = method; root.hidden = false; document.body.classList.add("pv-on"); start();
     view.s = 0; view.cut = { way: "off", at: 0.5 }; $("#pvApart").value = 0; $("#pvApartV").textContent = "0%"; $("#pvCutAt").value = 50; $("#pvCutAt").hidden = true; press("#pvCut", "off");
+    if (P.scan !== ctx.scan()) { P.choice = {}; P.shots = {}; } // tried out on another scan
     P.scan = ctx.scan(); ask(true); ctx.opened();
   }
   // anything it was made from may change while it's open: made again by itself, or marked as out of date

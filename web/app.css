@@ -791,6 +791,7 @@ button.plabel.mark { pointer-events: auto; }
 .plabel.mark.wide { white-space: nowrap; margin-top: -20px; border-width: 1px; }
 
 /* the preview of the finished mold pieces, over the 3D view */
+.view > .busy { z-index: 9; }
 .pv { position: absolute; inset: 0; z-index: 8; background: #3b4045; container-type: size; }
 .pv-in { height: 100%; display: grid; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .pv-side { grid-row: 1; min-width: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; background: var(--panel); border-right: 1px solid var(--line); }
