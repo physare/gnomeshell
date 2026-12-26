@@ -275,7 +275,7 @@ def _brushed(J, latex, say, voxel):
         if seams == "multi_piece":
             why = "GnomeShell builds a flange for one seam, not for a skin in this many pieces. The skin is shown parted along the cuts, without edges or keys."
             for o, spec in _split(body, J["skin_pieces"], "SKIN"):
-                out.append(_piece(o, o.name, f"Skin, piece {o.name.split('_')[-1]}", rubber, "half", _pull(spec), spec.get("order", 0), approx=why))
+                out.append(_piece(o, o.name, f"Skin {o.name.split('_')[-1]}", rubber, "half", _pull(spec), spec.get("order", 0), approx=why))
         else:
             o = moldbox._main(body)
             o.name = o.data.name = "SKIN_1"
@@ -296,7 +296,7 @@ def _brushed(J, latex, say, voxel):
     shells, rep = _shell(two or outer, J, kw)
     for o in shells:
         n = o.name[len(ms.PIECE_PREFIX):]
-        out.append(_piece(o, o.name, f"Mother mold, piece {n}", mother, "shell", list(o.get("pull_direction", (0, 0, 1))), int(o.get("order", 0)), approx=about))
+        out.append(_piece(o, o.name, f"Mother mold {n}", mother, "shell", list(o.get("pull_direction", (0, 0, 1))), int(o.get("order", 0)), approx=about))
     cast = _copy(original, "ms_look_cast")
     if kw.get("insert"):
         say("Making the insert")
@@ -397,7 +397,7 @@ def _plaster(J, latex, say):
         out.append(_piece(o, "PLASTER_1", "Plaster mold", "plaster", "block", pull, approx=why))
     else:
         for o, spec in _split(block, J["pieces"], "PLASTER"):
-            out.append(_piece(o, o.name, f"Plaster mold, piece {o.name.split('_')[-1]}", "plaster", "shell", _pull(spec), spec.get("order", 0), approx=why))
+            out.append(_piece(o, o.name, f"Plaster mold {o.name.split('_')[-1]}", "plaster", "shell", _pull(spec), spec.get("order", 0), approx=why))
         if not out:
             raise Trouble("The cuts leave no mold pieces. Check them on the Cuts tab.")
     return out + _inner(latex, _copy(latex, "ms_look_cast")), []

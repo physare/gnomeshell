@@ -7,6 +7,7 @@ screens to your browser on http://127.0.0.1:8765, and does the geometry
 with Blender. Only your own computer can reach it.
 """
 
+import base64
 import io
 import json
 import math
@@ -52,6 +53,7 @@ import measure  # noqa: E402
 import advisor  # noqa: E402
 import estimate  # noqa: E402
 import moldbox  # noqa: E402
+import pieces as moldpieces  # noqa: E402
 import results as moldlog  # noqa: E402
 import sheet  # noqa: E402
 import bambu  # noqa: E402
@@ -1844,6 +1846,7 @@ def _skin_info(latex):
     data = _advisor_data()
     size = max(latex.dimensions)
     out = dict(c, materials=advisor.skins(size, data), clearance_default=skin.CLEARANCE_MM)
+    out["chosen"] = os.path.isfile(os.path.join(STATE["folder"], SKIN_FILE))  # said by hand, not just where it starts
     if c["model"] != skin.ORIGINAL:
         given = ((_read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}).get("given") or {}).get("methods") or []
         out["suggest"] = next((m.get("id") for m in given if m.get("id") in advisor.BRUSHED), advisor.BRUSHED[0])
@@ -2795,7 +2798,8 @@ def job_sheet(v):
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
-               picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None)
+               picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
+               pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None)
     sid = uuid.uuid4().hex[:12]
     SHEETS[sid] = out
     for k in list(SHEETS)[:-30]:
@@ -3259,7 +3263,9 @@ def worker_main(job_path):
         if job.get("spouts"):
             latex["spouts"] = json.dumps(job["spouts"])
         latex["skin"] = json.dumps(job.get("skin") or {})
-        if a.get("send") == "shell":
+        if a.get("look"):
+            res = _pieces_look(latex, a["look"])
+        elif a.get("send") == "shell":
             res = job_send_shell(a["settings"])
         elif a.get("send") == "parts":
             res = job_send_parts(a["settings"])
@@ -3282,6 +3288,184 @@ def worker_main(job_path):
         _write_json(out, {"error": str(e) or e.__class__.__name__})
     sys.stdout.flush()
     os._exit(0)
+
+
+# ----------------------------------------------------- piece previews
+# The finished pieces of a mold, to look at before anything is built (see
+# pieces.py). One at a time, in a Blender of its own beside the build queue, so
+# neither the window nor a build waits for it: first a rough look, then the good
+# one. Its files stay in folders of their own under the temp folder. What was
+# worked out is kept until the model or something it depends on changes.
+PIECES = {"jobs": [], "next": 1, "lock": threading.Lock(), "scan": None}
+PIECES_KEPT = 12
+PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_")
+
+
+def _pieces_key(shape, args, spouts, limits):
+    s = args["settings"]
+    keep = {k: v for k, v in args.items() if k not in ("settings", "scan")}
+    keys = [k for k in SHELL_KEYS if not k.startswith(("test_slice", "split_", "peg_"))] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
+    return json.dumps([shape, spouts, keep, {k: s.get(k) for k in keys}, limits], sort_keys=True)
+
+
+def job_pieces_scan():
+    """The model as it is now, for a preview to work from. Written again only when it changed."""
+    latex = _latex()
+    if _open_edge_count(latex):
+        raise RuntimeError("The model has holes in its surface, so its mold can't be shown. Press Repair mesh on the Scan tab.")
+    shape, had = _shape_key(latex), PIECES["scan"]
+    if not had or had["shape"] != shape or not os.path.isfile(had["path"]):
+        path = os.path.join(PREVIEW_DIR, f"pieces-scan-{uuid.uuid4().hex[:8]}.stl")
+        ms._write_stl(path, *ms._world_tris(latex))
+        if had:
+            pieces_stop()  # it was reading the old one
+            _drop_file(had["path"])
+        PIECES["scan"] = {"shape": shape, "path": path}
+    return shape, PIECES["scan"]["path"], _spouts(latex)
+
+
+def _pieces_public(j):
+    return {k: j.get(k) for k in ("id", "state", "progress", "error", "look", "seconds", "first_s")}
+
+
+def pieces_start(args):
+    """Show a method's pieces: the ones kept if nothing changed, else a new preview in place of the one running."""
+    if not STATE.get("latex") or not STATE.get("folder"):
+        raise RuntimeError("Load a scan first.")
+    if args.get("scan") not in (None, STATE["name"]):
+        raise RuntimeError("Another scan is open now. Go back to its tab first.")
+    s = load_settings()
+    s.update({k: v for k, v in (args.get("settings") or {}).items() if k in s})
+    check_settings(s)
+    args = dict(args, settings={k: v for k, v in s.items() if k != "gnomework_token"})
+    shape, path, spouts = run_job(job_pieces_scan)  # it waits its turn instead of turning away what is pressed next
+    key = _pieces_key(shape, args, spouts, {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(PIECES_LIMITS)})
+    with PIECES["lock"]:
+        had = next((j for j in PIECES["jobs"] if j["key"] == key and j["state"] in ("running", "done")), None)
+        if had:
+            PIECES["jobs"].remove(had)
+            PIECES["jobs"].append(had)  # the last one used goes last
+        _pieces_kill(had)
+        if had:
+            return _pieces_public(had)
+        j = {"id": PIECES["next"], "key": key, "state": "running", "progress": "Starting", "error": None, "look": None, "proc": None, "started": time.time()}
+        PIECES["next"] += 1
+        j["dir"] = os.path.join(PREVIEW_DIR, f"pieces-{j['id']}")
+        os.makedirs(j["dir"])
+        _write_json(os.path.join(j["dir"], "job.json"), {"name": STATE["name"], "preview_dir": j["dir"], "url_dir": f"pieces-{j['id']}", "scan": path, "spouts": spouts,
+                                                         "skin": {}, "args": {"look": args}})
+        PIECES["jobs"].append(j)
+        old = [x for x in PIECES["jobs"] if x["state"] != "running"]
+        for x in [x for x in old if x["state"] != "done"] + [x for x in old if x["state"] == "done"][:-PIECES_KEPT]:
+            PIECES["jobs"].remove(x)
+            shutil.rmtree(x["dir"], ignore_errors=True)
+    threading.Thread(target=_pieces_run, args=(j,), daemon=True).start()
+    return _pieces_public(j)
+
+
+def _pieces_kill(but=None):
+    for j in PIECES["jobs"]:
+        if j["state"] == "running" and j is not but:
+            j["state"] = "cancelled"
+            if j["proc"] is not None:
+                j["proc"].kill()
+
+
+def pieces_stop():
+    with PIECES["lock"]:
+        _pieces_kill()
+    return {"ok": True}
+
+
+def pieces_state(pid):
+    j = next((x for x in PIECES["jobs"] if x["id"] == pid), None)
+    return _pieces_public(j) if j else {"id": pid, "state": "gone"}
+
+
+def _pieces_run(j):
+    try:
+        flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        with PIECES["lock"]:
+            if j["state"] != "running":
+                return
+            proc = j["proc"] = subprocess.Popen(_worker_cmd(os.path.join(j["dir"], "job.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                stdin=subprocess.DEVNULL, creationflags=flags, text=True, encoding="utf-8", errors="replace")
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line.startswith("@@progress "):
+                j["progress"] = line[len("@@progress "):]
+            elif line == "@@look":
+                j["look"] = _read_json(os.path.join(j["dir"], "look.json"), j["look"])
+                j.setdefault("first_s", round(time.time() - j["started"], 1))
+            print("  [pieces " + str(j["id"]) + "]", line, flush=True)
+        proc.wait()
+        res = _read_json(os.path.join(j["dir"], "result.json"), None)
+        with PIECES["lock"]:
+            if j["state"] == "running":
+                bad = "The preview stopped before it finished. Try again." if res is None else res.get("error")
+                j.update(state="failed" if bad else "done", error=bad, progress="", seconds=round(time.time() - j["started"], 1))
+    except Exception as e:
+        traceback.print_exc()
+        if j["state"] == "running":
+            j.update(state="failed", error=str(e))
+    finally:
+        j["proc"] = None
+
+
+def _pieces_look(latex, a):
+    """In the preview's own Blender: the pieces, rough and then good, as files for the screen."""
+    data, s = _advisor_data(), a["settings"]
+    J = dict(a, data=data, spouts=_spouts(latex), printer=_printer(s), shell_kw=lambda sp_, two, insert: _shell_kw(s, sp_, two, insert), back=None)
+    if a.get("relief") and a["seam"] == "one_piece":
+        co, tris = ms._world_tris(latex)
+        b = measure._flat_back(co, *ms._tri_data(co, tris))
+        J["back"] = None if b is None else [float(x) for x in b[2]]
+    if a["method"] in moldbox.METHODS:
+        J["box"] = moldbox.check(a.get("box"), data)
+    rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
+    for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
+        last = not rough or rev == 2
+        say = progress if not rough else lambda t, w="First look" if not last else "Adding detail": progress(f"{w}: {t[0].lower() + t[1:]}")
+        try:
+            got = moldpieces.make(latex, J, most, say)
+        except Exception:
+            if not last:  # the coarse copy may be too coarse for this shape; the good one still has its turn
+                traceback.print_exc()
+                continue
+            raise
+        out = []
+        for q in got["pieces"]:
+            raw, lo, hi = moldpieces.pack(q["obj"])
+            f = f"{rev}-{q['name']}.bin"
+            with open(os.path.join(PREVIEW_DIR, f), "wb") as fh:
+                fh.write(raw)
+            out.append(dict({k: v for k, v in q.items() if k != "obj"}, url=f"/api/preview/{os.path.basename(PREVIEW_DIR)}/{f}",
+                            lo=[round(float(x), 2) for x in lo], hi=[round(float(x), 2) for x in hi]))
+        for o in list(bpy.data.objects):
+            if o is not latex:
+                ms._remove(o)
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "kind": got["kind"], "size": got["size"]})
+        print("@@look", flush=True)
+    return {"ok": True}
+
+
+def pieces_picture(v):
+    """Save a picture of the preview in the scan's folder, beside its other files. Never over an earlier one."""
+    raw = str(v.get("picture") or "")
+    if not raw.startswith("data:image/png;base64,"):
+        raise RuntimeError("There's no picture to save.")
+    if not STATE.get("folder") or v.get("scan") != STATE["name"]:
+        raise RuntimeError("Another scan is open now. Go back to its tab, then save the picture.")
+    base = safe_name(f"{STATE['name']} - {v.get('title') or 'mold pieces'}")
+    path, k = os.path.join(STATE["folder"], base + ".png"), 1
+    while os.path.exists(path):
+        k += 1
+        path = os.path.join(STATE["folder"], f"{base} {k}.png")
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(raw.split(",", 1)[1]))
+    if v.get("open"):
+        _show_in_folder(path)
+    return {"file": os.path.basename(path), "path": path}
 
 
 # ----------------------------------------------------------------- updates
@@ -3445,6 +3629,8 @@ def _work_waiting():
     n = sum(1 for j in BUILDS["jobs"] if j["state"] in ("queued", "running"))
     if n:
         out.append(f"{n} build{'s' if n != 1 else ''}")
+    if any(j["state"] == "running" for j in PIECES["jobs"]):
+        out.append("piece preview")
     if PHONE is not None and (PHONE.scans.busy() or PHONE.scans.receiving()):
         out.append("phone scan")
     if time.time() - STATE["hold_at"] < HOLD_S:
@@ -3612,7 +3798,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, recent())
         if p.startswith("/api/preview/"):
             sub = p[len("/api/preview/"):].split("/")
-            if len(sub) == 2 and re.fullmatch(r"build-\d+", sub[0]):  # a queued build's own previews
+            if len(sub) == 2 and re.fullmatch(r"(build|pieces)-\d+", sub[0]):  # a queued build's own previews, or a piece preview's
                 return self._file(os.path.join(PREVIEW_DIR, sub[0], os.path.basename(sub[1])))
             return self._file(os.path.join(PREVIEW_DIR, os.path.basename(p)))
         if p.startswith("/api/last_build/"):
@@ -3622,6 +3808,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         if p == "/api/builds":
             return self._send(200, builds_list())
+        if p == "/api/pieces":
+            return self._send(200, pieces_state(int(self.path.partition("?id=")[2] or 0)))
         if p == "/api/tabs":
             return self._send(200, tabs_load())
         if p == "/api/info":
@@ -3761,6 +3949,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_box_preview, data.get("box") or {}))
             if p == "/api/two_piece":
                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
+            if p == "/api/pieces":
+                return self._send(200, pieces_stop() if data.get("stop") else pieces_start(data))
+            if p == "/api/pieces_picture":
+                return self._send(200, pieces_picture(data))
             if p == "/api/build_cancel":
                 return self._send(200, build_cancel(int(data.get("id") or 0)))
             if p == "/api/tabs":
@@ -3980,6 +4172,7 @@ def main():
             except Exception:
                 traceback.print_exc()
             print("  Window closed, quitting." if not STATE["quit"] else "  A newer GnomeShell took over, quitting.", flush=True)
+            pieces_stop()  # nobody is left to look at it
             shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
             if PHONE is not None:
                 PHONE.close()
