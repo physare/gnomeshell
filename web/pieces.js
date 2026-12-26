@@ -83,28 +83,16 @@ function surface(material, color, size) {
   const M = MATERIALS[material];
   const mat = new THREE.MeshPhysicalMaterial({ color, roughness: M.rough, metalness: 0, clearcoat: ["fiberglass"].includes(material) ? 0.5 : 0, clearcoatRoughness: 0.25 });
   if (M.clear) Object.assign(mat, { thickness: size * 0.012, ior: 1.4, attenuationColor: color.clone(), attenuationDistance: size * 0.02, specularIntensity: 0.8 });
-  mat.userData = { clear: M.clear, u: { uSize: { value: size }, uBump: { value: M.bump * size / 200 }, uPlaneV: { value: new THREE.Vector4() }, uProj: { value: new THREE.Matrix4() }, uCap: { value: color.clone().multiplyScalar(0.72) } } };
+  mat.userData = { clear: M.clear, u: { uSize: { value: size }, uBump: { value: M.bump * size / 200 } } };
   mat.defines = { ...mat.defines, GRAIN: M.grain };
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, mat.userData.u);
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vObj; varying vec3 vObjN;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvObj = position; vObjN = normal;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\n${GRAIN}\n#ifdef CUT\nuniform vec4 uPlaneV; uniform mat4 uProj; uniform vec3 uCap;\n#endif`)
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\n${GRAIN}`)
       .replace("#include <color_fragment>", "#include <color_fragment>\nvec2 gr = grainAt(); diffuseColor.rgb *= 1.0 - gr.y;")
-      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (uBump > 0.0) normal = bumped(-vViewPosition, normal, gr.x * uBump);")
-      // the inside of a cut solid is what shows through the cut, so there it is drawn as the cut face itself
-      .replace("#include <opaque_fragment>", `
-        #ifdef CUT
-          gl_FragDepth = gl_FragCoord.z;
-          if (!gl_FrontFacing) {
-            vec3 p = -vViewPosition; float d = dot(uPlaneV.xyz, p);
-            vec4 c = uProj * vec4(p * (-uPlaneV.w / d), 1.0);
-            gl_FragDepth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 1.0);
-            outgoingLight = uCap;
-          }
-        #endif
-        #include <opaque_fragment>`);
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (uBump > 0.0) normal = bumped(-vViewPosition, normal, gr.x * uBump);");
   };
-  mat.customProgramCacheKey = () => `pieces${M.grain}${mat.defines.CUT ? "c" : ""}`;
+  mat.customProgramCacheKey = () => `pieces${M.grain}`;
   return mat;
 }
 
@@ -127,7 +115,7 @@ function backdrop(top, low) {
 export class PiecesView {
   constructor(canvas) {
     this.canvas = canvas;
-    const R = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    const R = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
     R.setPixelRatio(Math.min(devicePixelRatio, 2));
     R.toneMapping = THREE.NeutralToneMapping; R.toneMappingExposure = 0.92;
     R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap;
@@ -142,7 +130,7 @@ export class PiecesView {
     this.scene.add(key, key.target);
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.34 })); this.floor.receiveShadow = true; this.scene.add(this.floor);
     this.group = new THREE.Group(); this.scene.add(this.group);
-    this.s = 0; this.cut = { way: "off", at: 0.5 }; this.items = []; this.picked = null; this.dirty = 2;
+    this.s = 0; this.cut = { way: "off", at: 0.5 }; this.items = []; this.picked = null; this.dirty = 2; this.box = new THREE.Box3(new V3(-1, -1, 0), new V3(1, 1, 1));
     this.lost = false; canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; }); canvas.addEventListener("webglcontextrestored", () => { this.lost = false; this.scene.environment = studio(R); this.dirty = 2; });
   }
   resize() {
@@ -150,7 +138,7 @@ export class PiecesView {
     this.renderer.setSize(r.width, r.height, false);
     this.camera.aspect = r.width / r.height; this.camera.updateProjectionMatrix(); this.dirty = 2;
   }
-  clear() { this.items.forEach((x) => { x.mesh.geometry.dispose(); x.mesh.material.dispose(); }); this.group.clear(); this.items = []; this.dirty = 2; }
+  clear() { this.items.forEach((x) => { x.mesh.geometry.dispose(); x.mesh.material.dispose(); x.cap?.forEach((m) => m.material.dispose()); }); this.group.clear(); this.items = []; this.dirty = 2; }
   // pieces with their files read: [{...piece, geo}]
   put(list, size) {
     const had = new Map(this.items.map((x) => [x.q.name, x.on]));
@@ -194,10 +182,10 @@ export class PiecesView {
       if (m.morphTargetInfluences) m.morphTargetInfluences[0] = 0.12 + 0.88 * smooth((this.s - 0.15) / 0.5);
       if (m.visible) box.union(b.set(new V3(...x.q.lo), new V3(...x.q.hi)).translate(off.copy(m.position)));
       const u = m.material, cut = this.cut.way !== "off";
-      if (!!u.defines.CUT !== cut) { if (cut) u.defines.CUT = ""; else delete u.defines.CUT; u.needsUpdate = true; }
-      u.side = cut ? THREE.DoubleSide : THREE.FrontSide; u.shadowSide = cut ? THREE.DoubleSide : THREE.FrontSide;
       u.transmission = cut ? 0 : u.userData.clear;
+      if (!!u.clippingPlanes !== cut) u.needsUpdate = true;
       u.clippingPlanes = cut ? [x.plane = this.plane(m.position)] : null; u.clipShadows = cut;
+      this.capped(x, cut && m.visible);
       u.emissive.copy(x.color); u.emissiveIntensity = this.picked?.includes(x.q.name) ? 0.32 : 0;
     }
     if (box.isEmpty()) box.set(new V3(-1, -1, 0), new V3(1, 1, 1));
@@ -209,6 +197,26 @@ export class PiecesView {
     this.floor.scale.setScalar(r * 14); this.floor.position.set(c.x, c.y, box.min.z - r * 0.002);
     this.dirty = 2;
   }
+  // the face of the cut: the plane drawn where it is inside the solid, which is where
+  // more of the solid's back sides than front sides lie behind it
+  capped(x, on) {
+    if (!x.cap) {
+      if (!on) return;
+      const count = (side, op) => { const m = new THREE.Mesh(x.mesh.geometry, new THREE.MeshBasicMaterial({ side, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op }));
+        if (x.mesh.morphTargetInfluences) m.morphTargetInfluences = x.mesh.morphTargetInfluences; x.mesh.add(m); return m; };
+      const k = this.items.indexOf(x), Z = THREE.ZeroStencilOp;
+      const face = new THREE.Mesh(this.sheet ||= new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: x.color.clone().multiplyScalar(0.8), side: THREE.DoubleSide, stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: Z, stencilZFail: Z, stencilZPass: Z }));
+      x.cap = [count(THREE.BackSide, THREE.IncrementWrapStencilOp), count(THREE.FrontSide, THREE.DecrementWrapStencilOp), face];
+      x.cap[0].renderOrder = x.cap[1].renderOrder = 10 + 2 * k; face.renderOrder = 11 + 2 * k;
+      face.onAfterRender = (R) => R.clearStencil();
+      this.group.add(face);
+    }
+    x.cap.forEach((m) => { m.visible = on; });
+    if (!on) return;
+    x.cap[0].material.clippingPlanes = x.cap[1].material.clippingPlanes = [x.plane];
+    const f = x.cap[2]; f.scale.setScalar(this.size * 8); x.plane.projectPoint(x.mesh.position, f.position); f.quaternion.setFromUnitVectors(new V3(0, 0, 1), x.plane.normal);
+    f.material.color.copy(x.color).multiplyScalar(this.picked?.includes(x.q.name) ? 1.15 : 0.8);
+  }
   plane(off) { // the cut goes through the same place in every piece, wherever the piece has moved to
     const w = this.cut.way, n = w === "front" ? new V3(0, 1, 0) : w === "side" ? new V3(-1, 0, 0) : new V3(0, 0, -1), lo = this.all().min, hi = this.all().max;
     const a = n.dot(lo), b = n.dot(hi), at = Math.min(a, b) + (Math.abs(b - a)) * (w === "front" ? this.cut.at : 1 - this.cut.at) + 0.013;
@@ -216,6 +224,7 @@ export class PiecesView {
   }
   all() { if (this._all?.of !== this.items) { const b = new THREE.Box3(); this.items.filter((x) => x.q.role !== "cup").forEach((x) => b.expandByPoint(new V3(...x.q.lo)).expandByPoint(new V3(...x.q.hi))); this._all = b; b.of = this.items; } return this._all; }
   spread(s) { // keep everything in view, at the zoom the person chose
+    if (!this.items.length) { this.s = s; return; }
     const was = this.box, r0 = was.getSize(new V3()).length(), c0 = was.getCenter(new V3());
     this.s = s; this.apply(); this.follow(c0, r0);
   }
@@ -243,7 +252,6 @@ export class PiecesView {
       far = Math.max(far, q.dot(v) + Math.max(Math.abs(q.dot(up)), Math.abs(q.dot(rt)) / cam.aspect) / t);
     }
     far = Math.max(far, 1) * 1.1;
-    cam.near = far / 60; cam.far = far * 30; cam.updateProjectionMatrix();
     this.orbit.target.copy(c); cam.position.copy(c).addScaledVector(v, far); this.orbit.update(); this.dirty = 2;
   }
   render() {
@@ -253,22 +261,19 @@ export class PiecesView {
     this.draw(this.camera);
   }
   draw(cam) {
-    cam.updateMatrixWorld();
-    for (const x of this.items) if (x.plane && this.cut.way !== "off") { // the cut in the camera's own space, for the cut faces
-      const p = x.plane.clone().applyMatrix4(cam.matrixWorldInverse), u = x.mesh.material.userData.u;
-      u.uPlaneV.value.set(p.normal.x, p.normal.y, p.normal.z, p.constant); u.uProj.value.copy(cam.projectionMatrix);
-    }
+    const r = this.box.getSize(new V3()).length() * 0.55, d = cam.position.distanceTo(this.box.getCenter(new V3())); // only as deep as it has to be, so thin layers stay apart
+    cam.near = Math.max(d - r, r * 0.02); cam.far = d + r * 8; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     this.renderer.render(this.scene, cam);
   }
   hit(e) {
     const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
-    const h = ray.intersectObjects(this.items.filter((x) => x.mesh.visible).map((x) => x.mesh)).find((q) => { const x = this.items.find((i) => i.mesh === q.object); return this.cut.way === "off" || x.plane.distanceToPoint(q.point) > 0; });
+    const h = ray.intersectObjects(this.items.filter((x) => x.mesh.visible).map((x) => x.mesh), false).find((q) => { const x = this.items.find((i) => i.mesh === q.object); return this.cut.way === "off" || x.plane.distanceToPoint(q.point) > 0; });
     return h ? h.object.userData.name : null;
   }
   // a clean picture on white, w by h, as it stands now (or at share s, from dir)
   shoot(w, h, { s, dir } = {}) {
-    const R = this.renderer, was = { s: this.s, pos: this.camera.position.clone(), at: this.orbit.target.clone(), picked: this.picked, asp: this.camera.aspect, pr: R.getPixelRatio(), near: this.camera.near, far: this.camera.far };
+    const R = this.renderer, was = { s: this.s, pos: this.camera.position.clone(), at: this.orbit.target.clone(), picked: this.picked, asp: this.camera.aspect, pr: R.getPixelRatio() };
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     this.picked = null; if (s != null) this.s = s;
     this.apply(); this.scene.background = this.light; this.floor.material.opacity = 0.2;
@@ -276,7 +281,7 @@ export class PiecesView {
     this.frame(dir);
     this.draw(this.camera); c.getContext("2d").drawImage(this.canvas, 0, 0, w, h);
     this.scene.background = this.dark; this.floor.material.opacity = 0.34;
-    Object.assign(this, { s: was.s, picked: was.picked }); R.setPixelRatio(was.pr); this.camera.near = was.near; this.camera.far = was.far;
+    Object.assign(this, { s: was.s, picked: was.picked }); R.setPixelRatio(was.pr);
     this.camera.position.copy(was.pos); this.orbit.target.copy(was.at); this.orbit.update(); this.apply(); this.resize();
     this.dirty = 0; this.draw(this.camera); this.dirty = 2; // nothing of the picture is left on the screen
     return c;
@@ -453,7 +458,9 @@ export function initPieces(root, ctx) {
     else if (b.id === "pvAll") { view.items.forEach((q) => { q.on = q.q.shown; }); view.apply(); view.frame(); list(); }
     else if (b.closest("#pvMethods")) { if (d.v !== P.method) { stop(); P.method = d.v; ask(true); } }
     else if (b.closest("[data-choice]")) { const k = b.closest("[data-choice]").dataset.choice; stop(); P.choice[P.method] = { ...P.choice[P.method], [k]: d.v }; ask(true); }
-    else if (b.closest("#pvCut")) { view.cut = { ...view.cut, way: d.v }; press("#pvCut", d.v); $("#pvCutAt").hidden = d.v === "off"; view.apply(); if (d.v !== "off") view.frame({ front: new V3(0.35, -1, 0.3), side: new V3(1, -0.35, 0.3), top: new V3(0.35, -0.6, 1) }[d.v]); }
+    else if (b.closest("#pvCut")) {
+      const n = { front: [0, 1], side: [1, 0] }[d.v], along = n && view.items.some((x) => x.q.moves.some((m) => Math.abs(m.pull[0] * n[0] + m.pull[1] * n[1]) > 0.9 && ["shell", "half", "rubber"].includes(x.q.role)));
+      view.cut = { way: d.v, at: along ? 0.4 : 0.5 }; $("#pvCutAt").value = view.cut.at * 100; press("#pvCut", d.v); $("#pvCutAt").hidden = d.v === "off"; view.apply(); if (d.v !== "off") view.frame({ front: new V3(0.35, -1, 0.3), side: new V3(1, -0.35, 0.3), top: new V3(0.35, -0.6, 1) }[d.v]); }
     else if (b.id === "pvStop") { stop(); if (P.look) { P.stale = true; say(); } else close(); }
     else if (b.id === "pvClose") close();
     else if (b.id === "pvAgain") ctx.again().then(() => { if (P.on && ctx.measured()) ask(false); });

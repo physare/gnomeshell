@@ -214,7 +214,7 @@ def _slits(body, latex, cards, t, size):
         # how far in the cut reaches: an upright card starts from the middle of the model, one that leans just under the surface
         deep = -max(3.0, 2.5 * t) if c.get("along") else float(np.median((co - P) @ o))
         out.append({"point": P.tolist(), "out": o.tolist(), "along": along.tolist(), "from": round(float(lo), 1), "to": round(float(hi), 1), "wide": round(wide, 2),
-                    "deep": round(deep, 1), "skin": t, "own": bool(c.get("along")) or lo + P[2] > co[:, 2].min() + 5})
+                    "deep": round(deep, 1), "skin": t, "own": bool(c.get("along") or lo + P[2] > co[:, 2].min() + 5)})
     ms._remove(core)
     return out, lost
 
