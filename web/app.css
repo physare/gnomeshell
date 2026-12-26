@@ -768,6 +768,12 @@ body.no-panel .panel { display: none; }
 .adv-list.steps-list { counter-reset: st; }
 .adv-list.steps-list li { grid-template-columns: 18px minmax(0, 1fr); }
 .adv-list.steps-list li::before { counter-increment: st; content: counter(st); color: var(--latex-soft); font-variant-numeric: tabular-nums; }
+.est-facts { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.est-from { display: block; color: var(--muted); }
+#priceList .group { background: var(--card); }
+#priceList a { color: var(--latex-soft); }
+.adv .kv.est { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+.kv.est dt > .faint { display: block; }
 
 /* the Mold advisor's findings, shown on the model */
 .adv-show { display: grid; grid-template-columns: minmax(0, 1fr) 15px; gap: 8px; align-items: center; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--card); color: var(--text); font: inherit; text-align: left; }

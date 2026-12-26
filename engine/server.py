@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 import zlib
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -49,6 +50,7 @@ import cleanup as scanclean  # noqa: E402
 import paint_mask  # noqa: E402
 import measure  # noqa: E402
 import advisor  # noqa: E402
+import estimate  # noqa: E402
 import moldbox  # noqa: E402
 import results as moldlog  # noqa: E402
 import sheet  # noqa: E402
@@ -61,7 +63,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.25.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.26.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -198,7 +200,10 @@ SHELL_NOZZLES = ("0.4", "0.8")
 
 BUSY_LOCK = threading.Lock()  # one job at a time; checked and taken in one step
 STATE = {"latex": None, "name": None, "folder": None, "progress": "", "busy": False,
-         "last_ping": None, "bye_at": None, "quit": False, "job_end": 0.0}
+         "last_ping": None, "bye_at": None, "quit": False, "job_end": 0.0,
+         # for an update that waits its turn (see updates below)
+         "writing": 0, "wrote_at": 0.0, "hold_at": 0.0, "restarting": None, "restart_pending": None, "restart_error": None}
+GATE = threading.RLock()  # whether new work may start, and how many requests are changing something
 JOBS = queue.Queue()
 
 
@@ -1218,7 +1223,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     if not slices_only:
         _built_keep("shell", inputs, summary, [part_label(o.name) for o in pieces] + [part_label(o.name) for o in ms._pieces(tests=True)] +
                     (["Insert holder", "Insert mold"] if insert_info else []) + [part_label(p["name"]) for p in extras if p["name"].startswith(("SEAM_CARD_", "FLANGE_"))],
-                    channels=summary["channels"], notches=summary["notches"], hole_d_mm=settings["hole_d_mm"], insert=insert_info, two_piece=two_info)
+                    channels=summary["channels"], notches=summary["notches"], hole_d_mm=settings["hole_d_mm"], insert=insert_info, two_piece=two_info,
+                    printed=dict(_printed_size([(co, t) for _, co, t, _ in main]), flange=any(n.startswith("FLANGE_") for n, _, _, _ in main)))
     progress("Done")
     return summary
 
@@ -1353,7 +1359,7 @@ def job_box_build(spec, settings):
         "fits_plate": not any(it["too_big"] for pl in plan for it in pl), "order": [], "slices_only": False, "open_pieces": open_pieces,
         "box": _box_info(P, rep), "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "scan_dims": [round(x, 1) for x in latex.dimensions]}
     _write_json(os.path.join(folder, "info.json"), {k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")})
-    _built_keep("box", _box_inputs(latex, spec, settings), summary, [q["label"] for q in parts])
+    _built_keep("box", _box_inputs(latex, spec, settings), summary, [q["label"] for q in parts], printed=_printed_size([(q[1], q[2]) for q in main]))
     progress("Done")
     return summary
 
@@ -2500,6 +2506,54 @@ def advisor_limits(v):
     return advisor_options()
 
 
+# The person's own prices are kept the same way, and win over the built-in ones.
+def _prices_file():
+    return os.path.join(OUT_ROOT, "mold prices.json")
+
+
+def _own_prices():
+    own = _read_json(_prices_file(), {})
+    return own if isinstance(own, dict) else {}
+
+
+def mold_prices(v=None):
+    """Every price in use. v: {"set": {"key", "product", "amount", "unit", "price"}},
+    {"reset": key} to go back to the built-in price, or {"reset": true} for all of them."""
+    names, own = estimate.names(advisor.load_data()), _own_prices()
+    if v:
+        r = v.get("set")
+        if r:
+            if r.get("key") not in names:
+                raise RuntimeError("Pick a material from the list.")
+            c = estimate.own_container(r)
+            own[r["key"]] = {"product": c["product"], "amount": float(r["amount"]), "unit": r["unit"], "price": c["price"], "read": time.strftime("%Y-%m-%d")}
+        elif v.get("reset") is True:
+            own = {}
+        else:
+            own.pop(v.get("reset"), None)
+        os.makedirs(OUT_ROOT, exist_ok=True)
+        _write_json(_prices_file(), own)
+    built_in, now = estimate.load_prices(), estimate.load_prices(own)
+    return {"prices": [{"key": k, "name": n, "own": own.get(k) if now.get(k, [{}])[0].get("own") else None, "built_in": built_in.get(k) or []} for k, n in names.items()],
+            "units": [{"id": k, "name": estimate.UNIT_WORD.get(k, k)} for k in estimate.UNITS]}
+
+
+def _printed_now(latex, s, data):
+    """What the shell and the mold box took as built, for the methods they still fit: {method: {"shell" | "box": size}}."""
+    out, built = {}, _built(STATE["folder"])
+    b = built.get("shell") or {}
+    if b.get("printed") and b.get("inputs"):
+        now = _shell_inputs(latex, {}, s)
+        if not sheet.changes(b["inputs"], {k: now[k] for k in ("model", "skin")}) and sheet.same({k: v for k, v in b["inputs"]["settings"].items() if k in now["settings"]}, now["settings"]):
+            for k in advisor.BRUSHED:
+                if not sheet.other_skin(b["inputs"].get("skin"), k, data):
+                    out[k] = {"shell": b["printed"]}
+    b = built.get("box") or {}
+    if b.get("printed") and b.get("inputs") and not sheet.changes(b["inputs"], _box_inputs(latex, b["box"]["spec"], s)):
+        out[b["box"]["spec"]["method"]] = {"box": b["printed"]}
+    return out
+
+
 def _advice_key(latex, s, lim):
     return ["places 1"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
@@ -2534,6 +2588,7 @@ def job_advise(inputs=None, peek=False, insert=None):
     out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
         _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "given": moldlog.snapshot(out, data)})
+    estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data))
     try:
         out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
     except RuntimeError:  # the results can't be read; the Results panel says so
@@ -2641,6 +2696,11 @@ def _box_inputs(latex, spec, settings):
         "model": _shape_key(latex), "spouts": _spouts(latex), "spec": moldbox.check(spec, data),
         "settings": {k: settings.get(k) for k in ("pour_d_mm", "vent_d_mm", "vent_min_mm3", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")},
         "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_"))}}))
+
+
+def _printed_size(parts):
+    """The volume and surface of printed parts, [(points, triangles)], for what they take to print."""
+    return {"mm3": round(sum(abs(float(ms._tri_volume(co, t))) for co, t in parts)), "mm2": round(sum(float(np.sum(ms._tri_data(co, t)[2])) for co, t in parts))}
 
 
 def _built_keep(kind, inputs, summary, parts, **more):
@@ -3223,13 +3283,20 @@ def worker_main(job_path):
 
 # ----------------------------------------------------------------- updates
 # New versions go to the public GitHub repo's main branch, with version.json
-# saying which version it is. The app checks that file once when it opens;
-# installing downloads the branch as a zip, unpacks it over this folder and
-# starts the new engine in this one's place.
+# saying which version it is. The app checks that file once when it opens.
+# Update downloads the branch as a zip straight away, busy or not, and keeps it
+# in memory. Once nothing is running it's written over this folder and the new
+# engine starts in this one's place, so a build or a save never runs on a mix
+# of old and new files, or gets cut off by the restart.
 UPDATE_REPO = "physare/gnomeshell"
 UPDATE_BRANCH = "main"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UPDATE = {"checked": 0, "info": None}
+UPDATE = {"checked": 0, "info": None, "staged": None, "waiter": None}
+APPLY_LOCK = threading.Lock()      # one hand writes the new files
+DOWNLOAD_LOCK = threading.Lock()   # one Update at a time
+QUIET_S = 2.0       # nothing running and nothing saved for this long before restarting
+HOLD_S = 90.0       # how long a window's "don't restart yet" lasts without being said again
+TAKEOVER_S = 120.0  # a new engine that hasn't taken over by now isn't coming
 SKIP_ON_UPDATE = {"README.md", "NEXT.md", "mockups", "version.json", ".gitattributes", ".gitignore"}
 
 
@@ -3266,11 +3333,28 @@ def update_check(force=False):
 
 
 def update_install():
-    info = update_check(force=True)
-    if not info.get("newer"):
-        raise RuntimeError("There's no newer version to install." if not info.get("error") else
-                           "Couldn't reach GitHub to download the update. Check the internet connection and try again.")
-    import io
+    """Download the newer version and line it up. Nothing is written here; see
+    _restart_when_free."""
+    with DOWNLOAD_LOCK:
+        if STATE["restarting"]:
+            raise RuntimeError(f"GnomeShell is already restarting into {STATE['restarting']}.")
+        info = update_check(force=True)
+        if not info.get("newer"):
+            raise RuntimeError("There's no newer version to install." if not info.get("error") else
+                               "Couldn't reach GitHub to download the update. Check the internet connection and try again.")
+        files = _download_update(info)
+        running = _engine_on_disk()  # to notice a newer copy unzipped over this one meanwhile
+        with GATE:
+            UPDATE["staged"] = {"version": info["latest"], "files": files, "running": running}
+            STATE["restart_pending"], STATE["restart_error"] = info["latest"], None
+            if UPDATE["waiter"] is None or not UPDATE["waiter"].is_alive():
+                UPDATE["waiter"] = threading.Thread(target=_restart_when_free, daemon=True)
+                UPDATE["waiter"].start()
+        return {"ok": True, "version": info["latest"], "changed": len(files), "waiting": _work_waiting()}
+
+
+def _download_update(info):
+    """The files that differ from the ones here, as {path: bytes}."""
     import zipfile
     # the release's own tag when version.json names one, so a half-finished push to main never reaches anyone
     ref = f"tags/{info['tag']}" if info.get("tag") else f"heads/{UPDATE_BRANCH}"
@@ -3281,31 +3365,143 @@ def update_install():
             raise
         data = _fetch(f"https://codeload.github.com/{UPDATE_REPO}/zip/refs/heads/{UPDATE_BRANCH}", timeout=180)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        files = {}
+        names = {}
         for n in z.namelist():
             parts = n.replace("\\", "/").split("/")[1:]  # drop the "gnomeshell-main/" (or tag) folder
             if not parts or not parts[-1] or ".." in parts or parts[0] in SKIP_ON_UPDATE:
                 continue
-            files["/".join(parts)] = n
-        if "engine/server.py" not in files or "web/index.html" not in files:
+            names["/".join(parts)] = n
+        if "engine/server.py" not in names or "web/index.html" not in names:
             raise RuntimeError("The update download doesn't look like GnomeShell. Nothing was changed.")
-        changed = 0
-        for rel, n in files.items():
+        files = {}
+        for rel, n in names.items():
             new = z.read(n)
             dest = os.path.join(APP_DIR, *rel.split("/"))
             if os.path.isfile(dest):
                 with open(dest, "rb") as f:
                     if f.read() == new:
                         continue  # unchanged; leaves the running launcher alone too
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            tmp = dest + ".new"
-            with open(tmp, "wb") as f:
-                f.write(new)
-            os.replace(tmp, dest)
-            changed += 1
-    if not os.environ.get("GNOMESHELL_NO_RESTART"):
-        threading.Timer(1.0, _restart_engine).start()
-    return {"ok": True, "version": info["latest"], "changed": changed}
+            files[rel] = new
+    return files
+
+
+def _engine_on_disk():
+    try:
+        with open(os.path.join(APP_DIR, "engine", "server.py"), "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def apply_update():
+    """Write the downloaded version over this folder: all of it or none of it.
+    Returns whether it was written."""
+    with APPLY_LOCK:
+        staged, UPDATE["staged"] = UPDATE["staged"], None
+        if not staged:
+            return False
+        if _engine_on_disk() != staged["running"]:
+            return False  # someone put another version here by hand: leave it be
+        done, temps = [], []
+        try:
+            for rel, new in staged["files"].items():  # everything on disk first, then swapped in
+                dest = os.path.join(APP_DIR, *rel.split("/"))
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                temps.append((dest + ".new", dest))
+                with open(dest + ".new", "wb") as f:
+                    f.write(new)
+            for tmp, dest in temps:
+                old = None
+                if os.path.isfile(dest):
+                    with open(dest, "rb") as f:
+                        old = f.read()
+                os.replace(tmp, dest)
+                done.append((dest, old))
+        except Exception:
+            for dest, old in reversed(done):  # put back what was swapped
+                try:
+                    if old is None:
+                        os.remove(dest)
+                    else:
+                        with open(dest, "wb") as f:
+                            f.write(old)
+                except OSError:
+                    traceback.print_exc()
+            for tmp, _ in temps:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            raise
+        return True
+
+
+def _work_waiting():
+    """What an update has to wait for. Empty when nothing is in the way."""
+    out = []
+    if STATE["busy"]:
+        out.append("job")
+    n = sum(1 for j in BUILDS["jobs"] if j["state"] in ("queued", "running"))
+    if n:
+        out.append(f"{n} build{'s' if n != 1 else ''}")
+    if PHONE is not None and (PHONE.scans.busy() or PHONE.scans.receiving()):
+        out.append("phone scan")
+    if time.time() - STATE["hold_at"] < HOLD_S:
+        out.append("result form")  # a mold result typed but not saved yet
+    return out
+
+
+def _hold_work(version):
+    """Stop (or with None, let through again) anything new, for the restart."""
+    STATE["restarting"] = version
+    if PHONE is not None:
+        PHONE.scans.held = bool(version)
+
+
+def _restart_when_free():
+    """Wait until nothing is running or being saved, then write the new files
+    and start the new engine. New work is turned away from that moment on, so
+    there's nothing for the restart to cut off."""
+    while True:
+        time.sleep(0.25)
+        with GATE:
+            staged = UPDATE["staged"]
+            if not staged:
+                return
+            if (_work_waiting() or STATE["writing"] or time.time() - STATE["wrote_at"] < QUIET_S
+                    or STATE["quit"] or STATE["bye_at"]):  # window closing: main() installs it on the way out
+                STATE["free_at"] = None
+                continue
+            STATE["free_at"] = STATE.get("free_at") or time.time()
+            if time.time() - STATE["free_at"] < QUIET_S:
+                continue
+            version = staged["version"]
+            _hold_work(version)
+        try:
+            written = apply_update()
+        except Exception:
+            traceback.print_exc()
+            written = False
+        if not written:
+            with GATE:
+                _hold_work(None)
+                STATE["restart_pending"] = None
+                STATE["restart_error"] = (f"The update to {version} couldn't be written, so nothing was changed. "
+                                          "Try Update again after starting GnomeShell afresh, or run GnomeShell-Setup.bat.")
+            return
+        if os.environ.get("GNOMESHELL_NO_RESTART"):
+            with GATE:
+                _hold_work(None)
+                STATE["restart_pending"] = None
+            return
+        stuck = (f"GnomeShell {version} is installed, but it couldn't restart by itself. "
+                 "Close this window and open GnomeShell again from its shortcut.")
+        _restart_engine()
+        end = time.time() + TAKEOVER_S
+        while time.time() < end and not STATE["restart_error"]:
+            time.sleep(0.25)  # the new engine asks this one to quit, which ends this thread too
+        with GATE:
+            _hold_work(None)
+            STATE["restart_pending"], STATE["restart_error"] = None, stuck
+        return
 
 
 def _restart_engine():
@@ -3334,6 +3530,19 @@ def _restart_engine():
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
         ".stl": "model/stl", ".woff2": "font/woff2", ".json": "application/json"}
+
+
+class EngineServer(ThreadingHTTPServer):
+    """Takes a port only when nothing else is listening on it. Python's own
+    server reuses the address, and on Windows that lets it share a port another
+    program (a test web server, say) already listens on, with no error: the
+    loading screen then talks to that program and never opens."""
+    allow_reuse_address = os.name != "nt"  # elsewhere it never shares a port, only skips the wait after a restart
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3378,13 +3587,19 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/ping":
             STATE["last_ping"] = time.time()
             STATE["bye_at"] = None
-            return self._send(200, {"ok": True, "version": APP_VERSION, "boot": BOOT, "restart_error": STATE.get("restart_error")})
+            query = self.path.partition("?")[2]
+            if query in ("hold=1", "hold=0"):
+                STATE["hold_at"] = time.time() if query == "hold=1" else 0.0
+            return self._send(200, {"ok": True, "version": APP_VERSION, "boot": BOOT, "restart_error": STATE["restart_error"],
+                                    "restart_pending": STATE["restart_pending"], "restarting": STATE["restarting"]})
         if p == "/api/status":
             return self._send(200, {"busy": STATE["busy"], "progress": STATE["progress"]})
         if p == "/api/settings":
             return self._send(200, load_settings())
         if p == "/api/advisor":
             return self._send(200, advisor_options())
+        if p == "/api/mold_prices":
+            return self._send(200, mold_prices())
         if p == "/api/results":
             try:
                 return self._send(200, results_all())
@@ -3442,6 +3657,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else b""
+        if p in ("/api/update_check", "/api/update_install"):
+            return self._command(p, body)
+        with GATE:  # counted, so an update's restart waits for it; none starts once the restart has
+            version = STATE["restarting"]
+            if not version:
+                STATE["writing"] += 1
+        if version:
+            return self._send(400, {"error": f"GnomeShell is restarting into {version}. Try again in a moment."})
+        try:
+            return self._command(p, body)
+        finally:
+            with GATE:
+                STATE["writing"] -= 1
+                STATE["wrote_at"] = time.time()
+
+    def _command(self, p, body):
         try:
             if p == "/api/load":
                 res = self._busy(job_load, body, unquote(self.headers.get("X-Filename", "scan.stl")))
@@ -3450,9 +3681,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/update_check":
                 return self._send(200, update_check(bool(data.get("force"))))
             if p == "/api/update_install":
-                if STATE["busy"] or builds_waiting():
-                    raise RuntimeError("Wait for GnomeShell to finish what it's doing (and any builds in the queue), then update.")
-                return self._send(200, update_install())
+                if data.get("hold"):
+                    STATE["hold_at"] = time.time()
+                return self._send(200, update_install())  # busy or not: installing and restarting wait their turn
             if p == "/api/load_recent":
                 return self._send(200, self._busy(job_load_recent, data["name"]))
             if p == "/api/prep":
@@ -3476,6 +3707,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, sheet_pdf(dict(data, port=self.server.server_address[1])))
             if p == "/api/results":
                 return self._send(200, results_op(data, self._busy))
+            if p == "/api/mold_prices":
+                return self._send(200, mold_prices(data))
             if p == "/api/advisor_limits":
                 return self._send(200, advisor_limits(data))
             if p == "/api/web_find":
@@ -3647,12 +3880,33 @@ def open_window(url):
     return None
 
 
+def take_port(first=(), wait_s=10.0):
+    """The server, on a port nothing else has. `first` are ports an older
+    GnomeShell has just let go of: the open window is there, so they're tried
+    before the others, and for a while (Windows can take a moment)."""
+    for port in first:
+        end = time.time() + wait_s
+        while True:
+            try:
+                return EngineServer(("127.0.0.1", port), Handler), port
+            except OSError:
+                if time.time() >= end:
+                    break
+                time.sleep(0.25)
+    for port in range(PORT, PORT + 10):
+        try:
+            return EngineServer(("127.0.0.1", port), Handler), port
+        except OSError:
+            continue
+    return None, None
+
+
 def _engine_at(port):
     """What a GnomeShell engine already running on this port says about itself, or None."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/info", timeout=1) as r:
             info = json.loads(r.read() or b"{}")
-            return info if r.status == 200 and "out_root" in info else None
+            return info if r.status == 200 and isinstance(info, dict) and "out_root" in info else None
     except Exception:
         return None
 
@@ -3671,6 +3925,7 @@ def main():
     # already running? open another window onto it, but only if it's this same version.
     # An older engine left running (say, from before an update) gets asked to quit, and
     # if it can't be, this one starts on the next free port instead.
+    freed = []
     for port in range(PORT, PORT + 10):
         info = _engine_at(port)
         if info is None:
@@ -3682,15 +3937,10 @@ def main():
         if _ask_to_quit(port):
             for _ in range(40):  # it finishes any job first
                 if _engine_at(port) is None:
+                    freed.append(port)
                     break
                 time.sleep(0.25)
-    httpd = None
-    for port in range(PORT, PORT + 10):
-        try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-            break
-        except OSError:
-            continue
+    httpd, port = take_port(freed)
     if httpd is None:
         print("  No free port for GnomeShell. Close other GnomeShell windows, or end blender.exe in Task Manager.", flush=True)
         os._exit(1)
@@ -3716,7 +3966,16 @@ def main():
         gone_quiet = STATE["last_ping"] and since(STATE["last_ping"]) > 180  # no window has checked in for 3 min
         never_came = not STATE["last_ping"] and now - started > 300         # the window never opened
         building = (PHONE is not None and PHONE.scans.busy() or builds_waiting()) and not STATE["quit"]  # a phone scan or queued build finishes first
-        if (closed or said_bye or gone_quiet or never_came or STATE["quit"]) and not STATE["busy"] and not building:
+        saving = STATE["writing"] and not STATE["quit"]
+        if (closed or said_bye or gone_quiet or never_came or STATE["quit"]) and not STATE["busy"] and not building and not saving:
+            try:
+                if not STATE["quit"]:
+                    apply_update()  # downloaded while busy, and closed before the restart: next start is the new one
+                else:
+                    with APPLY_LOCK:
+                        pass  # don't leave in the middle of writing one
+            except Exception:
+                traceback.print_exc()
             print("  Window closed, quitting." if not STATE["quit"] else "  A newer GnomeShell took over, quitting.", flush=True)
             shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
             if PHONE is not None:

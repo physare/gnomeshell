@@ -1,4 +1,4 @@
 {
-  "version": "0.25.0",
+  "version": "0.26.0",
   "notes": "- The Mold advisor shows its findings on the model. Press a reason with an eye and the view turns to the place: each closed gap with its number, the suggested seam, parting line or cuts, thin parts, and overhang that remains.\n- One button takes a marked gap to Gap webs with its web already in place, and a suggested seam to Seam card, Two-piece skin, Mold box or Cuts.\n- Arms, legs and the head are measured one by one. A part that is too tight on its own gets an opening of its own, and the reason says so.\n- Suggest a spot under Seam card places a card for those parts too.\n- Turn the marks off with Mold findings in the Show menu."
 }
