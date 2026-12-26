@@ -3282,8 +3282,7 @@ def update_install():
             raise RuntimeError("There's no newer version to install." if not info.get("error") else
                                "Couldn't reach GitHub to download the update. Check the internet connection and try again.")
         files = _download_update(info)
-        with open(os.path.join(APP_DIR, "engine", "server.py"), "rb") as f:
-            running = f.read()  # to notice a newer copy unzipped over this one meanwhile
+        running = _engine_on_disk()  # to notice a newer copy unzipped over this one meanwhile
         with GATE:
             UPDATE["staged"] = {"version": info["latest"], "files": files, "running": running}
             STATE["restart_pending"], STATE["restart_error"] = info["latest"], None
@@ -3325,6 +3324,14 @@ def _download_update(info):
     return files
 
 
+def _engine_on_disk():
+    try:
+        with open(os.path.join(APP_DIR, "engine", "server.py"), "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
 def apply_update():
     """Write the downloaded version over this folder: all of it or none of it.
     Returns whether it was written."""
@@ -3332,9 +3339,8 @@ def apply_update():
         staged, UPDATE["staged"] = UPDATE["staged"], None
         if not staged:
             return False
-        with open(os.path.join(APP_DIR, "engine", "server.py"), "rb") as f:
-            if f.read() != staged["running"]:
-                return False  # someone put another version here by hand: leave it be
+        if _engine_on_disk() != staged["running"]:
+            return False  # someone put another version here by hand: leave it be
         done, temps = [], []
         try:
             for rel, new in staged["files"].items():  # everything on disk first, then swapped in
