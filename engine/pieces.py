@@ -163,7 +163,9 @@ def _inside(latex, t, voxel):
     if not len(o.data.polygons):
         ms._remove(o)
         return None
-    return moldbox._main(o)
+    o = moldbox._main(o)
+    o.name = o.data.name = "ms_look_inside"  # not a passing one: the shell build clears those away
+    return o
 
 
 def _split(solid, specs, name):
@@ -342,7 +344,7 @@ def _shell(outer, J, kw):
 
 def _inner(original, cast):
     """What stands in the mold: the original while it is made, the cast ever after."""
-    o = original if original.name.startswith("ms_tmp_inside") else _copy(original, "ms_look_original")
+    o = original if original.name.startswith("ms_look_inside") else _copy(original, "ms_look_original")
     return [_piece(cast, "CAST", "Cast", "cast", "cast", swap=["ORIGINAL"]),
             _piece(o, "ORIGINAL", "Original", "original", "cast", shown=False, swap=["CAST"], about="In the mold's place for the cast while the mold is made.")]
 
@@ -436,23 +438,29 @@ def apart(out, lo, hi):
     late = [q["order"] for q in out if q["role"] in ("shell", "wall", "base", "vent")]
     first, last = min(late, default=0), max(late, default=0)
     span = max(1, last - first)
+    core = np.vstack([ms._world_tris(q["obj"])[0] for q in out if q["role"] in ("cast", "skin", "half", "rubber")])  # everything inside
     inner = {"half": 0.26, "rubber": 0.26}
     for q in out:
         r, pull = q["role"], np.array(q["pull"], float)
         if r in ("cast", "flange", "cup") or not pull.any():
             q["moves"] = []
             continue
-        start = 0.32 * (q["order"] - first) / span if last > first and r in ("shell", "wall", "base", "vent") else 0.0
-        far, end = step, start + 0.6
+        # off sideways far enough that nothing of it is left over what it was round
+        ends = ms._world_tris(q["obj"])[0] @ pull
+        clear = max(float((core @ pull).max()) - float(ends.min()), 0.0) + 0.05 * size
+        start = 0.26 * (q["order"] - first) / span if last > first and r in ("shell", "wall", "base", "vent") else 0.0
+        far, end = step, start + 0.32
         if r in ("shell", "wall", "base"):
+            if lifts:
+                far = max(step, clear)
             if "half" in roles or ("rubber" in roles and not lifts):
                 far = step * 1.45 if r != "wall" else step
             if lifts and pull[2] > 0.3:  # over the top of what lifts off after it
-                far = step + up / max(0.3, pull[2])
+                far = max(step, clear) + up / max(0.3, pull[2])
         elif r in inner and not (r == "rubber" and lifts):
-            start, end, far = 0.3, 0.9, inner[r] * size
+            start, end, far = 0.2, 0.9, inner[r] * size
         elif r in ("skin", "rubber", "block"):
-            start, end = (0.0, 1.0) if r == "block" else (0.4, 1.0)
+            start, end = (0.0, 1.0) if r == "block" else (0.52, 1.0)
             far = max(up, 0.5 * size if flat else 0.0) + (0.04 * size)
         elif r == "holder":
             start, end, far = 0.1, 0.8, 0.62 * size
