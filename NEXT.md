@@ -21,7 +21,7 @@ In order:
 3. **Plaster piece molds.** Turn the cuts into pieces with keys, wall thickness and printed dams to pour against, and check each piece against the pull it needs.
 4. **Hand-laid mother molds.** Parting lines and printed shims for plaster, troweled plastic and fiberglass shells.
 5. **Better measurements.** Overhang that also counts parts hidden behind other parts after every cut, stretch limb by limb instead of from the summed outline, and thickness that ignores a relief's own backing.
-6. **His own prices.** A price per kilogram or gallon he can type in, and the cost of each method from it. No prices until he does.
+6. **Estimated prices and times.** Built-in prices in `engine/mold_prices.json`, read from sellers' pages with a date and a link, which he can replace with his own. The cost and the time to a ready mold on every method. A missing price or time says Not available.
 7. **More from the results.** Photos with a result, and advice that counts the person's own product names. When a measurement is changed in the app, measure the scans behind old results again, so old and new numbers can be compared.
 8. **Planned skins, checked against real ones.** Compare a brushed skin with the thickness that was planned, and set the 0.5 mm extra clearance from results instead of judgment. Record the planned thickness with a result. Thicker spots by hand (a filled undercut), and the flap a seam card leaves.
 9. **Mold boxes, checked against a real pour.** Print and pour one of each kind, and set the joint room, printed wall and brace depth from results instead of judgment. Then: a stronger joint where a thin side is split for the printer, a bed that also fills in under overhangs on the first side, and a pour plug that can be placed by hand.
