@@ -210,12 +210,11 @@ def _copy(obj, name, matrix=None):
     return ms._new_obj(name, me)
 
 
-def _main(obj, lowest=False):
-    """Just the biggest bit (or the lowest): what a cut leaves loose is dropped."""
+def _main(obj):
+    """Just the biggest bit: what a cut leaves loose is dropped."""
     name = obj.name
     bits = ms._split_loose(obj)
-    key = (lambda o: -min(v.co.z for v in o.data.vertices)) if lowest else ms._volume
-    best = max(bits, key=key)
+    best = max(bits, key=ms._volume)
     for o in bits:
         if o is not best:
             ms._remove(o)
