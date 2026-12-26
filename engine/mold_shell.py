@@ -1883,8 +1883,9 @@ def _channel_room(u, v, D, floor):
 
 def _place_channels(local, tris, box, zs, r, edge, wall, mm, skip):
     """Where each bungee channel goes: [(sx, sy, z, a)], a being how far its
-    middle sits in from the box's corner edge, and how far every side of the
-    box has to move out for them. A channel sits where the settings put it
+    middle sits in from the box's corner edge; how far every side of the box
+    has to move out for them; and whether any corner lacks the room, a cut
+    through the channel there or not. A channel sits where the settings put it
     unless that leaves less than the wall to the cavity somewhere along it;
     then it moves out, toward the corner. When the corner has no room for that
     (a model that fills its box right into the corners), the box grows by what
@@ -1895,7 +1896,7 @@ def _place_channels(local, tris, box, zs, r, edge, wall, mm, skip):
     of those isn't made, so it doesn't move anything."""
     x0, y0, z0, x1, y1, z1 = box
     want, least, D = edge + r, min(edge, CHANNEL_EDGE_MIN_MM * mm) + r, r + wall
-    rooms, grow = {}, 0.0
+    rooms, grow, tight = {}, 0.0, False
     for sx in (-1, 1):
         for sy in (-1, 1):
             u = ((x1 - local[:, 0] if sx > 0 else local[:, 0] - x0) + (y1 - local[:, 1] if sy > 0 else local[:, 1] - y0)) / math.sqrt(2)
@@ -1904,6 +1905,7 @@ def _place_channels(local, tris, box, zs, r, edge, wall, mm, skip):
             for z in zs:
                 room = _channel_room(u[e], local[e, 2] - z, D, z0 - z) if len(e) else math.inf
                 rooms[sx, sy, z] = room
+                tight |= room < least
                 if room < least and not skip(sx, sy, z, least, (least - room) / math.sqrt(2)):
                     grow = max(grow, (least - room) / math.sqrt(2))
     if grow:
@@ -1913,7 +1915,7 @@ def _place_channels(local, tris, box, zs, r, edge, wall, mm, skip):
         room += grow * math.sqrt(2)
         a = want if room > want - 0.01 * mm else max(room, least)
         out.append((sx, sy, z, a))
-    return out, grow
+    return out, grow, tight
 
 
 def _shell_setup(latex_obj, p, planes, cuts, frame, report):
@@ -1977,9 +1979,10 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
                     return True
         return False
 
-    placed, grow = ([], 0.0) if contour or not zs else \
+    placed, grow, tight = ([], 0.0, False) if contour or not zs else \
         _place_channels(local, np.asarray(tris), (x0, y0, z0, x1, y1, z1), zs, r, edge, wall, mm, cut_through)
     x0, y0, x1, y1 = x0 - grow, y0 - grow, x1 + grow, y1 + grow
+    report["corners_tight"] = tight
     if grow:
         report["box_grown_mm"] = round(grow / mm, 1)  # every side
     bm = bmesh.new()
@@ -2007,7 +2010,7 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
 
     # clearance check: the whole length of every channel, against the cavity
     if holes is not None:
-        bvh = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
+        bvh = BVHTree.FromPolygons(co.tolist(), tris.tolist())
         worst = min(bvh.find_nearest(R @ q)[3] for q in rims)
         report["channel_clearance_mm"] = round(worst / mm, 2)
     report["box_mm"] = [round(float(v) / mm, 1) for v in (x1 - x0, y1 - y0, z1 - z0)]
