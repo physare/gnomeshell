@@ -928,9 +928,10 @@ def split_big(parts, vol, settings, progress=None):
 # ------------------------------------------------------------ in words
 
 def steps(P, rep):
-    """The order of the work, for this box."""
-    kind, screws = P["kind"], len(P["screws"])
-    hold = f"screw it down from {'outside' if kind == 'halves' else 'below'} ({_count(screws, 'screw')})" if screws else "glue it down"
+    """The order of the work, for this box. Before a box is worked out, screws
+    is None: how the original is held isn't known yet."""
+    kind, screws = P["kind"], len(P["screws"] or [])
+    hold = f"screw it down from {'outside' if kind == 'halves' else 'below'} ({_count(screws, 'screw')})" if screws else "glue it down" if P["screws"] is not None else "screw or glue it down"
     rods = [r for r in P["rods"] if r.get("loose")]
     now = [k for k, r in enumerate(rods, 1) if not r.get("late")]
     late = [k for k, r in enumerate(rods, 1) if r.get("late")]

@@ -4,6 +4,7 @@ import { OrbitControls } from "./vendor/OrbitControls.js";
 import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
+import { LEN, convText, kgText, lText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -3281,9 +3282,8 @@ const skinBuilt = (res) => (res.skin ? `
 // The engine measures the model and ranks the ways to mold it; this shows them.
 var ADV = { opt: null, r: null, open: new Set(), seq: 0 }; // var: showScan may run before this line
 const advUS = () => window.__units?.get() === "in";
-const advRound = (v) => String(+(v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)));
-const advKg = (v, us = advUS()) => (us ? (v * 2.20462 < 1 ? `${advRound(v * 35.274)} oz` : `${advRound(v * 2.20462)} lb`) : v < 1 ? `${Math.round(v * 1000)} g` : `${advRound(v)} kg`);
-const advL = (v) => (advUS() ? (v * 0.264172 < 0.25 ? `${advRound(v * 33.814)} fl oz` : `${advRound(v * 0.264172)} gal`) : v < 1 ? `${Math.round(v * 1000)} ml` : `${advRound(v)} L`);
+const advKg = (v, us = advUS()) => kgText(v, us);
+const advL = (v) => lText(v, advUS());
 const advText = (t) => maskEsc(t).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? advKg(+v) : advL(+v)));
 const advPlural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const ADV_VERDICT = { suited: ["Suited", ""], possible: ["Possible", " warn"], unsuitable: ["Unsuitable", " bad"] };
@@ -3329,7 +3329,7 @@ function advCard(x) {
     ${shells ? advGroup(x.id + ":shells", "<span>Mother mold options</span>", shells + (x.mothers[0] ? `<div class="row-label">${maskEsc(x.mothers[0].name)}</div>` + advFacts(x.mothers[0].facts) : "")) : ""}
     ${advGroup(x.id + ":facts", "<span>Material facts</span>", advFacts(x.facts))}
     <p class="adv-note">${maskEsc(x.support.text)}</p>
-    <div class="card-acts"><button type="button" class="btn sm" data-resuse="${x.id}">Record a result</button>${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
+    <div class="card-acts"><button type="button" class="btn sm" data-resuse="${x.id}">Record a result</button><button type="button" class="btn sm" data-sheet="${x.id}">Build sheet</button>${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
   return advGroup(x.id, `<span>${maskEsc(x.name)}</span>${advChip(x.verdict)}`, body, " adv");
 }
 function advMeasured(r) {
@@ -3365,6 +3365,43 @@ function advShow(r) {
   if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); }
   $("#advCasting").value = r.inputs.casting; $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
   advRender();
+}
+// ---- the build sheet: one method as a page to print, in its own window
+function modelPicture(w = 1000, h = 1000) { // the model on white, light enough to print without color
+  if (!latexMesh) return null;
+  const c = document.createElement("canvas"), R = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true });
+  const g = latexMesh.geometry.clone(), mat = new THREE.MeshStandardMaterial({ color: "#c9c9c9", roughness: 0.9, metalness: 0 });
+  try {
+    R.setSize(w, h, false); R.setClearColor(0xffffff, 1);
+    const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, w / h, 1, 100000), mesh = new THREE.Mesh(g, mat);
+    mesh.applyMatrix4(latexMesh.matrixWorld); sc.add(mesh);
+    sc.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.9));
+    const key = new THREE.DirectionalLight(0xffffff, 1.9); key.position.set(-500, -500, 800); sc.add(key);
+    g.computeBoundingBox();
+    const box = g.boundingBox.clone().applyMatrix4(latexMesh.matrixWorld), mid = box.getCenter(new V3());
+    cam.up.set(0, 0, 1);
+    const flat = box.max.z - box.min.z < 0.35 * Math.min(box.max.x - box.min.x, box.max.y - box.min.y); // a relief lying down: from higher up
+    const dir = new V3(0.45, -1, flat ? 1.5 : 0.38).normalize();
+    cam.position.copy(mid).add(dir); cam.lookAt(mid); cam.updateMatrixWorld();
+    const inv = cam.matrixWorldInverse.clone(), t = Math.tan(cam.fov * Math.PI / 360) * 0.96, p = g.attributes.position, v = new V3();
+    let far = 0; // back far enough that every point is in the picture
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(latexMesh.matrixWorld).applyMatrix4(inv); far = Math.max(far, v.z + Math.max(Math.abs(v.x) / cam.aspect, Math.abs(v.y)) / t); }
+    cam.position.copy(mid).addScaledVector(dir, far + 1); cam.near = Math.max(0.1, far / 100); cam.far = far * 10; cam.updateProjectionMatrix();
+    R.render(sc, cam);
+    return c.toDataURL("image/png");
+  } finally { g.dispose(); mat.dispose(); R.dispose(); R.forceContextLoss(); }
+}
+async function sheetOpen(method) {
+  const win = window.open("/sheet.html", "_blank"); // opened by the click itself, or the browser blocks it
+  if (!win) { toast("The build sheet's window was blocked. Allow pop-ups for GnomeShell, then press Build sheet again."); return; }
+  let ok = false;
+  await withBusy("Making the build sheet", async () => {
+    let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
+    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, box: S.box ? boxSpec() : null, seam_cards: SEAM.cards, webs: WEB.webs.length,
+      shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
+    win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
+  }, true);
+  if (!ok) win.close();
 }
 const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value });
 function advLimits() {
@@ -3406,6 +3443,8 @@ $("#advOut").addEventListener("click", (e) => {
   const use = e.target.closest("[data-resuse]")?.dataset.resuse, row = e.target.closest("[data-res]")?.dataset.res;
   if (use) { resNew(ADV.r.methods.find((m) => m.id === use)); return; }
   if (row) { resEdit(row); return; }
+  const sh = e.target.closest("[data-sheet]")?.dataset.sheet;
+  if (sh) { sheetOpen(sh); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
   if (to === "cuts") { showTab("cuts"); return; }
   if (to === "box") { boxFrom(e.target.closest("[data-advgo]").closest(".adv").dataset.adv); return; }
@@ -4050,6 +4089,11 @@ function measureRoom(T) {
     if (was !== ROOM.grown) refresh();
   }, 400);
 }
+function shellArgs(T, cuts = engineCuts(T)) { // the cuts and pieces as a build gets them
+  const plans = T.slicePlans || slicePlans(T);
+  return { cuts, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()],
+    pieces: T.pieces.map((P, i) => ({ id: P.id, ...pieceSpec(T, P), pull: T.pull[i].toArray(), order: T.order[i], slice: planJSON(plans[i]) })) };
+}
 async function startBuild(slicesOnly, send, checked) {
   if (!S.cuts.length || !S.T) { toast("Add at least one cut first."); return; }
   if (S.scan && !S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
@@ -4068,10 +4112,8 @@ async function startBuild(slicesOnly, send, checked) {
     const r = await api("/api/cut_check", { cuts }).catch(() => null);
     if (r && ((r.risky && r.risky.length) || (r.spouts && r.spouts.length))) { askRiskyCuts(r.risky || [], send, r.spouts || []); return; }
   }
-  const plans = T.slicePlans || slicePlans(T);
-  const pieces = T.pieces.map((P, i) => ({ id: P.id, ...pieceSpec(T, P), pull: T.pull[i].toArray(), order: T.order[i], slice: planJSON(plans[i]) }));
   // it goes in the engine's queue and builds in the background; buildFinished() shows it when it's done
-  api("/api/build", { cuts, pieces, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: slicesOnly ? [] : SEAM.cards })
+  api("/api/build", { ...shellArgs(T, cuts), settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: slicesOnly ? [] : SEAM.cards })
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
       renderTabs(); pollBuilds();
@@ -6186,19 +6228,12 @@ window.__ms = { sliceShell, suggestMore, sliceCtx, showTab, splitPartOf, SPLIT, 
 // the page's text is shown as cm or inches. "Scan was saved in" is separate:
 // that's about the file.
 (() => {
-  const F = { mm: 1, cm: 10, in: 25.4 };
+  const F = LEN;
   let U = "mm";
   try { U = localStorage.getItem("gs.units") || "mm"; } catch (e) { /* default */ }
   if (!F[U]) U = "mm";
   const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-  const num = /-?\d+(?:\.\d+)?/g;
-  const fmt = (s) => {
-    const v = parseFloat(s) / F[U], a = Math.abs(v);
-    return String(+v.toFixed(U === "in" ? (a < 1 ? 3 : 2) : (a < 1 ? 2 : 1)));
-  };
-  const conv = (s) => U === "mm" ? s : s
-    .replace(/\(mm\)/g, `(${U})`)
-    .replace(/(-?\d+(?:\.\d+)?)((?:\s*×\s*-?\d+(?:\.\d+)?)*)(\s*)mm\b(?![²³23])/g, (m, a, rest, sp) => fmt(a) + rest.replace(num, fmt) + sp + U);
+  const conv = (s) => convText(s, U);
 
   // inputs that hold a length
   const SEL = '#sizeX, #sizeY, #sizeZ, #spoutD, #spoutH, #trimMm, #insW, #insD, #insH, #insWall, #insRound, #insLeast, #insTaper, #insPeg, #insCupWall, #insArmW, #insFrameW, #insArmT, input[type=number][id$="_mm"]';
