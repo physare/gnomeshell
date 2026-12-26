@@ -11,6 +11,7 @@ like the advisor's; the page shows them in the person's units."""
 import re
 
 import advisor
+import estimate
 import results
 
 CONFIRMED = "data sheet"  # what a source's `how` says once its full data sheet was read
@@ -292,8 +293,18 @@ class _Sheet:
             out.append(self.row("Mother mold thickness", mo["thickness"] and mo["thickness"] + (", set under Limits" if limit else ""),
                                 not limit and self.mark(mo["facts"]["thickness_mm"].get("source"))))
             out.append(self.row("Mother mold set", *self.fact("cure", facts=mo["facts"])))
+        r = estimate.ready(self.x, mo, self.data, a["coats"], self.halves())
+        t = estimate.ready_text(r)
+        out.append(self.row("Mold ready to use", t and t[0].upper() + t[1:] + ("" if r["complete"] else ", incomplete"), any(self.mark(s["source"]) for s in r["steps"] if s["lo"] is not None),
+                            sub="Varies with temperature and humidity"))
         out.append(self.row(f"{self.casting['name']} set", *((None, False) if "cure" not in self.casting else (self.casting["cure"].get("value"), self.mark(self.casting["cure"].get("source"))))))
         return out
+
+    def halves(self):
+        """How many times the rubber is built up or poured, as planned here (None: as the seam plan has it)."""
+        if self.two():
+            return 2
+        return {"halves": 2}.get(self.box["kind"], 1) if self.box else None
 
     # ---- sealing and release
 

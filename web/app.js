@@ -8,7 +8,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.24.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.25.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3335,22 +3335,56 @@ function advFacts(facts) {
   }).join("")}</div>` : "");
 }
 const advGroup = (key, head, body, extra = "") => `<details class="group${extra}" data-adv="${key}"${ADV.open.has(key) ? " open" : ""}><summary>${head}</summary><div class="group-body">${body}</div></details>`;
+// ---- what a method costs and how long it takes, from the engine's estimate
+const usd = (v, exact) => (v == null ? null : `$${v.toLocaleString("en-US", v % 1 && (exact || v < 10) ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`);
+const usdSpan = ([a, b]) => (usd(Math.min(a, b)) === usd(Math.max(a, b)) ? usd(a) : `${usd(Math.min(a, b))} to ${usd(Math.max(a, b))}`);
+const estNone = '<span class="faint">Not available</span>';
+const estCost = (c) => (c.used == null ? "Cost not available" : `Cost ${usd(c.used)} used, ${usd(c.buy)} to buy${c.complete ? "" : ", incomplete"}`);
+const estReady = (t, whole) => (t ? `Ready in ${t}${whole ? "" : ", incomplete"}` : "Time not available");
+const priceDay = (d) => { const t = new Date(`${d}T12:00:00`); return isNaN(t) ? "date unknown" : t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
+const priceFrom = (r) => (r.own ? `Your price${r.read ? `, ${priceDay(r.read)}` : ""}` : `${/^https?:/.test(r.url || "") ? `<a href="${maskEsc(r.url)}" target="_blank" rel="noopener">${maskEsc(r.seller || "Seller")}</a>` : maskEsc(r.seller || "Seller unknown")}, ${priceDay(r.read)}`);
+function costBody(x) {
+  const c = x.estimate.cost, part = c.complete ? "" : ", incomplete", casting = $("#advCasting").selectedOptions[0]?.textContent.toLowerCase() || "casting material";
+  const line = (q) => `<dt>${maskEsc(q.what)}<span class="faint"> ${maskEsc(q.name)}</span></dt><dd>${q.used == null ? estNone : usd(q.used)}<span class="faint"> ${q.kg == null ? "amount unknown" : advKg(q.kg)}${q.missing === "price" ? ", no price" : ""}</span></dd>`;
+  const lots = c.buys.flatMap((b) => b.containers.map((r) => `<li><span>${r.count} × ${maskEsc(r.product || b.name)}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)} each<span class="est-from">${priceFrom(r)}</span></span></li>`)).join("");
+  const molds = c.molds[0] === c.molds[1] ? advPlural(c.molds[0], "mold") : `${c.molds[0]} to ${c.molds[1]} molds`;
+  const guess = c.lines.filter((q) => q.key === "filament").map((q) => q.note)[0];
+  return `<dl class="kv est">${c.lines.map(line).join("")}
+      <dt class="strong">Material used</dt><dd class="strong">${c.used == null ? estNone : usd(c.used) + part}</dd>
+      <dt class="strong">To buy, whole containers</dt><dd class="strong">${c.buy == null ? estNone : usd(c.buy) + part}</dd>
+      ${c.per_cast ? `<dt>Per cast, material used</dt><dd>${usdSpan(c.per_cast.used)}${part}</dd><dt>Per cast, to buy</dt><dd>${usdSpan(c.per_cast.buy)}${part}</dd>` : ""}
+      <dt>Molds for ${advPlural(c.casts, "cast")}</dt><dd>${c.life ? molds : "1 mold"}</dd>
+      <dt>Mold life</dt><dd>${c.life ? `${c.life.casts[0] === c.life.casts[1] ? c.life.casts[0] : c.life.casts.join(" to ")} casts ${advSource(c.life.source)}` : '<span class="faint">Not published</span>'}</dd>
+      ${guess ? `<dt>Printed parts</dt><dd>${maskEsc(guess)}</dd>` : ""}</dl>
+    ${lots ? `<div class="row-label">To buy</div><ul class="adv-list est-buy">${lots}</ul>` : ""}
+    ${c.extras.length ? `<div class="row-label">Amount unknown, not in the total</div><ul class="adv-list est-buy">${c.extras.map((r) => `<li><span>${maskEsc(r.name)}: ${maskEsc(r.product || "")}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)}<span class="est-from">${priceFrom(r)}</span></span></li>`).join("")}</ul>` : ""}
+    <p class="adv-note">Not included: ${c.extras.length ? "" : "release agent, sealer, "}hardware, reinforcing fiber, labor, shipping, tax, and the ${maskEsc(casting)} for the casts.</p>
+    <div class="card-acts"><button type="button" class="btn sm" data-prices="${x.id}">Change prices</button></div>`;
+}
+function readyBody(x) {
+  const r = x.estimate.ready;
+  return `<dl class="kv est">${r.steps.map((s) => `<dt>${maskEsc(s.what)}</dt><dd>${s.text ? maskEsc(s.text) : estNone}${s.source ? ` ${advSource(s.source)}` : ""}</dd>`).join("")}
+      <dt class="strong">Mold ready to use</dt><dd class="strong">${r.text ? maskEsc(r.text) + (r.complete ? "" : ", incomplete") : estNone}</dd></dl>
+    <p class="adv-note">Temperature and humidity change it. Working and printing time not included.</p>`;
+}
 function advCard(x) {
   const a = x.amount, reasons = x.reasons.map((r) => `<li class="${r.points <= -100 ? "stop" : r.good ? "good" : "less"}"><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("");
-  const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p></div>`).join("");
+  const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.</p></div>`).join("");
   const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
   const body = `<div class="adv-pills"><span class="chip plain">${maskEsc(x.seam.name)}</span><span class="chip plain">${maskEsc(x.mother)}</span></div>
     ${advSimilar(x.id)}
     <ul class="adv-list">${reasons}</ul>
     <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+    ${advGroup(x.id + ":cost", "<span>Estimated cost</span>", costBody(x))}
+    ${advGroup(x.id + ":ready", "<span>Time until ready</span>", readyBody(x))}
     <div class="row-label">Risks</div>
     <ul class="adv-list">${x.risks.map((r) => `<li><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("")}</ul>
     ${shells ? advGroup(x.id + ":shells", "<span>Mother mold options</span>", shells + (x.mothers[0] ? `<div class="row-label">${maskEsc(x.mothers[0].name)}</div>` + advFacts(x.mothers[0].facts) : "")) : ""}
     ${advGroup(x.id + ":facts", "<span>Material facts</span>", advFacts(x.facts))}
     <p class="adv-note">${maskEsc(x.support.text)}</p>
     <div class="card-acts"><button type="button" class="btn sm" data-resuse="${x.id}">Record a result</button><button type="button" class="btn sm" data-sheet="${x.id}">Build sheet</button>${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
-  return advGroup(x.id, `<span>${maskEsc(x.name)}</span>${advChip(x.verdict)}`, body, " adv");
+  return advGroup(x.id, `<span>${maskEsc(x.name)}<span class="est-facts"><span>${estCost(x.estimate.cost)}</span><span>${estReady(x.estimate.ready.text, x.estimate.ready.complete)}</span></span></span>${advChip(x.verdict)}`, body, " adv");
 }
 function advMeasured(r) {
   const m = r.measures, b = m.back, last = m.cuts.at(-1), one = m.cuts[0], pc = (v) => `${+v.toFixed(1)}%`;
@@ -3466,6 +3500,8 @@ $("#advOut").addEventListener("click", (e) => {
   const use = e.target.closest("[data-resuse]")?.dataset.resuse, row = e.target.closest("[data-res]")?.dataset.res;
   if (use) { resNew(ADV.r.methods.find((m) => m.id === use)); return; }
   if (row) { resEdit(row); return; }
+  const pr = e.target.closest("[data-prices]")?.dataset.prices;
+  if (pr) { priceOpen(ADV.r.methods.find((m) => m.id === pr)); return; }
   const sh = e.target.closest("[data-sheet]")?.dataset.sheet;
   if (sh) { sheetOpen(sh); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
@@ -3483,6 +3519,47 @@ $("#advOut").addEventListener("click", (e) => {
   d.open = true;
   setTimeout(() => (to === "vents" ? $("#airFind") : d).scrollIntoView({ block: to === "vents" ? "center" : "start" }), 60);
 });
+// ---- prices: the built-in ones, and the person's own over them
+var PRICES = null;
+const priceNow = (p) => (p.own ? { price: p.own.price, size: `${p.own.amount} ${PRICES.units.find((u) => u.id === p.own.unit)?.name || p.own.unit}`, product: p.own.product } : p.built_in[0]);
+function priceRender() {
+  const open = new Set($$("#priceList details[open]").map((d) => d.dataset.price));
+  $("#priceList").innerHTML = PRICES.prices.map((p) => {
+    const n = priceNow(p), o = p.own || {}, id = `price_${p.key}`;
+    return `<details class="group" data-price="${p.key}"${open.has(p.key) ? " open" : ""}><summary><span>${maskEsc(p.name)}</span><span class="sum-meta">${n ? `${usd(n.price, true)}, ${maskEsc(n.size || "container")}${p.own ? ", yours" : ""}` : "Not available"}</span></summary><div class="group-body">
+      ${p.built_in.length ? `<ul class="adv-list est-buy">${p.built_in.map((r) => `<li><span>${maskEsc(r.product || p.name)}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)}<span class="est-from">${priceFrom(r)}</span></span></li>`).join("")}</ul>` : ""}
+      <div class="row-label">Your price</div>
+      <form class="fields" data-priceform="${p.key}" novalidate>
+        <label for="${id}_p">Product<input id="${id}_p" name="product" type="text" maxlength="80" autocomplete="off" value="${maskEsc(o.product || "")}"></label>
+        <label for="${id}_a">Container size<input id="${id}_a" name="amount" type="number" step="any" min="0" value="${o.amount ?? ""}"></label>
+        <label for="${id}_u">Unit<select id="${id}_u" name="unit">${PRICES.units.map((u) => `<option value="${u.id}"${u.id === (o.unit || "lb") ? " selected" : ""}>${u.name}</option>`).join("")}</select></label>
+        <label for="${id}_c">Price ($)<input id="${id}_c" name="price" type="number" step="any" min="0" value="${o.price ?? ""}"></label>
+        <div class="card-acts"><button type="submit" class="btn sm">Save price</button>${p.own ? `<button type="button" class="btn sm" data-pricereset="${p.key}">Reset</button>` : ""}</div>
+      </form></div></details>`;
+  }).join("");
+  $("#priceReset").disabled = !PRICES.prices.some((p) => p.own);
+}
+async function priceSend(body) {
+  try { PRICES = await api("/api/mold_prices", body); } catch (e) { toast(e.message); return; }
+  priceRender();
+  if (body && ADV.r) await advAsk();
+}
+async function priceOpen(x) { // from a method: its own materials, opened
+  $("#priceBox").open = true;
+  if (!PRICES) await priceSend();
+  if (!PRICES) return;
+  const keys = x.estimate.cost.lines.map((q) => q.key);
+  $$("#priceList details").forEach((d) => { d.open = keys.includes(d.dataset.price); });
+  setTimeout(() => $(`#priceList [data-price="${keys[0]}"]`).scrollIntoView({ block: "start" }), 60);
+}
+$("#priceBox").addEventListener("toggle", (e) => { if (e.target.open && !PRICES) priceSend(); });
+$("#priceList").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  priceSend({ set: { key: e.target.dataset.priceform, product: f.get("product"), amount: f.get("amount"), unit: f.get("unit"), price: f.get("price") } });
+});
+$("#priceList").addEventListener("click", (e) => { const k = e.target.closest("[data-pricereset]")?.dataset.pricereset; if (k) priceSend({ reset: k }); });
+$("#priceReset").onclick = () => priceSend({ reset: true });
 $("#advLimitList").addEventListener("change", async (e) => {
   const k = e.target.dataset.lim; if (!k) return;
   try { ADV.opt = await api("/api/advisor_limits", { limits: { [k]: +(+e.target.value / +e.target.dataset.f).toFixed(4) } }); } catch (err) { toast(err.message); advLimits(); return; }

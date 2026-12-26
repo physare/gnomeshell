@@ -535,6 +535,13 @@
             <div class="small muted" id="resCount" role="status"></div>
             <div class="res-list" id="resList"></div>
             <button type="button" class="btn sm" id="resMore" hidden>Show more</button>
+            <details class="group" id="priceBox">
+              <summary><span>Prices</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="What the cost estimates use, in US dollars. A built-in price shows its seller and the day it was read. Your own price replaces it for that material, is kept for every scan and stays through updates. Reset goes back to the built-in one.">?</span></summary>
+              <div class="group-body">
+                <div id="priceList" class="box-out"></div>
+                <button type="button" class="btn sm" id="priceReset" disabled>Reset all prices</button>
+              </div>
+            </details>
             <details class="group" id="advLimits">
               <summary><span>Limits</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="These numbers are our judgment, not manufacturer data. Change them as your own molds show better. They are kept for every scan.">?</span></summary>
               <div class="group-body">

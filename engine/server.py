@@ -50,6 +50,7 @@ import cleanup as scanclean  # noqa: E402
 import paint_mask  # noqa: E402
 import measure  # noqa: E402
 import advisor  # noqa: E402
+import estimate  # noqa: E402
 import moldbox  # noqa: E402
 import results as moldlog  # noqa: E402
 import sheet  # noqa: E402
@@ -62,7 +63,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.24.1"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.25.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1222,7 +1223,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     if not slices_only:
         _built_keep("shell", inputs, summary, [part_label(o.name) for o in pieces] + [part_label(o.name) for o in ms._pieces(tests=True)] +
                     (["Insert holder", "Insert mold"] if insert_info else []) + [part_label(p["name"]) for p in extras if p["name"].startswith(("SEAM_CARD_", "FLANGE_"))],
-                    channels=summary["channels"], notches=summary["notches"], hole_d_mm=settings["hole_d_mm"], insert=insert_info, two_piece=two_info)
+                    channels=summary["channels"], notches=summary["notches"], hole_d_mm=settings["hole_d_mm"], insert=insert_info, two_piece=two_info,
+                    printed=dict(_printed_size([(co, t) for _, co, t, _ in main]), flange=any(n.startswith("FLANGE_") for n, _, _, _ in main)))
     progress("Done")
     return summary
 
@@ -1357,7 +1359,7 @@ def job_box_build(spec, settings):
         "fits_plate": not any(it["too_big"] for pl in plan for it in pl), "order": [], "slices_only": False, "open_pieces": open_pieces,
         "box": _box_info(P, rep), "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "scan_dims": [round(x, 1) for x in latex.dimensions]}
     _write_json(os.path.join(folder, "info.json"), {k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")})
-    _built_keep("box", _box_inputs(latex, spec, settings), summary, [q["label"] for q in parts])
+    _built_keep("box", _box_inputs(latex, spec, settings), summary, [q["label"] for q in parts], printed=_printed_size([(q[1], q[2]) for q in main]))
     progress("Done")
     return summary
 
@@ -2504,6 +2506,54 @@ def advisor_limits(v):
     return advisor_options()
 
 
+# The person's own prices are kept the same way, and win over the built-in ones.
+def _prices_file():
+    return os.path.join(OUT_ROOT, "mold prices.json")
+
+
+def _own_prices():
+    own = _read_json(_prices_file(), {})
+    return own if isinstance(own, dict) else {}
+
+
+def mold_prices(v=None):
+    """Every price in use. v: {"set": {"key", "product", "amount", "unit", "price"}},
+    {"reset": key} to go back to the built-in price, or {"reset": true} for all of them."""
+    names, own = estimate.names(advisor.load_data()), _own_prices()
+    if v:
+        r = v.get("set")
+        if r:
+            if r.get("key") not in names:
+                raise RuntimeError("Pick a material from the list.")
+            c = estimate.own_container(r)
+            own[r["key"]] = {"product": c["product"], "amount": float(r["amount"]), "unit": r["unit"], "price": c["price"], "read": time.strftime("%Y-%m-%d")}
+        elif v.get("reset") is True:
+            own = {}
+        else:
+            own.pop(v.get("reset"), None)
+        os.makedirs(OUT_ROOT, exist_ok=True)
+        _write_json(_prices_file(), own)
+    built_in, now = estimate.load_prices(), estimate.load_prices(own)
+    return {"prices": [{"key": k, "name": n, "own": own.get(k) if now.get(k, [{}])[0].get("own") else None, "built_in": built_in.get(k) or []} for k, n in names.items()],
+            "units": [{"id": k, "name": estimate.UNIT_WORD.get(k, k)} for k in estimate.UNITS]}
+
+
+def _printed_now(latex, s, data):
+    """What the shell and the mold box took as built, for the methods they still fit: {method: {"shell" | "box": size}}."""
+    out, built = {}, _built(STATE["folder"])
+    b = built.get("shell") or {}
+    if b.get("printed") and b.get("inputs"):
+        now = _shell_inputs(latex, {}, s)
+        if not sheet.changes(b["inputs"], {k: now[k] for k in ("model", "skin")}) and sheet.same({k: v for k, v in b["inputs"]["settings"].items() if k in now["settings"]}, now["settings"]):
+            for k in advisor.BRUSHED:
+                if not sheet.other_skin(b["inputs"].get("skin"), k, data):
+                    out[k] = {"shell": b["printed"]}
+    b = built.get("box") or {}
+    if b.get("printed") and b.get("inputs") and not sheet.changes(b["inputs"], _box_inputs(latex, b["box"]["spec"], s)):
+        out[b["box"]["spec"]["method"]] = {"box": b["printed"]}
+    return out
+
+
 def _advice_key(latex, s, lim):
     return measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
@@ -2534,6 +2584,7 @@ def job_advise(inputs=None, peek=False, insert=None):
     out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
         _write_json(path, {"key": key, "measures": m, "inputs": inp, "given": moldlog.snapshot(out, data)})
+    estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data))
     try:
         out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
     except RuntimeError:  # the results can't be read; the Results panel says so
@@ -2640,6 +2691,11 @@ def _box_inputs(latex, spec, settings):
         "model": _shape_key(latex), "spouts": _spouts(latex), "spec": moldbox.check(spec, data),
         "settings": {k: settings.get(k) for k in ("pour_d_mm", "vent_d_mm", "vent_min_mm3", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")},
         "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_"))}}))
+
+
+def _printed_size(parts):
+    """The volume and surface of printed parts, [(points, triangles)], for what they take to print."""
+    return {"mm3": round(sum(abs(float(ms._tri_volume(co, t))) for co, t in parts)), "mm2": round(sum(float(np.sum(ms._tri_data(co, t)[2])) for co, t in parts))}
 
 
 def _built_keep(kind, inputs, summary, parts, **more):
@@ -3537,6 +3593,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, load_settings())
         if p == "/api/advisor":
             return self._send(200, advisor_options())
+        if p == "/api/mold_prices":
+            return self._send(200, mold_prices())
         if p == "/api/results":
             try:
                 return self._send(200, results_all())
@@ -3644,6 +3702,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, sheet_pdf(dict(data, port=self.server.server_address[1])))
             if p == "/api/results":
                 return self._send(200, results_op(data, self._busy))
+            if p == "/api/mold_prices":
+                return self._send(200, mold_prices(data))
             if p == "/api/advisor_limits":
                 return self._send(200, advisor_limits(data))
             if p == "/api/web_find":
