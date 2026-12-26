@@ -143,8 +143,9 @@ USE
          amount to mix, the risks, and the material facts with links to the
          makers' pages. A fact that wasn't found says unknown. The buttons at
          the bottom go to Cuts, Seam card, Gap webs and Air vents where they
-         help, and Design from the original sets up the shell for that skin. GnomeShell can't build mold boxes, plaster piece molds or
-         two-piece skins yet, and says so on those.
+         help. Design from the original sets up the shell for that skin, and
+         Mold box sets up a box for that rubber. GnomeShell can't build
+         plaster piece molds or two-piece skins yet, and says so on those.
          Changing a choice updates the advice at once. It's kept with the scan
          until the scan's shape or size changes. Not judged from the model
          lists what a scan can't tell.
@@ -154,6 +155,45 @@ USE
          kept in Documents\Mold Shells\mold limits.json, so updates leave them
          alone. Reset limits puts them back. The amounts are estimates, and
          the advice is guidance: test on something small first.
+       - Mold box (Mold tab, under the advice): a printed box to pour urethane
+         or silicone in, round the original as loaded. A planned skin isn't
+         used. Pick the rubber and the kind of box, then Show the box: the
+         box, the rubber and the original show in the view, with the rubber to
+         mix by volume and weight (the waste in Limits is included).
+           Open face: a relief lies on the base, face up, and the rubber goes
+             over it.
+           One block: the original stands on the base with rubber all round.
+             Turned over, casts are poured in through the base. If the base is
+             too small to pour through, a printed plug makes the opening. If
+             the block has to be cut to open, a raised line on the rubber
+             shows where.
+           Two halves: a printed bed holds the original up to an upright cut
+             while the first half is poured, so no clay is needed. Turn the
+             box over, take the bed off, and pour the second half against the
+             first. Cones on the bed leave keys that line the halves up. Best
+             upright cut picks the cut; Cut 1, Cut 2 and so on are your own
+             from the Cuts tab, and have to stand straight up.
+         If a kind doesn't suit the model, it says why. Rubber wall and Rubber
+         depth start at the method's own thickness. Screws go up into the
+         original from below (from outside the pour end for two halves) and
+         keep it from floating; Glue leaves the holes out. Air vents run from
+         each spot where air would stay in the cast to the pour opening. A
+         long vent is a rod you push in from outside and pull out first.
+         Build mold box saves "mold box.3mf" (every plate), a 3MF for each
+         plate, an STL for each part and "mold box - assembled.3mf" to look
+         at. Parts lie flat to print. Ones too big for the printer are split:
+         glue those joints so they don't leak. Send mold box to printers works
+         as it does for a shell. After a build, Order of work lists what to do
+         step by step.
+         The four sides fit together with tongues and grooves. Clamp the two
+         ends toward each other with straps or threaded rods (1/4 in or M6)
+         and seal the joints. Pour to the line inside the walls. To open it,
+         take off the ends first, then the sides, then the base.
+         The printed wall, rim, joint room, screw holes, keys and how far the
+         original sits into the base are our judgment, under Limits. The
+         original sinks 1 mm into the base, so casts are 1 mm shorter; set
+         that to 0 to keep the full height. No box has been printed and poured
+         yet: try a small one first, and test the joints with water.
        - Results (Mold tab, under the advice): how your molds turned out. Press
          Record a result, on its own or on the card of the method you used
          (that one fills in the material, seam and mother mold for you). Only

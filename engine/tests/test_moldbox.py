@@ -1,0 +1,644 @@
+"""Tests for the mold boxes, on made-up originals: the real rubber thickness,
+the amount to pour, joints with room in them, and parts that pull straight off.
+
+    blender -b --factory-startup --python engine/tests/test_moldbox.py
+or, with the bpy package installed:
+    python engine/tests/test_moldbox.py [Face|Block|Halves|Limbs|Printer|Choices|Engine ...]
+(the groups don't depend on each other, so they can run side by side)
+"""
+import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
+import math
+import os
+import sys
+import tempfile
+import unittest
+
+import bmesh
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+
+import advisor  # noqa: E402
+import mold_shell as ms  # noqa: E402
+import moldbox as mb  # noqa: E402
+import shapes  # noqa: E402
+
+DATA = advisor.load_data()
+L = mb.limits(DATA)
+T = 12.7
+SET = {"pour_d_mm": 20, "vent_d_mm": 6, "vent_min_mm3": 100, "peg_d_mm": 8, "peg_len_mm": 10, "peg_clear_mm": 0.2}
+
+
+# ------------------------------------------------------------ made-up originals
+
+def solid_of(name, *parts, voxel=0):
+    """Blocks ("b", x0, y0, z0, x1, y1, z1), balls ("o", x, y, z, r) and round
+    bars ("c", x, y, z0, z1, r0, r1) joined into one closed solid."""
+    out = None
+    for p in parts:
+        bm = bmesh.new()
+        if p[0] == "b":
+            bmesh.ops.create_cube(bm, size=1.0)
+            for v in bm.verts:
+                v.co = Vector([p[1 + i] if v.co[i] < 0 else p[4 + i] for i in range(3)])
+        elif p[0] == "o":
+            shapes.ball(bm, p[1:4], p[4], sub=5)
+        else:
+            shapes.rod(bm, (p[1], p[2], p[3]), (p[1], p[2], p[4]), p[5], p[6], 96)
+        o = ms._new_obj(name, bm)
+        if out is None:
+            out = o
+        else:
+            ms._fast_union(out, o)
+            ms._remove(o)
+    ms.mend_closed(out)
+    return out
+
+
+def plaque():      # 80 x 60, 12 thick, with a 30 x 20 step 8 higher on it
+    return solid_of("plaque", ("b", -40, -30, 0, 40, 30, 12), ("b", -15, -10, 11, 15, 10, 20))
+
+
+def peg():         # a straight round post
+    return solid_of("peg", ("c", 0, 0, 0, 70, 20, 20))
+
+
+def vase():        # a foot, a narrow neck and a wider top: catches a little
+    return solid_of("vase", ("c", 0, 0, 0, 30, 25, 20), ("c", 0, 0, 29, 60, 20, 27), ("c", 0, 0, 59, 70, 27, 27))
+
+
+def egg():         # touches the bench at a point: no way in through its base
+    return solid_of("egg", ("o", 0, 0, 30, 30))
+
+
+def lamp(up=22):   # a post with a wide plate and a block hanging from it: air stays in the block
+    return solid_of("lamp", ("c", 0, 0, 0, up + 20, 14, 14), ("c", 0, 0, up + 18, up + 30, 40, 40), ("b", 22, -6, up, 34, 6, up + 25))
+
+
+# ------------------------------------------------------------ measuring
+
+def tree(o):
+    co, t = ms._world_tris(o)
+    return BVHTree.FromPolygons(co.tolist(), t.tolist())
+
+
+def spread(o, n=4000):
+    co, t = ms._world_tris(o)
+    a, b, c = co[t[:, 0]], co[t[:, 1]], co[t[:, 2]]
+    cr = np.cross(b - a, c - a)
+    ar = np.linalg.norm(cr, axis=1)
+    rng = np.random.default_rng(1)
+    k = rng.choice(len(t), n, p=ar / ar.sum())
+    r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
+    return a[k] * (1 - r1)[:, None] + b[k] * (r1 * (1 - r2))[:, None] + c[k] * (r1 * r2)[:, None], cr[k] / ar[k][:, None]
+
+
+def dist(tr, pts):
+    return np.array([tr.find_nearest(Vector(p))[3] for p in pts])
+
+
+def shared(a, b, move=(0, 0, 0)):
+    """How much of b is inside a moved by `move`, mm³."""
+    co, _ = ms._world_tris(a)
+    bo, _ = ms._world_tris(b)
+    lo, hi = co.min(0) + move, co.max(0) + move
+    if (lo >= bo.max(0) - 1e-3).any() or (hi <= bo.min(0) + 1e-3).any():
+        return 0.0
+    c = mb._copy(a, "t_moved", Matrix.Translation(Vector(move)) @ a.matrix_world)
+    m = c.modifiers.new("x", "BOOLEAN")
+    m.operation, m.solver, m.object = "INTERSECT", "MANIFOLD", b
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(c.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    v = abs(bm.calc_volume()) if len(bm.faces) else 0.0
+    bm.free()
+    bpy.data.meshes.remove(me)
+    ms._remove(c)
+    return v
+
+
+class Box(unittest.TestCase):
+    def make(self, make, kind="auto", settings=SET, **spec):
+        shapes.clear()
+        o = make()
+        P = mb.plan(o, dict({"kind": kind}, **spec), DATA, settings)
+        parts, looks, rep = mb.build(o, P)
+        self.o, self.P, self.rep = o, P, rep
+        self.parts = {q["name"]: q for q in parts}
+        self.looks = {q["name"]: q for q in looks}
+        for q in parts + looks:
+            self.assertTrue(len(q["obj"].data.polygons), q["name"])
+            self.assertEqual(ms._welded_open_edges(q["obj"].data), 0, q["name"])
+            if q["name"] != "ORIGINAL":
+                self.assertEqual(len(ms._pieces_by_area(self.bm(q["obj"]))), 1, (q["name"], "is in bits"))
+        return P
+
+    def bm(self, o):
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        self.addCleanup(bm.free)
+        return bm
+
+    def obj(self, n):
+        return (self.parts.get(n) or self.looks.get(n))["obj"]
+
+    def apart(self, a, b, move=(0, 0, 0), most=1.0):
+        v = shared(self.obj(a), self.obj(b), move)
+        self.assertLess(v, most, f"{a} runs into {b} by {v:.1f} mm³, moved {move}")
+
+    def pulls_off(self, name, others, far=None):
+        """Straight off, a little at a time, clear of everything still there."""
+        q = self.parts.get(name) or self.looks[name]
+        d = np.array(q["pull"])
+        for s in (0.0, 0.3, 1.0, 2.5, 6.0, 15.0, 40.0) + ((far,) if far else ()):
+            for n in others:
+                self.apart(name, n, tuple(d * s))
+
+    def rubber(self, name="RUBBER_1"):
+        return self.obj(name)
+
+    def walls(self):
+        return [n for n in self.parts if n.startswith(("BOX_END", "BOX_SIDE"))]
+
+    def check_wall(self, t=T, depth=T):
+        """From the original to the plastic round it, measured on the parts."""
+        orig = tree(self.obj("ORIGINAL"))
+        lows = []
+        for n in self.walls():
+            q = self.parts[n]
+            if q["label"] == "Pour end":
+                continue  # the original stands on this one
+            pts, nrm = spread(q["obj"])
+            inward = nrm @ np.array(q["pull"]) < -0.99
+            lows.append(dist(orig, pts[inward]).min())
+        self.assertGreater(min(lows), t - 0.05)
+        self.assertLess(min(lows), t + 0.4)
+        return lows
+
+
+class Face(Box):
+    def test_thickness_and_amount(self):
+        for t, d in ((T, T), (9.0, 15.0)):
+            self.make(plaque, "face", wall_mm=t, depth_mm=d)
+            self.check_wall(t)
+            co, _ = ms._world_tris(self.rubber())
+            self.assertAlmostEqual(float(co[:, 2].max()), 20 + d, places=2)  # over the highest point
+            s = L["box_seat_mm"]
+            want = (80 + 2 * t) * (60 + 2 * t) * (20 + d - s) - 80 * 60 * (12 - s) - 30 * 20 * 8
+            self.assertAlmostEqual(self.rep["pours_mm3"][0] / want, 1, delta=0.001)
+
+    def test_the_fill_line_is_where_the_rubber_ends(self):
+        self.make(plaque, "face")
+        top = float(ms._world_tris(self.rubber())[0][:, 2].max())
+        for n in self.walls():
+            co, _ = ms._world_tris(self.obj(n))
+            self.assertTrue((np.abs(co[:, 2] - top) < 1e-3).any(), n)  # the line's lower edge
+            self.assertAlmostEqual(float(co[:, 2].max()) - top, L["box_rim_mm"], places=3)
+
+    def test_the_original_sits_in_the_base(self):
+        self.make(plaque, "face")
+        base, orig = self.obj("BOX_BASE"), self.obj("ORIGINAL")
+        self.apart("ORIGINAL", "BOX_BASE")
+        up = tree(base).ray_cast(Vector((0, 25, 30)), Vector((0, 0, -1)))[0].z
+        self.assertAlmostEqual(up, 0.0, delta=0.02)  # it rests on the pocket's floor
+        top = tree(base).ray_cast(Vector((0, 38, 30)), Vector((0, 0, -1)))[0].z
+        self.assertAlmostEqual(top, L["box_seat_mm"], delta=0.02)
+        # shifted sideways more than the room in the pocket, it hits
+        self.assertGreater(shared(orig, base, (1.0, 0, 0)), 20)
+        self.assertEqual(shared(orig, base, (0.1, 0, 0)), 0)
+
+    def test_screws_go_through_into_the_original(self):
+        P = self.make(plaque, "face")
+        self.assertGreaterEqual(len(P["screws"]), 2)
+        for s in P["screws"]:
+            self.assertIsNone(tree(self.obj("BOX_BASE")).ray_cast(Vector((s[0], s[1], 60)), Vector((0, 0, -1)))[0])
+            self.assertIsNotNone(tree(self.obj("ORIGINAL")).ray_cast(Vector((s[0], s[1], -60)), Vector((0, 0, 1)))[0])
+        self.assertEqual(self.make(plaque, "face", hold="glue")["screws"], [])
+
+    def test_joints_have_room_and_come_apart(self):
+        self.make(plaque, "face")
+        g = L["box_gap_mm"]
+        for a in self.parts:
+            for b in self.parts:
+                if a < b:
+                    self.apart(a, b)
+        # the tongue against its groove, and the sides against the base
+        for side in ("BOX_SIDE_1", "BOX_SIDE_2"):
+            q = self.parts[side]
+            pts, nrm = spread(q["obj"], 20000)
+            along = np.abs(nrm @ np.cross(q["pull"], (0, 0, 1)))
+            flank = (along > 0.5) & (along < 0.9)
+            self.assertGreater(flank.sum(), 50)
+            near = np.min([dist(tree(self.obj(e)), pts[flank]) for e in ("BOX_END_1", "BOX_END_2")], axis=0)
+            self.assertGreater(np.median(near), 0.6 * g)
+            self.assertLess(np.median(near), 1.5 * g)
+            pts, nrm = spread(self.obj("BOX_BASE"), 8000)
+            facing = (nrm @ np.array(q["pull"]) > 0.99) & (pts[:, 2] > L["box_seat_mm"] - L["box_rim_mm"])  # not the plate's own edge
+            self.assertAlmostEqual(float(dist(tree(q["obj"]), pts[facing]).min()), g, delta=0.02)
+        # and the order: the ends, the sides, then the base
+        self.pulls_off("BOX_END_1", ["BOX_END_2", "BOX_SIDE_1", "BOX_SIDE_2", "BOX_BASE", "RUBBER_1"])
+        self.pulls_off("BOX_END_2", ["BOX_SIDE_1", "BOX_SIDE_2", "BOX_BASE", "RUBBER_1"])
+        self.pulls_off("BOX_SIDE_1", ["BOX_SIDE_2", "BOX_BASE", "RUBBER_1"])
+        self.pulls_off("BOX_SIDE_2", ["BOX_BASE", "RUBBER_1"])
+        self.pulls_off("BOX_BASE", ["RUBBER_1", "ORIGINAL"])
+        self.pulls_off("RUBBER_1", ["ORIGINAL"])
+        # clamped by the ends alone, a side can't slip out, and the walls can't lift
+        self.assertGreater(shared(self.obj("BOX_SIDE_1"), self.obj("BOX_END_1"), tuple(np.array(self.parts["BOX_SIDE_1"]["pull"]) * 1.0)), 1)
+        self.assertGreater(shared(self.obj("BOX_SIDE_1"), self.obj("BOX_BASE"), (0, 0, 1.0)), 1)
+
+    def test_a_curved_relief(self):
+        self.make(shapes.relief, "auto")
+        self.assertEqual(self.P["kind"], "face")
+        self.check_wall()
+
+
+class Block(Box):
+    def test_rubber_all_round_and_open_at_the_base(self):
+        P = self.make(peg, "block")
+        self.assertIsNone(P["guide"])
+        self.check_wall()
+        t, s = T, L["box_seat_mm"]
+        want = (40 + 2 * t) ** 2 * (70 + t - s) - math.pi * 400 * (70 - s)
+        self.assertAlmostEqual(self.rep["pours_mm3"][0] / want, 1, delta=0.002)
+        r = tree(self.rubber())
+        self.assertIsNotNone(r.ray_cast(Vector((0, 0, -5)), Vector((0, 0, 1)))[0])
+        self.assertAlmostEqual(r.ray_cast(Vector((0, 0, -5)), Vector((0, 0, 1)))[0].z, 70, delta=0.01)  # in through the base, up to the top
+        self.pulls_off("BOX_BASE", ["RUBBER_1", "ORIGINAL"])
+
+    def test_the_cut_line(self):
+        P = self.make(vase, "block")
+        self.assertGreater(P["stretch"], L["block_whole"])
+        self.assertLess(P["stretch"], L["block_slit"])
+        self.assertIsNotNone(P["guide"])
+        on = [n for n in self.walls() if self.parts[n]["obj"].data.polygons and
+              any(abs(v.co.z - P["guide"]["top"]) < 1e-3 for v in self.obj(n).data.vertices)]
+        self.assertEqual(len(on), 1)
+        self.assertGreater(P["guide"]["top"], 59)   # past the widest part
+        self.assertLess(P["guide"]["top"], 70 + T)  # and the block stays in one piece
+        self.pulls_off(on[0], [n for n in self.parts if n != on[0] and (on[0].startswith("BOX_END") or not n.startswith("BOX_END"))])
+        self.assertTrue(any("raised line" in t for t in mb.steps(P, self.rep)))
+        self.assertIsNone(self.make(vase, "block", cut="none")["guide"])
+
+    def test_a_pour_plug_when_the_base_is_too_small(self):
+        P = self.make(egg, "block")
+        self.assertEqual([r["kind"] for r in P["rods"]], ["pour"])
+        self.check_wall()
+        pts, nrm = spread(self.obj("BOX_BASE"), 20000)
+        floor = (nrm[:, 2] > 0.99) & (np.hypot(pts[:, 0], pts[:, 1]) > 20) & (pts[:, 2] > -T - 1)
+        self.assertGreater(floor.sum(), 100)
+        self.assertGreater(dist(tree(self.obj("ORIGINAL")), pts[floor]).min(), T - 0.05)  # rubber under it too
+        self.apart("ORIGINAL", "BOX_BASE")
+        self.pulls_off("BOX_BASE", ["RUBBER_1", "ORIGINAL"])
+        # the way in: wide enough at the original, wider outside
+        r, z = tree(self.rubber()), -T + 0.5
+        across = lambda z: sum(r.ray_cast(Vector((0, 0, z)), Vector((s, 0, 0)))[3] for s in (1, -1))  # noqa: E731
+        self.assertGreater(across(-0.5), 20)
+        self.assertGreater(across(z), across(-0.5) + 2)
+
+    def test_vents_reach_the_trapped_air(self):
+        P = self.make(lamp, "block")
+        vents = [r for r in P["rods"] if r["kind"] == "vent"]
+        self.assertGreaterEqual(len(vents), 1)
+        for r in vents:
+            up = tree(self.rubber()).ray_cast(Vector((*r["at"], -5)), Vector((0, 0, 1)))[0]
+            self.assertGreater(up.z, 51.9)  # clear through the rubber and the model's own space to the top
+        self.pulls_off("BOX_BASE", ["RUBBER_1", "ORIGINAL"])
+        self.assertEqual([r for r in self.make(lamp, "block", vents=False)["rods"]], [])
+
+    def test_long_vents_are_loose_rods(self):
+        P = self.make(lambda: lamp(60), "block")
+        rods = [n for n in self.parts if n.startswith("BOX_VENT")]
+        self.assertEqual(len(rods), sum(r["kind"] == "vent" for r in P["rods"]))
+        self.assertGreaterEqual(len(rods), 1)
+        for n in rods:
+            self.apart(n, "BOX_BASE")
+            self.pulls_off(n, ["BOX_BASE", "RUBBER_1", "ORIGINAL"], far=80)
+        lo = min(float(ms._world_tris(self.obj(n))[0][:, 2].min()) for n in rods)
+        self.assertGreater(lo, float(ms._world_tris(self.obj("BOX_BASE"))[0][:, 2].min()))  # the base still stands flat
+
+
+class Halves(Box):
+    make_ = staticmethod(vase)
+
+    def halves(self, make, **spec):
+        P = self.make(make, "halves", **spec)
+        self.n = np.array(self.parts["BOX_BASE_1"]["pull"])
+        self.all_walls = self.walls()
+        return P
+
+    def check(self):
+        # pour 1: the bed, the walls, the original and the rubber share the box without touching
+        for a, b in (("BOX_BED", "ORIGINAL"), ("BOX_BED", "RUBBER_1"), ("RUBBER_1", "ORIGINAL"), ("RUBBER_2", "ORIGINAL"), ("RUBBER_1", "RUBBER_2"),
+                     ("BOX_BASE_1", "RUBBER_1"), ("BOX_BASE_2", "RUBBER_2")):
+            self.apart(a, b, most=30.0)
+        for w in self.all_walls:
+            for b in ("BOX_BED", "BOX_BASE_1", "BOX_BASE_2", "RUBBER_1", "RUBBER_2", "ORIGINAL"):
+                self.apart(w, b)
+        # the bed lifts off with the walls still on, and leaves the original where it is
+        q = self.parts["BOX_BED"]
+        for s in (0.5, 2.0, 8.0, 30.0, 80.0):
+            for b in ["ORIGINAL"] + self.all_walls:
+                self.apart("BOX_BED", b, tuple(np.array(q["pull"]) * s), most=3.0)
+            self.apart("BOX_BED", "RUBBER_1", tuple(np.array(q["pull"]) * s), most=60.0)
+        # then the walls, the ends first
+        left = ["BOX_END_1", "BOX_END_2", "BOX_SIDE_1", "BOX_SIDE_2"]
+        while left:
+            w = left.pop(0)
+            self.pulls_off(w, left + ["BOX_BASE_1", "BOX_BASE_2", "RUBBER_1", "RUBBER_2"])
+
+    def test_two_pours_fill_the_box(self):
+        self.halves(vase)
+        self.check_wall()
+        x0, y0, z0, x1, y1, z1 = self.P["cav"]
+        inside = ms._volume(self.obj("ORIGINAL")) - math.pi * 25 ** 2 * L["box_seat_mm"]
+        want = (x1 - x0) * (y1 - y0) * (z1 - z0) - inside
+        self.assertAlmostEqual(sum(self.rep["pours_mm3"]) / want, 1, delta=0.003)
+        self.assertAlmostEqual(self.rep["pours_mm3"][0] / self.rep["pours_mm3"][1], 1, delta=0.02)
+
+    def test_it_all_comes_apart(self):
+        self.halves(vase)
+        self.assertEqual(self.P["overhang_pct"], 0)
+        self.check()
+        for r in ("RUBBER_1", "RUBBER_2"):
+            self.pulls_off(r, ["ORIGINAL"])
+        self.pulls_off("RUBBER_1", ["RUBBER_2"])
+
+    def test_keys(self):
+        P = self.halves(vase)
+        self.assertGreaterEqual(self.rep["keys"], 3)
+        F = P["frame"]
+        for x, y in P["keys"]["at"]:
+            for z, bed in ((0.8 * P["keys"]["r"] - 0.3, True), (0.8 * P["keys"]["r"] + 0.3, False)):
+                at = F @ Vector((x, y, 60))
+                h = tree(self.obj("BOX_BED")).ray_cast(at, -Vector(self.n))[0]
+                self.assertAlmostEqual((h - F @ Vector((x, y, 0))).dot(Vector(self.n)), 0.8 * P["keys"]["r"], delta=0.02)
+                # the bed's key, and later the second half's, sits in the same dent in the first half
+                up = F @ Vector((x, y, z))
+                into = tree(self.rubber("RUBBER_1")).find_nearest(F @ Vector((x, y, 0.0)))[3]
+                self.assertGreater(into, 0.5 * P["keys"]["r"])
+                key = tree(self.rubber("RUBBER_2")).ray_cast(at, -Vector(self.n))[0]
+                self.assertAlmostEqual((key - F @ Vector((x, y, 0))).dot(Vector(self.n)), 0.8 * P["keys"]["r"], delta=0.02)
+                self.assertIsNotNone(up)
+            # rubber left round it: to the original and to the outside
+            r = P["keys"]["r"]
+            edge = min(x - P["cav"][0], P["cav"][3] - x, y - P["cav"][1], P["cav"][4] - y)
+            self.assertGreater(edge - r, mb.KEY_ROOM - 1.0)
+            self.assertGreater(tree(self.obj("ORIGINAL")).find_nearest(F @ Vector((x, y, 0)))[3] - r, mb.KEY_ROOM - 1.0)
+        # pushed sideways, the halves lock
+        side = np.cross(self.n, (0, 0, 1))
+        self.assertGreater(shared(self.rubber("RUBBER_2"), self.rubber("RUBBER_1"), tuple(side * 1.0)), 5)
+
+    def test_bed_clearance(self):
+        self.halves(vase)
+        pts, nrm = spread(self.obj("ORIGINAL"), 8000)
+        s = (pts - np.array(self.P["frame"].translation)) @ self.n
+        low = (s < -2) & (pts[:, 2] > 3) & (nrm @ self.n < -0.2)
+        d = dist(tree(self.obj("BOX_BED")), pts[low])
+        self.assertGreater(d.min(), 0.15)
+        self.assertLess(np.median(d), 0.9)
+
+    def test_a_pour_plug_on_the_parting_line(self):
+        self.halves(egg)
+        r = self.P["rods"][0]
+        self.assertAlmostEqual(float((np.array([*r["at"], 0]) - np.array(self.P["frame"].translation)) @ self.n), 0, delta=0.05)
+        self.assertTrue(any("End 2" == q["label"] for q in self.parts.values()))
+        self.pulls_off("BOX_END_1", ["RUBBER_1", "RUBBER_2", "ORIGINAL", "BOX_SIDE_1", "BOX_SIDE_2"])
+        for k in ("RUBBER_1", "RUBBER_2"):
+            self.pulls_off(k, ["ORIGINAL"])
+
+
+class Limbs(Halves):
+    """Arms, a hat brim and a hand well under the parting plane."""
+
+    test_two_pours_fill_the_box = test_keys = test_bed_clearance = test_a_pour_plug_on_the_parting_line = None
+
+    def test_it_all_comes_apart(self):
+        P = self.halves(shapes.figure)
+        self.check_wall()
+        self.assertLess(P["overhang_pct"], 1.0)
+        self.check()
+        late = [k for k, r in enumerate([r for r in P["rods"] if r.get("loose")], 1) if r["late"]]
+        self.assertEqual(late, [1])  # the hand's vent goes in for the second pour
+        self.pulls_off("BOX_VENT_1", ["ORIGINAL", "BOX_END_1", "RUBBER_2"], far=200)
+        cav = P["cav"]
+        room = (cav[3] - cav[0]) * (cav[4] - cav[1]) * (cav[5] - cav[2])
+        self.assertAlmostEqual((sum(self.rep["pours_mm3"]) + ms._volume(self.obj("ORIGINAL"))) / room, 1, delta=0.01)
+
+
+class Printer(Box):
+    def test_big_parts_are_cut_to_fit(self):
+        self.make(shapes.relief, "face")
+        was = {q["label"]: ms._volume(q["obj"]) for q in self.parts.values()}
+        vol = (180.0, 180.0, 180.0)
+        parts, told = mb.split_big(list(self.parts.values()), vol, SET)
+        self.assertEqual({t["piece"] for t in told}, set(was))
+        import split as sp
+        got = {}
+        for q in parts:
+            co = ms._world_tris(q["obj"])[0] @ q["R"].T
+            self.assertTrue(sp.fits((*sp._footprint(co, vol=vol), float(np.ptp(co[:, 2]))), vol)[0], q["name"])
+            self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
+            base = q["label"].rstrip("ABCDEFGH").rstrip()
+            got[base] = got.get(base, 0) + ms._volume(q["obj"])
+        for k, v in was.items():
+            self.assertAlmostEqual(got[k] / v, 1, delta=0.02)  # only the pegs' clearance is gone
+
+    def test_parts_that_fit_stay_whole_and_lie_flat(self):
+        self.make(plaque, "face")
+        parts, told = mb.split_big(list(self.parts.values()), (256.0, 256.0, 256.0), SET)
+        self.assertEqual((len(parts), told), (5, []))
+        for q in parts:
+            co = ms._world_tris(q["obj"])[0] @ q["R"].T
+            self.assertAlmostEqual(float(np.linalg.det(q["R"])), 1, places=6)
+            self.assertLess(float(np.ptp(co[:, 2])), 15)
+
+
+class Choices(unittest.TestCase):
+    def test_prefilled_from_the_method(self):
+        for m in mb.METHODS:
+            c = mb.check({"method": m}, DATA)
+            t = DATA["materials"][m]["facts"]["thickness_mm"]["value"][0]
+            self.assertEqual((c["wall_mm"], c["depth_mm"]), (t, t))
+        for bad in ({"wall_mm": 1}, {"depth_mm": "deep"}, {"wall_mm": float("nan")}, {"depth_mm": 400}):
+            with self.assertRaises(RuntimeError):
+                mb.check(bad, DATA)
+
+    def fit(self, make):
+        shapes.clear()
+        o = make()
+        f, start = mb.suits(mb.quick(o, L), L)
+        return {k: v[0] for k, v in f.items()}, start
+
+    def test_what_suits(self):
+        self.assertEqual(self.fit(plaque), ({"face": "suited", "block": "possible", "halves": "no"}, "face"))
+        self.assertEqual(self.fit(egg)[0]["face"], "no")
+        self.assertEqual(self.fit(shapes.dome)[1], "block")
+        self.assertEqual(self.fit(shapes.mushroom)[1], "halves")
+
+        def upright():
+            o = plaque()
+            o.data.transform(Matrix.Rotation(math.pi / 2, 4, "X") @ Matrix.Translation((0, 30, 0)))
+            bpy.context.view_layer.update()
+            return o
+        shapes.clear()
+        f, _ = mb.suits(mb.quick(upright(), L), L)
+        self.assertEqual(f["face"][0], "no")
+        self.assertIn("Lay flat", f["face"][1])
+
+    def test_why_not(self):
+        m = {"stretch": 1.0, "gaps_cm2": [3.0], "lift_pct": 5.0}
+        f, start = mb.suits(m, L)
+        self.assertEqual((f["block"][0], start), ("no", "halves"))
+        self.assertIn("gap", f["block"][1])
+        f, _ = mb.suits(m, L, [{"dir": [0, 0, 1], "top": [0, 0, 9], "d": 9, "h": 9}])
+        self.assertTrue(all(v[0] == "no" and "spout" in v[1] for v in f.values()))
+        shapes.clear()
+        with self.assertRaises(mb.Unsuited) as e:
+            mb.plan(egg(), {"kind": "face"}, DATA, SET)
+        self.assertIn("flat back", str(e.exception))
+        self.assertEqual(e.exception.plan["suggest"], "halves")
+
+    def test_only_an_upright_cut_will_do(self):
+        shapes.clear()
+        o = vase()
+        for n in ((0, 0, 1), (0, math.cos(0.3), math.sin(0.3))):
+            with self.assertRaises(RuntimeError):
+                mb.plan(o, {"kind": "halves", "parting": {"point": [0, 0, 30], "normal": n}}, DATA, SET)
+        with self.assertRaises(RuntimeError):
+            mb.plan(o, {"kind": "halves", "parting": {"point": [0, 300, 30], "normal": [0, 1, 0]}}, DATA, SET)
+        P = mb.plan(o, {"kind": "halves", "parting": {"point": [0, 0, 30], "normal": [1, 0, 0]}}, DATA, SET)
+        self.assertAlmostEqual(abs(P["normal"].x), 1)
+
+    def test_a_mesh_with_holes_is_refused(self):
+        shapes.clear()
+        o = peg()
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.faces[0]], context="FACES_ONLY")
+        bm.to_mesh(o.data)
+        bm.free()
+        with self.assertRaises(RuntimeError) as e:
+            mb.plan(o, {"kind": "block"}, DATA, SET)
+        self.assertIn("Repair mesh", str(e.exception))
+
+
+class Engine(unittest.TestCase):
+    """The engine itself, with its own Documents folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.home, "Documents"))
+        os.environ["HOME"] = os.environ["USERPROFILE"] = cls.home
+        import server
+        cls.sv, cls.stl = server, {}
+        for name, make in (("plaque", plaque), ("vase", vase)):
+            shapes.clear()
+            path = os.path.join(cls.home, name + ".stl")
+            ms._write_stl(path, *ms._world_tris(make()))
+            with open(path, "rb") as f:
+                cls.stl[name] = f.read()
+
+    def files(self):
+        return set(os.listdir(self.sv.STATE["folder"]))
+
+    def test_preview(self):
+        sv = self.sv
+        sv.job_load(self.stl["plaque"], "Look.stl")
+        was, names = ms._world_tris(sv._latex())[0].copy(), {o.name for o in bpy.data.objects}
+        r = sv.job_box_preview({})
+        self.assertEqual((r["kind"], r["suggest"]), ("face", "face"))
+        self.assertEqual({p["name"] for p in r["previews"]}, {"BOX_BASE", "BOX_END_1", "BOX_END_2", "BOX_SIDE_1", "BOX_SIDE_2", "RUBBER_1"})
+        for p in r["previews"]:
+            self.assertTrue(os.path.isfile(os.path.join(sv.PREVIEW_DIR, p["name"] + ".stl")))
+        # the amount is the advisor's own sum, waste included, and close to its first estimate
+        mat = DATA["materials"]["urethane_pour"]
+        self.assertAlmostEqual(r["pours"][0]["kg"] / r["pours"][0]["l"], mat["facts"]["density_g_cc"]["value"], places=2)
+        told = next(m for m in sv.job_advise({})["methods"] if m["id"] == "urethane_pour")
+        self.assertIn("box", told["links"])
+        self.assertAlmostEqual(r["pours"][0]["l"] / told["amount"]["l"], 1, delta=0.04)
+        # the model is as it was, and nothing is left lying about
+        self.assertTrue((ms._world_tris(sv._latex())[0] == was).all())
+        self.assertEqual({o.name for o in bpy.data.objects} - names, set())
+        no = sv.job_box_preview({"kind": "halves"})
+        self.assertIn("flat relief", no["unsuited"])
+        self.assertNotIn("previews", no)
+
+    def test_a_planned_skin_is_not_used(self):
+        sv = self.sv
+        sv.job_load(self.stl["plaque"], "Skin.stl")
+        a = sv.job_box_preview({})
+        sv.job_prep("skin", {"model": "original", "material": "latex", "thickness_mm": 9.5, "clearance_mm": 0.5})
+        self.assertEqual(sv.job_box_preview({})["pours"], a["pours"])
+
+    def test_build_saves_plates_and_opens_again(self):
+        sv = self.sv
+        sv.job_load(self.stl["vase"], "Vase.stl")
+        r = sv.job_box_build({"kind": "halves"}, sv.load_settings())
+        self.assertEqual(r["open_pieces"], [])
+        self.assertTrue(r["fits_plate"])
+        self.assertEqual(len([f for f in r["files"] if f["name"].endswith(".stl")]), r["pieces"])
+        self.assertIn("mold box.3mf", {f["name"] for f in r["files"]})
+        on = [it["name"] for pl in r["plates"] for it in pl["items"]]
+        self.assertEqual(sorted(on), sorted(p["name"] for p in r["previews"] if p["kind"] in ("box", "bed", "vent")))
+        for pl in r["plates"]:
+            for it in pl["items"]:
+                self.assertAlmostEqual(np.linalg.det(np.array(it["matrix"]).reshape(4, 4)[:3, :3]), 1, places=5)
+        self.assertEqual(len(r["box"]["pours"]), 2)
+        self.assertGreater(len(r["box"]["steps"]), 5)
+        labels = [p[1] for p in sv._print_parts(sv.STATE["folder"], sv.BOX_PARTS)]
+        self.assertIn("Bed for the first pour", labels)
+        sv.keep_build("Vase", sv.STATE["folder"], r, sv.PREVIEW_DIR)
+        back = sv.job_load_recent("Vase")["last_build"]
+        self.assertEqual((back["box"]["kind"], len(back["previews"])), ("halves", len(r["previews"])))
+
+    def test_a_box_and_a_shell_keep_out_of_each_others_way(self):
+        sv = self.sv
+        sv.job_load(self.stl["vase"], "Both.stl")
+        n = [0, 1, 0]
+        cuts = [{"id": 1, "point": [0, 0.7, 0], "normal": n, "scope": []}]
+        pcs = [{"id": "0.1p", "hs": [[[0, 0.7, 0], n]], "pull": n, "order": 1}, {"id": "0.1n", "hs": [[[0, 0.7, 0], [0, -1, 0]]], "pull": [0, -1, 0], "order": 1}]
+        s = dict(sv.load_settings(), test_slice_whole=False)
+        a = sv.job_build(cuts, s, pcs, [[1, 0, 0], [0, 1, 0]])
+        self.assertIn("shell.3mf", self.files())
+        shell = {f["name"] for f in a["files"]}
+        sv.job_box_build({"kind": "block"}, s)
+        self.assertLessEqual(shell, self.files())
+        box = {f for f in self.files() if f.startswith("mold box")}
+        b = sv.job_build(cuts, s, pcs, [[1, 0, 0], [0, 1, 0]])
+        self.assertLessEqual(box, self.files())
+        self.assertEqual([f["name"] for f in a["files"]], [f["name"] for f in b["files"]])
+
+    def test_send_needs_a_box(self):
+        self.sv.job_load(self.stl["vase"], "Send.stl")
+        with self.assertRaises(RuntimeError) as e:
+            self.sv.job_send_box(self.sv.load_settings())
+        self.assertIn("Build the mold box first", str(e.exception))
+
+    def test_send_puts_every_part_in_the_queue(self):
+        """With stand-ins for GnomeWork and Bambu Studio."""
+        from unittest import mock
+        sv, queued = self.sv, []
+        sv.job_load(self.stl["vase"], "Queue.stl")
+        r = sv.job_box_build({"kind": "halves"}, sv.load_settings())
+        rows = [{"id": 1, "name": "One", "model": "A2L", "state": "free", "queued": 0}]
+        with mock.patch.object(sv.gw, "printers", lambda *a: rows), mock.patch.object(sv, "_slicer_for", lambda s: ("studio", mock.Mock())), \
+                mock.patch.object(sv.bambu, "bed_of", lambda m: (330.0, 320.0, 325.0)), mock.patch.object(sv.bambu, "slice_plate", lambda *a, **k: None), \
+                mock.patch.object(sv.gw, "queue_file", lambda u, t, i, f, title: queued.append(title) or {"id": 1, "ready": True}):
+            out = sv.job_send_box(sv.load_settings())["send"]
+        self.assertEqual(out["kind"], "mold box")
+        self.assertEqual(sum(len(p["parts"]) for p in out["prints"]), r["pieces"])
+        self.assertTrue(all("mold box" in t for t in queued) and queued)
+
+
+GROUPS = ("Face", "Block", "Halves", "Limbs", "Printer", "Choices", "Engine")
+if __name__ == "__main__":
+    names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or None
+    ok = unittest.main(argv=[sys.argv[0]] + (names or []), exit=False, verbosity=1).result.wasSuccessful()
+    sys.stdout.flush()
+    os._exit(0 if ok else 1)

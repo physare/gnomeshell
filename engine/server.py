@@ -47,6 +47,7 @@ import cleanup as scanclean  # noqa: E402
 import paint_mask  # noqa: E402
 import measure  # noqa: E402
 import advisor  # noqa: E402
+import moldbox  # noqa: E402
 import results as moldlog  # noqa: E402
 import bambu  # noqa: E402
 import gnomework as gw  # noqa: E402
@@ -57,7 +58,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.20.1"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.21.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -838,7 +839,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     folder = STATE["folder"]
     holder = insert_info = None
     for f in os.listdir(folder):
-        if f.lower().endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not f.endswith(" - model.stl") and " - part " not in f and " - seam card" not in f:
+        if f.lower().endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not f.endswith(" - model.stl") and " - part " not in f and " - seam card" not in f and not f.startswith(BOX_FILES):
             os.remove(os.path.join(folder, f))
     paths = ms.export_pieces(folder, units="MM", latex_obj=None, bed_mm=settings["bed_mm"])
     extras, seam_files = [], []
@@ -940,7 +941,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         dims = [round(float(x), 1) for x in allco.max(0) - allco.min(0)]
     files = sorted(
         ({"name": f, "size": os.path.getsize(os.path.join(folder, f))}
-         for f in os.listdir(folder) if f.lower().endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not f.endswith(" - model.stl") and " - part " not in f and " - seam card" not in f),
+         for f in os.listdir(folder) if f.lower().endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not f.endswith(" - model.stl") and " - part " not in f and " - seam card" not in f and not f.startswith(BOX_FILES)),
         key=lambda f: (not (f["name"].startswith("test_slices") or "_TEST" in f["name"]), f["name"]))
     if not insert_info:
         files = [f for f in files if not f["name"].startswith(("holder", "insert_cup"))]
@@ -974,6 +975,130 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     }
     with open(os.path.join(folder, "info.json"), "w", encoding="utf-8") as f:
         json.dump({k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")}, f, indent=2)
+    progress("Done")
+    return summary
+
+
+# ------------------------------------------------------------ mold boxes
+# A printed box to pour rubber in, round the original (see moldbox.py). Its files
+# all start with "mold box", so a box and a shell of the same scan don't
+# clear each other away.
+BOX_FILES = "mold box"
+BOX_PARTS = "mold box parts"  # the last box built, kept for Send mold box to printers
+
+
+def _box_plan(latex, spec, settings):
+    return moldbox.plan(latex, spec, _advisor_data(), settings, _spouts(latex), _measured(latex), progress)
+
+
+def _box_info(P, rep=None):
+    """The box in numbers, for the screen."""
+    data = _advisor_data()
+    mat = data["materials"][P["spec"]["method"]]
+    out = {"spec": P["spec"], "kind": P["kind"], "suggest": P["suggest"], "fit": P["fit"], "notes": (rep or P)["notes"], "material": mat["name"],
+           "waste_pct": P["L"]["waste_pct"]}
+    if rep is None:
+        return out
+    mix = [advisor.pour_mix(v, mat, P["L"]["waste_pct"]) for v in rep["pours_mm3"]]
+    out.update(pours=[{k: round(x, 4) for k, x in m.items()} for m in mix], box_mm=rep["box_mm"],
+               lift_kg=round(advisor.pour_mix(rep["lift_mm3"], mat, 0)["kg"], 3), screws=len(P["screws"]), screw_mm=P["L"]["box_screw_mm"],
+               straps=P["straps"], strap_mm=P["strap_mm"], rods=P["rods_n"], rod_mm=P["rod_mm"], keys=rep.get("keys"), key_mm=rep.get("key_mm"),
+               vents=sum(1 for r in P["rods"] if r["kind"] == "vent"), plug=any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]),
+               cut=bool(P["guide"]), overhang_pct=P.get("overhang_pct"), steps=moldbox.steps(P, rep))
+    return out
+
+
+def _box_previews(parts, looks, stamp):
+    out = []
+    for q in parts + looks:
+        co, tris = ms._world_tris(q["obj"])
+        ms._write_stl(os.path.join(PREVIEW_DIR, q["name"] + ".stl"), co, tris)
+        out.append({"name": q["name"], "label": q["label"], "kind": q["kind"], "test": False, "url": f"/api/preview/{q['name']}.stl?t={stamp}",
+                    "pull": q["pull"], "order": q["order"], "piece_id": ""})
+    return out
+
+
+def _box_clear():
+    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "ORIGINAL", "ms_tmp"))]:
+        ms._remove(o)
+
+
+def job_box_preview(spec):
+    """The box, the rubber and the original as they would be built, to look at
+    first. If this kind of box doesn't suit the model, what does and why."""
+    latex, t0 = _latex(), time.time()
+    _box_clear()
+    try:
+        P = _box_plan(latex, spec, load_settings())
+        parts, looks, rep = moldbox.build(latex, P, preview=True, progress=progress)
+        STATE["box_rev"] = STATE.get("box_rev", 0) + 1
+        out = dict(_box_info(P, rep), previews=_box_previews(parts, [q for q in looks if q["kind"] != "original"], STATE["box_rev"]))
+        vol = _printer(load_settings())
+        big = []
+        for q in parts:
+            co = ms._world_tris(q["obj"])[0] @ moldbox.lay_down(q).T
+            if not sp.fits((*sp._footprint(co[::max(1, len(co) // 20000)], vol=vol), float(np.ptp(co[:, 2]))), vol)[0]:
+                big.append(q["label"])
+        out["too_big"] = big
+    except moldbox.Unsuited as e:
+        out = dict(_box_info(e.plan), unsuited=str(e))
+    finally:
+        _box_clear()
+    out["seconds"] = round(time.time() - t0, 1)
+    return out
+
+
+def job_box_build(spec, settings):
+    """Build the mold box: its parts as STLs and on printer plates."""
+    latex, t0 = _latex(), time.time()
+    check_settings(settings)
+    P = _box_plan(latex, spec, settings)
+    parts, looks, rep = moldbox.build(latex, P, progress=progress)
+    vol = _printer(settings)
+    split_pieces = []
+    if settings.get("split_big_pieces", True):
+        parts, split_pieces = moldbox.split_big(parts, vol, settings, progress)
+    open_pieces = [q["label"] for q in parts if ms.mend_closed(q["obj"])]
+    progress("Saving files")
+    folder, stamp = STATE["folder"], int(time.time())
+    for f in os.listdir(folder):
+        if f.startswith(BOX_FILES) and f.lower().endswith((".stl", ".3mf")):
+            os.remove(os.path.join(folder, f))
+    W, D, H = vol
+    main = []
+    for q in parts:
+        co, tris = ms._world_tris(q["obj"])
+        A = _m4(q.get("R") if q.get("R") is not None else moldbox.lay_down(q))
+        flat = _xf(A, co)
+        ms._write_stl(os.path.join(folder, f"{BOX_FILES} - {q['label'].lower()}.stl"), flat - np.array([0, 0, flat[:, 2].min()]), tris)
+        main.append((q["name"], flat, tris, A, q["label"]))
+    ms.write_3mf(os.path.join(folder, f"{BOX_FILES} - assembled.3mf"), [(q["label"],) + tuple(ms._world_tris(q["obj"])) for q in looks + parts], W)
+    got = {m[0]: m for m in main}
+    plan = ms.plan_plates([(m[0], m[1]) for m in main], W, D, H)
+    plates, named = [], []
+    for k, pl in enumerate(plan, 1):
+        put = []
+        for it in pl:
+            _, co, tris, A, label = got[it["name"]]
+            R = ms._turn_z(it["turn"])
+            put.append((label, co @ R.T + np.array(it["off"]), tris))
+            it["matrix"] = [float(x) for x in (_m4(R, it["off"]) @ A).reshape(-1)]
+            it["label"] = label
+        fname = f"{BOX_FILES}.3mf" if len(plan) == 1 else f"{BOX_FILES} plate {k}.3mf"
+        ms.write_3mf(os.path.join(folder, fname), put, W, arrange=False, keep=True)
+        plates.append({"items": pl, "file": fname, "kind": "box"})
+        named.append(put)
+    if len(plan) > 1:
+        ms.write_bambu_project(os.path.join(folder, f"{BOX_FILES}.3mf"), named, W, D)
+    _keep_print_parts(folder, [(m[4], m[1], m[2], None) for m in main], BOX_PARTS)
+    files = [{"name": f, "size": os.path.getsize(os.path.join(folder, f))} for f in sorted(os.listdir(folder))
+             if f.startswith(BOX_FILES) and f.lower().endswith((".stl", ".3mf"))]
+    summary = {
+        "name": STATE["name"], "folder": folder, "seconds": round(time.time() - t0), "pieces": len(parts), "box_mm": rep["box_mm"],
+        "split_pieces": split_pieces, "plates": plates, "plate_bed": list(vol), "files": files, "previews": _box_previews(parts, looks, stamp),
+        "fits_plate": not any(it["too_big"] for pl in plan for it in pl), "order": [], "slices_only": False, "open_pieces": open_pieces,
+        "box": _box_info(P, rep), "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "scan_dims": [round(x, 1) for x in latex.dimensions]}
+    _write_json(os.path.join(folder, "info.json"), {k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")})
     progress("Done")
     return summary
 
@@ -1128,10 +1253,19 @@ def job_send_parts(settings):
     return _send_plates(parts, settings, "parts", "Set your printer under Settings, then Suggest cuts and Split and save parts again.")
 
 
+def job_send_box(settings):
+    """Send mold box to printers: the last box built, sent the way a shell is."""
+    folder = STATE["folder"]
+    parts = _print_parts(folder, BOX_PARTS) if folder else None
+    if not parts:
+        raise RuntimeError("Build the mold box first, then send it.")
+    return _send_plates(parts, settings, "mold box", "Turn on Split shell pieces that don't fit the printer (or set the plate to the printer's) and build again.")
+
+
 def _send_plates(parts, settings, kind, too_big_fix):
     """parts (name, label, points, triangles) laid out for the printer model
     in Settings, sliced in Bambu Studio and spread over GnomeWork's printers
-    of that model. kind ("shell" or "parts") names them in files and titles."""
+    of that model. kind ("shell", "parts" or "mold box") names them in files and titles."""
     folder = STATE["folder"]
     check_settings(settings)
     t0 = time.time()
@@ -1178,7 +1312,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
         src = os.path.join(send_dir, f"{name} {kind} {what}.3mf")
         dst = os.path.join(send_dir, f"{name} {kind} {what}.gcode.3mf")
         ms.write_3mf(src, named, W, arrange=False, keep=True)
-        whose = "the parts'" if kind == "parts" else "the shell's"
+        whose = {"parts": "the parts'", "mold box": "the mold box's"}.get(kind, "the shell's")
         progress(f"Slicing {whose} {what} in Bambu Studio for the {model}")
         bambu.slice_plate(studio, src, dst, model, layer_mm=layer, filament=settings.get("print_filament") or "Bambu PLA Basic",
                           nozzle=nozzle, process_extra=extra, what=f"{whose} {what}", timeout=1800)
@@ -2097,6 +2231,18 @@ def advisor_limits(v):
     return advisor_options()
 
 
+def _advice_key(latex, s, lim):
+    return measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
+
+
+def _measured(latex):
+    """The advisor's measurements of this model, if it ran and nothing changed since."""
+    kept = _read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}
+    lim = {k: v["value"] for k, v in _advisor_data()["limits"].items()}
+    return kept["measures"] if kept.get("measures") and kept.get("key") == _advice_key(latex, load_settings(), lim) else None
+
+
 def job_advise(inputs=None, peek=False):
     """The ways to mold the loaded model, best first. With peek, only if it was
     measured before and hasn't changed since (else no methods)."""
@@ -2106,8 +2252,7 @@ def job_advise(inputs=None, peek=False):
     kept = _read_json(path, {}) or {}
     s = load_settings()
     lim = {k: v["value"] for k, v in data["limits"].items()}
-    key = measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
-        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
+    key = _advice_key(latex, s, lim)
     same = kept.get("key") == key and kept.get("measures")
     if peek and not same:
         return {"methods": []}
@@ -2427,7 +2572,7 @@ IS_WORKER = WORKER_FLAG in sys.argv
 
 
 def _build_public(j):
-    out = {k: j.get(k) for k in ("id", "name", "state", "progress", "error", "slices_only", "send", "queued_at", "started_at")}
+    out = {k: j.get(k) for k in ("id", "name", "state", "progress", "error", "slices_only", "send", "box", "queued_at", "started_at")}
     ahead = [x for x in BUILDS["jobs"] if x["state"] in ("queued", "running")]
     out["place"] = next((k for k, x in enumerate(ahead) if x is j), None)  # 0: building now
     if j["state"] == "done":
@@ -2464,10 +2609,11 @@ def build_enqueue(args, snap):
         send = args.get("send") or False  # "test" or "shell": a send, not a build
         if send and any(j["name"] == name and j["state"] == "running" and j.get("send") == send for j in BUILDS["jobs"]):
             # A second click would slice and queue the same test slices again, maybe on another printer.
-            what = "shell" if send == "shell" else "test slices"
-            raise RuntimeError(f"This scan's {what} {'is' if send == 'shell' else 'are'} being sent now. Wait for that to finish; "
+            what = {"shell": "shell", "box": "mold box"}.get(send, "test slices")
+            raise RuntimeError(f"This scan's {what} {'is' if send in ('shell', 'box') else 'are'} being sent now. Wait for that to finish; "
                                "it says which printers' queues they went in.")
-        same = next((j for j in BUILDS["jobs"] if j["name"] == name and j["state"] == "queued" and (j.get("send") or False) == send), None)
+        same = next((j for j in BUILDS["jobs"] if j["name"] == name and j["state"] == "queued" and (j.get("send") or False) == send
+                     and j.get("box") == bool(args.get("box"))), None)
         bid = same["id"] if same else BUILDS["next"]
         pdir = os.path.join(PREVIEW_DIR, f"build-{bid}")
         os.makedirs(pdir, exist_ok=True)
@@ -2477,7 +2623,7 @@ def build_enqueue(args, snap):
             j = same
         else:
             j = {"id": bid, "name": name, "folder": folder, "state": "queued", "progress": "Waiting its turn",
-                 "args": args, "spouts": spouts, "skin": plan, "slices_only": bool(args.get("slices_only") or send), "send": send, "queued_at": time.time(),
+                 "args": args, "spouts": spouts, "skin": plan, "slices_only": bool(args.get("slices_only") or send), "send": send, "box": bool(args.get("box")), "queued_at": time.time(),
                  "started_at": None, "error": None, "result": None, "proc": None}
             BUILDS["next"] += 1
             BUILDS["jobs"].append(j)
@@ -2595,6 +2741,10 @@ def worker_main(job_path):
             res = job_send_shell(a["settings"])
         elif a.get("send") == "parts":
             res = job_send_parts(a["settings"])
+        elif a.get("send") == "box":
+            res = job_send_box(a["settings"])
+        elif a.get("box"):
+            res = job_box_build(a["box"], a["settings"])
         elif a.get("send"):
             res = job_send_test(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"))
         else:
@@ -2902,8 +3052,10 @@ class Handler(BaseHTTPRequestHandler):
                 snap = lambda path: self._busy(job_snapshot, path)  # noqa: E731
                 return self._send(200, build_enqueue({"cuts": data["cuts"], "settings": settings, "pieces": data.get("pieces"),
                                                       "frame": data.get("frame"), "slices_only": bool(data.get("slices_only")),
-                                                      "insert": data.get("insert"), "seam_cards": data.get("seam_cards"),
-                                                      "send": data.get("send") if data.get("send") in ("shell", "parts") else "test" if data.get("send") else False}, snap))
+                                                      "insert": data.get("insert"), "seam_cards": data.get("seam_cards"), "box": data.get("box") or None,
+                                                      "send": data.get("send") if data.get("send") in ("shell", "parts", "box") else "test" if data.get("send") else False}, snap))
+            if p == "/api/mold_box":
+                return self._send(200, self._busy(job_box_preview, data.get("box") or {}))
             if p == "/api/build_cancel":
                 return self._send(200, build_cancel(int(data.get("id") or 0)))
             if p == "/api/tabs":
@@ -2942,6 +3094,7 @@ class Handler(BaseHTTPRequestHandler):
                 folder = os.path.join(OUT_ROOT, safe_name(data["name"])) if data.get("name") else STATE["folder"] or OUT_ROOT  # name: a tab's scan
                 target = os.path.join(folder, os.path.basename(folder) + " - paint mask.3mf") if data.get("what") == "mask" else \
                     os.path.join(folder, "shell.3mf") if data.get("what") == "bambu" else \
+                    os.path.join(folder, BOX_FILES + ".3mf") if data.get("what") == "box" else \
                     os.path.join(folder, "test_slices.3mf") if data.get("what") == "slices" else folder
                 if not os.path.exists(target):
                     raise RuntimeError("That isn't saved yet. Build first.")

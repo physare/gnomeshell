@@ -144,7 +144,10 @@ class Ranking(unittest.TestCase):
         self.assertEqual(r["latex"]["links"], ["skin", "cuts", "seam", "webs", "vents"])
         self.assertNotIn("seam", r["silicone_pour"]["links"])
         self.assertNotIn("skin", r["silicone_pour"]["links"])
-        self.assertIn("cannot", r["silicone_pour"]["support"]["text"])
+        self.assertIn("box", r["silicone_pour"]["links"])
+        self.assertNotIn("box", r["latex"]["links"])
+        self.assertIn("builds the mold box", r["silicone_pour"]["support"]["text"])
+        self.assertIn("cannot", r["plaster_piece"]["support"]["text"])
 
 
 class Data(unittest.TestCase):

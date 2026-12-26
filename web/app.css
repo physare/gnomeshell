@@ -754,3 +754,14 @@ body.no-panel .panel { display: none; }
 .gap-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 8px; min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-align: left; font-size: 12.5px; }
 .gap-row:hover { border-color: var(--line-2); }
 .gap-row .sw { background: #ff9d3b; }
+
+/* mold box: a printed box to pour rubber in */
+.box-out { display: grid; gap: 8px; }
+.box-out[hidden] { display: none; }
+#boxPartRow, #boxCutRow, #boxPourRow { display: grid; gap: 8px; }
+#boxPartRow[hidden], #boxCutRow[hidden], #boxPourRow[hidden] { display: none; }
+#boxPanel .kv { font-size: 12.5px; row-gap: 6px; }
+#boxWhy:empty, #boxNotes:empty { display: none; }
+.adv-list.steps-list { counter-reset: st; }
+.adv-list.steps-list li { grid-template-columns: 18px minmax(0, 1fr); }
+.adv-list.steps-list li::before { counter-increment: st; content: counter(st); color: var(--latex-soft); font-variant-numeric: tabular-nums; }

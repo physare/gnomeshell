@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.20.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.21.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -80,7 +80,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -190,7 +190,7 @@ function prepTriangles(geo) {
 // ------------------------------------------------------------ undo / redo
 const H = { undo: [], redo: [], key: null, t: 0 };
 let sliceApplying = false; // putting a sliced layout in place keeps its alternatives showing
-const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg() });
+const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, box: S.box, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg() });
 // call before changing the layout; a run of changes with the same key (one
 // slider drag) is one step back
 // the overhang right now, so the readout in the view can show what a change did
@@ -207,6 +207,7 @@ function restore(str) {
   const o = JSON.parse(str);
   S.cuts = o.cuts; S.nextId = o.nextId; S.joins = o.joins; S.pulls = o.pulls; S.active = o.active;
   if (o.insert) { S.insert = { ...insDefaults(), ...o.insert }; insFill(); }
+  boxTake(o.box);
   S.sliceAt = o.slice_at ?? null;
   S.sliceTurn = sliceDeg(o.slice_turn);
   S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
@@ -365,7 +366,7 @@ function refresh(o = {}) {
 }
 // the Scan tab is about the model itself: the shell's cuts, pieces, arrows and slice line wait on the Cuts tab
 function scanTabQuiet() {
-  const quiet = (curTab() === "scan" || curTab() === "mask") && S.step === "cut";
+  const quiet = (curTab() === "scan" || curTab() === "mask" || boxOn()) && S.step === "cut";
   labelBox.hidden = quiet;
   if (!quiet) return;
   groups.planes.visible = groups.regions.visible = groups.arrows.visible = groups.slicePlan.visible = false;
@@ -389,10 +390,10 @@ function paint(T) {
     latexMesh.geometry.attributes.color.needsUpdate = true;
     return;
   }
-  const show = $("#tOver").checked && S.cuts.length && !insViewOn();
+  const show = $("#tOver").checked && S.cuts.length && !insViewOn() && !boxOn();
   const base = insViewOn() ? COL.ghost : COL.latex;
   // each piece in its own colour on the model; with some picked, the rest fade
-  const byPiece = S.step === "cut" && curTab() !== "scan" && $("#tPieces").checked && S.cuts.length && !insViewOn() && T.pieces.length > 1;
+  const byPiece = S.step === "cut" && curTab() !== "scan" && $("#tPieces").checked && S.cuts.length && !insViewOn() && !boxOn() && T.pieces.length > 1;
   const anySel = S.selPieces.size > 0;
   const pc = byPiece ? T.pieces.map((P, k) => {
     const c = new THREE.Color(pieceColor(k)).lerp(COL.latex, 0.2);
@@ -1815,13 +1816,13 @@ async function updatePour() {
 // ------------------------------------------------------------ layouts
 // The cuts you're working on are kept for each scan as you go, and come back
 // when you open the scan again. You can also save layouts by name.
-const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg(), pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
+const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, box: S.box, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg(), pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
 let autoT = null, autoLast = "";
 function autosaveSoon() {
   if (!S.scan || S.step !== "cut") return;
   clearTimeout(autoT);
   autoT = setTimeout(() => {
-    const L = layoutNow(), key = JSON.stringify([L.cuts, L.joins, L.pulls, L.insert, L.slice_at]);
+    const L = layoutNow(), key = JSON.stringify([L.cuts, L.joins, L.pulls, L.insert, L.slice_at, L.box]);
     if (key === autoLast) return;
     autoLast = key;
     api("/api/layouts", { op: "auto", layout: L }).catch(() => {});
@@ -1833,6 +1834,7 @@ function applyLayout(L) {
   S.active = S.cuts.length ? S.cuts[S.cuts.length - 1].id : null;
   S.selCuts = new Set(S.active != null ? [S.active] : []); S.selSegs.clear(); S.selPieces.clear();
   if (L.insert) { S.insert = { ...insDefaults(), ...L.insert }; insFill(); }
+  boxTake(L.box);
   S.sliceAt = L.slice_at ?? null;
   S.sliceTurn = sliceDeg(L.slice_turn);
   renderCuts(); refresh();
@@ -1902,6 +1904,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   advReset(); // so was the mold advice
+  boxReset(keepCuts);
   resScan();
   showFill();
   $("#fileName").textContent = info.file || info.name;
@@ -3199,7 +3202,7 @@ async function skinLoad() {
 function skinVis() {
   if (!latexMesh) return;
   const has = !!skinLook, tab = curTab();
-  const work = insViewOn() || KEEP?.on || groups.latex.scale.x !== 1 || groups.latex.scale.y !== 1 || groups.latex.scale.z !== 1 || splitApart?.children.length;
+  const work = insViewOn() || boxOn() || KEEP?.on || groups.latex.scale.x !== 1 || groups.latex.scale.y !== 1 || groups.latex.scale.z !== 1 || splitApart?.children.length;
   const on = has && $("#tSkin").checked && !work && (S.step === "cut" ? tab !== "mask" : S.step === "done" && S.show === "latex");
   const solid = on && (S.step === "done" || !["scan", "mold"].includes(tab));
   latexMesh.layers.mask = solid ? 2 : 1; // out of the camera's sight, whatever else turns it on
@@ -3290,7 +3293,7 @@ const ADV_FACTS = {
   thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"],
 };
 const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
-const ADV_LINKS = { skin: "Design from the original", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
+const ADV_LINKS = { box: "Mold box", skin: "Design from the original", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
 const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
 function advSource(id, text) {
   const s = ADV.r.sources[id];
@@ -3405,6 +3408,7 @@ $("#advOut").addEventListener("click", (e) => {
   if (row) { resEdit(row); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
   if (to === "cuts") { showTab("cuts"); return; }
+  if (to === "box") { boxFrom(e.target.closest("[data-advgo]").closest(".adv").dataset.adv); return; }
   if (to === "skin") {
     const x = ADV.r.methods.find((m) => m.links.includes("skin") && e.target.closest(`[data-adv="${m.id}"]`));
     showTab("scan"); skinOpen();
@@ -3419,14 +3423,214 @@ $("#advOut").addEventListener("click", (e) => {
 $("#advLimitList").addEventListener("change", async (e) => {
   const k = e.target.dataset.lim; if (!k) return;
   try { ADV.opt = await api("/api/advisor_limits", { limits: { [k]: +(+e.target.value / +e.target.dataset.f).toFixed(4) } }); } catch (err) { toast(err.message); advLimits(); return; }
-  if (ADV.r) advAsk();
+  if (ADV.r) await advAsk();
+  boxOpen();
 });
 $("#advLimitReset").onclick = async () => {
   try { ADV.opt = await api("/api/advisor_limits", { reset: true }); } catch (e) { toast(e.message); return; }
   advLimits();
-  if (ADV.r) advAsk();
+  if (ADV.r) await advAsk();
+  boxOpen();
 };
-$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); resProps(); }, 0)));
+$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); resProps(); boxRender(); }, 0)));
+
+// ------------------------------------------------------------ mold box
+// A printed box to pour rubber in, round the original itself. The choices are
+// part of the layout (undo, saved layouts, reopening); the engine works out the
+// box, the rubber and the amounts, and this shows them round the model.
+var BOX = { r: null, key: null, seq: 0, pour: 1 }; // var: the render loop and showScan run before this line
+const BOX_KIND = { face: "Open face", block: "One block", halves: "Two halves" };
+const boxDefaults = () => ({ method: "urethane_pour", kind: "auto", wall_mm: null, depth_mm: null, hold: "screws", cut: "auto", vents: true, parting: "auto" });
+function boxOn() { return !!(BOX?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tBox").checked && !insViewOn()); }
+// whole cuts through the model that stand up: the ones two halves can part along
+const boxCuts = () => S.cuts.map((c, i) => ({ c, i, inf: S.T?.info[i] })).filter((x) => x.c.parent == null && x.inf?.valid);
+function boxSpec() {
+  const b = { ...boxDefaults(), ...S.box }, x = b.parting === "auto" ? null : boxCuts().find((q) => q.c.id === b.parting);
+  return { ...b, parting: x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray() } : null };
+}
+const boxKey = () => JSON.stringify([boxSpec(), ADV.opt?.limits.filter((l) => /^(box|block|relief)/.test(l.id)).map((l) => l.value), S.settings?.pour_d_mm, S.settings?.vent_d_mm, S.settings?.vent_min_mm3, S.settings?.bed_mm, S.settings?.bed_d_mm, S.settings?.bed_h_mm]);
+function boxTake(b) { // undo, a saved layout, or a scan opened again
+  S.box = { ...boxDefaults(), ...b };
+  boxRender();
+  if (BOX.r) boxOpen();
+}
+function boxClear() { dispose(groups.box); groups.box.clear(); BOX.r = null; BOX.key = null; $("#tBoxRow").hidden = true; }
+function boxReset(keep) { // the model changed: what was worked out is for the shape it had
+  const was = !!BOX.r;
+  boxClear(); BOX.seq++; BOX.want = !!keep && (was || BOX.want); $("#boxApart").value = 0;
+  if (!keep || !S.box) S.box = { ...boxDefaults(), ...S.scan?.layouts?.auto?.box };
+  boxRender();
+  if (BOX.want) setTimeout(boxOpen, 0);
+}
+function boxOpen() { // worked out again if anything it depends on changed
+  if (!S.scan || curTab() !== "mold" || !(BOX.r || BOX.want)) return;
+  if (busyNow()) { setTimeout(boxOpen, 400); return; }
+  if (BOX.key !== boxKey()) boxAsk();
+}
+async function boxAsk() {
+  if (!S.scan) return;
+  if (!S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
+  const seq = ++BOX.seq, key = boxKey(), first = !BOX.r?.previews, kind = BOX.r?.kind;
+  BOX.want = true;
+  await withBusy("Working out the mold box", async () => {
+    let r;
+    try { r = await api("/api/mold_box", { box: boxSpec() }); } catch (e) { boxClear(); BOX.want = false; boxRender(); refresh({ keepHandle: true }); throw e; }
+    const geo = await Promise.all((r.previews || []).map((p) => loadSTL(p.url)));
+    if (seq !== BOX.seq) return;
+    boxClear(); BOX.r = r; BOX.key = key; BOX.want = false;
+    (r.previews || []).forEach((p, i) => groups.box.add(boxMesh(p, geo[i], 0.3)));
+    $("#tBoxRow").hidden = !r.previews;
+    boxRender(); boxPlace(); renderOutliner(); refresh({ keepHandle: true });
+    if (r.previews && (first || kind !== r.kind)) boxFrame(r);
+  }, true);
+}
+function boxFrame(r) { // two halves: from the side the first one is poured on, over the bed
+  frameGroup(groups.box);
+  const back = Math.max(1, 1 / camera.aspect); // a narrow window needs more room
+  if (r.kind !== "halves") { camera.position.sub(orbit.target).multiplyScalar(back).add(orbit.target); orbit.update(); return; }
+  const n = new V3(...r.previews.find((p) => p.name === "RUBBER_1").pull), d = camera.position.distanceTo(orbit.target);
+  camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.55).setZ(0.4).normalize(), d * 0.82 * back); orbit.update();
+}
+const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], vent: ["#e6e08a", 1] };
+function boxMesh(p, g, side = 1) {
+  const [col, op] = BOX_LOOK[p.kind] || [/_BASE/.test(p.name) ? "#8592a1" : /_END/.test(p.name) ? "#5fa497" : "#5a8cc4", /_BASE/.test(p.name) ? 1 : side];
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.name === "RUBBER_2" ? "#957dcb" : col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
+  if (p.kind === "rubber") Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); // it lies right on the original
+  Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op });
+  if (op < 1) m.renderOrder = p.kind === "rubber" ? 2 : 3;
+  return m;
+}
+function boxPlace() {
+  const v = +$("#boxApart").value; $("#boxApartV").textContent = `${v} mm`;
+  groups.box.children.forEach((m) => m.position.copy(m.userData.pull).multiplyScalar(v * (m.userData.kind === "rubber" ? 0.6 : 1)));
+}
+function boxVis() { // every frame, like the rest of the scene list
+  if (!BOX) return;
+  groups.box.visible = boxOn();
+  grid.visible = !groups.box.visible && !(S.step === "done" && S.build?.box && S.show !== "plates"); // its base goes under the floor
+  if (!groups.box.visible) return;
+  const halves = BOX.r.kind === "halves", two = BOX.pour === 2;
+  groups.box.children.forEach((m) => { m.visible = !halves || (two ? !["BOX_BED", "BOX_BASE_2"].includes(m.userData.name) : !["BOX_BASE_1", "BOX_BASE_2", "RUBBER_2"].includes(m.userData.name)); });
+}
+const boxMix = (p) => `${advL(p.l)} · ${advKg(p.kg)}`;
+function boxNumbers(r) {
+  const rows = [], us = advUS();
+  if (r.pours.length > 1) r.pours.forEach((p, i) => rows.push([`To mix, ${i ? "second" : "first"} half`, boxMix(p)]));
+  rows.push([r.pours.length > 1 ? "To mix, both" : "To mix", boxMix(r.pours.reduce((a, p) => ({ l: a.l + p.l, kg: a.kg + p.kg }), { l: 0, kg: 0 }))]);
+  rows.push(["Waste included", `${+r.waste_pct}%`], ["Box, outside", `${r.box_mm.join(" × ")} mm`]);
+  if (r.kind === "halves") rows.push(["Overhang at the cut", `${r.overhang_pct}%`], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
+  if (r.kind !== "face") rows.push(["Pour opening", r.plug ? "printed plug" : "through the base"], ["Air vents", r.vents || "none"]);
+  if (r.kind === "block") rows.push(["Cut line", r.cut ? "down one side" : "none"]);
+  rows.push(["Original held by", r.screws ? `${advPlural(r.screws, "screw")}, ${r.screw_mm} mm holes` : "glue"], ["Rubber can lift it with", `up to ${advKg(r.lift_kg)}`]);
+  rows.push(["Clamp with", `${advPlural(r.straps, "strap")}, ${r.strap_mm} mm round, or ${r.rods} threaded rods, 1/4 in or M6, longer than ${r.rod_mm} mm`]);
+  return rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function boxRender() {
+  if (!BOX || !S.box) return;
+  const r = BOX.r, b = S.box, kind = b.kind === "auto" ? r?.kind : b.kind, spec = r?.spec;
+  const press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
+  press("boxMethod", b.method); press("boxKind", kind); press("boxHold", b.hold);
+  press("boxCut", b.cut === "auto" ? (r?.kind === "block" ? (r.cut ? "side" : "none") : "") : b.cut); press("boxPour", BOX.pour);
+  $$("#boxKind button").forEach((x) => { x.title = r?.fit?.[x.dataset.v]?.why || ""; });
+  $("#boxVents").checked = b.vents;
+  for (const [id, k] of [["box_t_mm", "wall_mm"], ["box_o_mm", "depth_mm"]]) { const v = b[k] ?? spec?.[k] ?? boxStart(b.method); if (v != null) $("#" + id).value = v; }
+  $("#boxPartRow").hidden = kind !== "halves"; $("#boxCutRow").hidden = kind !== "block"; $("#boxVentRow").hidden = !kind || kind === "face";
+  const cuts = boxCuts();
+  $("#boxPart").innerHTML = `<button type="button" data-v="auto">Best upright cut</button>` + cuts.map((x) => `<button type="button" data-v="${x.c.id}">Cut ${x.i + 1}</button>`).join("");
+  press("boxPart", cuts.some((x) => x.c.id === b.parting) ? b.parting : "auto");
+  const f = r && kind ? r.fit?.[kind] : null;
+  $("#boxWhy").innerHTML = !r ? "" : r.unsuited ? `<li class="stop"><span>${advText(r.unsuited)}</span></li>` : f ? `<li class="${f.fit === "suited" ? "good" : "less"}"><span>${advText(f.why)}</span></li>` : "";
+  $("#boxShow").hidden = !!r; $("#boxOut").hidden = !r?.pours;
+  $("#boxSum").textContent = r?.pours ? `${BOX_KIND[r.kind].toLowerCase()} · ${advL(r.pours.reduce((a, p) => a + p.l, 0))}` : "";
+  if (!r?.pours) return;
+  $("#boxPourRow").hidden = r.kind !== "halves";
+  $("#boxKv").innerHTML = boxNumbers(r);
+  const notes = [...r.notes];
+  if (r.too_big?.length) notes.push(S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Glue those joints so they don't leak.`
+    : `${r.too_big.join(", ")} won't fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`);
+  $("#boxNotes").innerHTML = notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
+}
+const boxStart = (m) => ADV.r?.methods.find((x) => x.id === m)?.amount.thickness_mm; // the method's own wall, once the advisor has it
+function boxSet(v) { // one choice changed
+  if (!S.scan) return;
+  mark(Object.keys(v)[0] + "box"); S.box = { ...boxDefaults(), ...S.box, ...v };
+  autosaveSoon(); boxRender();
+  if (BOX.r) boxAsk();
+}
+function boxShowPanel() { const d = $("#boxPanel"); d.open = true; setTimeout(() => d.scrollIntoView({ block: "start" }), 60); }
+function boxFrom(method) { // from the advisor: this rubber, its own wall, the kind it recommends
+  boxShowPanel();
+  mark("box"); S.box = { ...boxDefaults(), hold: S.box?.hold || "screws", method };
+  autosaveSoon(); boxRender(); boxAsk();
+}
+$("#boxMethod").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v && v !== S.box?.method) boxSet({ method: v, wall_mm: null, depth_mm: null }); });
+$("#boxKind").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (!v) return; boxSet({ kind: v }); if (!BOX.r) boxAsk(); });
+$("#boxHold").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v && v !== S.box?.hold) boxSet({ hold: v }); });
+$("#boxCut").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ cut: v }); });
+$("#boxPart").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ parting: v === "auto" ? v : +v }); });
+$("#boxPour").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) { BOX.pour = +v; boxRender(); } });
+$("#boxVents").addEventListener("change", (e) => boxSet({ vents: e.target.checked }));
+[["box_t_mm", "wall_mm"], ["box_o_mm", "depth_mm"]].forEach(([id, k]) => $("#" + id).addEventListener("change", (e) => {
+  const bad = badNumber(e.target);
+  if (bad) { toast(bad); boxRender(); return; }
+  boxSet({ [k]: +(+e.target.value).toFixed(3) });
+}));
+$("#boxShow").onclick = boxAsk;
+$("#boxApart").addEventListener("input", boxPlace);
+$("#tBox").addEventListener("change", () => refresh({ keepHandle: true }));
+$("#boxBuild").onclick = () => {
+  const tab = tabNow();
+  api("/api/build", { cuts: [], settings: S.settings, box: boxSpec() }).then((j) => {
+    if (tab) { tab.job = j; tab.unseen = false; }
+    renderTabs(); pollBuilds();
+    if (j.place) toast(`${j.place === 1 ? "1 build is" : `${j.place} builds are`} ahead of this one. It starts by itself; you can keep working.`, true);
+  }).catch((e) => toast(e.message));
+};
+// ---- the built box, on the Build step
+function boxFit() { if (S.build?.box) frameGroup(groups.pieces); else viewFrom("fit"); } // a box stands well outside the model
+// the original and the rubber wait for With rubber; the bed has no place once the second half is poured
+function boxHides(u) {
+  if (S.step !== "done" || !S.build?.box) return false;
+  return S.show === "latex" ? u.name === "BOX_BED" : u.kind === "rubber";
+}
+function boxDoneLabels(on) {
+  $("#doneTools [data-show=shell]").textContent = on ? "Mold box" : "Shell";
+  $("#filesShellHead").textContent = on ? "Mold box" : "Then the shell";
+  $("#openBambu").textContent = on ? "Open mold box" : "Open shell";
+  $("#sendShell").textContent = on ? "Send mold box to printers" : "Send shell to printers";
+  $("#backCuts").textContent = on ? "Back to the mold box" : "Back to cuts";
+  $("#openSlices").hidden = on; $("#doneTools [data-show=slices]").hidden = on;
+  $("#openBambu").style.gridColumn = on ? "1 / -1" : "";
+}
+async function showBoxBuild(res) {
+  const b = res.box, geo = await Promise.all(res.previews.filter((p) => p.kind !== "original").map((p) => loadSTL(p.url)));
+  res.previews.filter((p) => p.kind !== "original").forEach((p, i) => {
+    const m = boxMesh(p, geo[i]);
+    if (b.kind === "halves" && /^BOX_BASE_2/.test(p.name)) m.userData.aside = m.userData.pull.clone().multiplyScalar(b.box_mm[2]); // clear of the bed, which has its place first
+    groups.pieces.add(m);
+  });
+  spread(); drawPlates(res); boxDoneLabels(true);
+  const mb = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
+  const put = (id, list) => { const el = $(id); el.innerHTML = list.map((f) => `<div><span>${maskEsc(f.name)}</span><span class="mono">${mb(f.size)}</span></div>`).join(""); el.previousElementSibling.hidden = el.hidden = !list.length; };
+  put("#filesFirst", []); put("#filesInsert", []);
+  put("#filesShell", res.files.filter((f) => /\.3mf$/.test(f.name) && !/assembled/.test(f.name)));
+  put("#filesOther", res.files.filter((f) => /\.stl$|assembled/.test(f.name)));
+  $("#doneTools [data-show=shell]").hidden = false; $("#doneTools [data-show=plates]").hidden = false;
+  $("#doneTools [data-show=latex]").textContent = "With rubber";
+  $("#openBambu").hidden = $("#sendShell").hidden = false; $("#buildNow").hidden = $("#shellNext").hidden = true;
+  $("#doneTitle").textContent = `Mold box built in ${res.seconds} s`;
+  $("#doneSub").textContent = `${BOX_KIND[b.kind]}, ${b.material.toLowerCase()}, ${advPlural(res.pieces, "part")}`;
+  const bad = res.open_pieces || [];
+  $("#doneWarn").hidden = !bad.length;
+  $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} didn't come out closed, so don't print ${bad.length === 1 ? "it" : "them"}. Change the rubber wall a little and build again.` : "";
+  $("#doneKv").innerHTML = `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>` + boxNumbers(b) +
+    `<dt>Fits your printer</dt><dd class="${res.fits_plate ? "good" : "bad"}">${res.fits_plate ? "yes" : "no"}</dd><dt>Plates</dt><dd>${res.plates.length}</dd>` +
+    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. Glue the joints so they don't leak.</dd>` : "");
+  $("#doneOrder").innerHTML = `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
+    (b.notes.length ? `<h2>Watch for</h2><ul class="adv-list">${b.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>` : "");
+  showFolder(res.folder);
+  renderOutliner();
+}
 
 // ---- mold results: what really happened, kept by the engine in Documents
 var RES = { d: null, show: 30, form: null, drafts: {}, bad: null }; // form: { id, scan, v }; var: showScan may run before this line
@@ -3633,7 +3837,8 @@ function showTab(t) {
   drawSizer();
   if (S.T && (t === "scan" || was === "scan" || t === "mask" || was === "mask")) refresh({ keepHandle: true });
   maskVis();
-  if (t === "mold") { advOpen(); resOpen(); }
+  if (t === "mold") { advOpen(); resOpen(); boxOpen(); }
+  if (S.T && (t === "mold" || was === "mold") && BOX.r?.previews) refresh({ keepHandle: true });
 }
 $$("#ptabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 function paintTabs() {
@@ -3914,6 +4119,8 @@ $("#buildNow").onclick = () => { go("cut"); startBuild(false); };
 
 async function showBuild(res) {
   groups.pieces.clear(); groups.slices.clear();
+  if (res.box) { await showBoxBuild(res); return; }
+  boxDoneLabels(false);
   let k = 0;
   // the insert's parts and the seam cards have their own colours; the silicone is see-through
   const look = { holder: ["#a77ce8", 1], cup: ["#c9b27a", 1], insert: ["#4f9be0", 0.55], pour: ["#4f9be0", 0.55], seam: ["#a28cf0", 1] };
@@ -4043,7 +4250,7 @@ function drawPlates(res) {
 }
 function spread() {
   const v = +$("#spread").value; $("#spreadVal").textContent = `${v} mm`;
-  groups.pieces.children.forEach((m) => m.position.copy(m.userData.pull).multiplyScalar(v));
+  groups.pieces.children.forEach((m) => { m.position.copy(m.userData.pull).multiplyScalar(v); if (m.userData.aside && S.show !== "latex") m.position.add(m.userData.aside); });
   groups.slices.children.forEach((m) => m.position.copy(m.userData.pull).multiplyScalar(S.show === "slices" ? v * 0.5 : 0));
 }
 function frameGroup(g) {
@@ -4066,17 +4273,17 @@ $$("#doneTools [data-show]").forEach((b) => b.onclick = () => {
   setShow(b.dataset.show); go("done"); spread();
   if (b.dataset.show === "slices") frameGroup(groups.slices);
   else if (b.dataset.show === "plates") { groups.plates.visible = true; framePlates(); }
-  else viewFrom("fit");
+  else boxFit();
 });
 // The window comes to the front by itself once it shows; Bambu Studio can take a few seconds to start.
 function openOut(what, name) {
   toast(what === "folder" ? "Opening the folder..." : "Opening in Bambu Studio...", true, 4000);
   return api("/api/open", name === undefined ? { what } : { what, name }).catch((e) => toast(e.message));
 }
-$("#openBambu").onclick = () => openOut("bambu", S.build?.name || S.scan?.name);
+$("#openBambu").onclick = () => openOut(S.build?.box ? "box" : "bambu", S.build?.name || S.scan?.name);
 $("#openSlices").onclick = () => openOut("slices", S.build?.name || S.scan?.name);
 $("#openFolder").onclick = () => openOut("folder", S.build?.name || S.scan?.name);
-$("#backCuts").onclick = () => go("cut");
+$("#backCuts").onclick = () => { go("cut"); if (S.build?.box) { showTab("mold"); boxShowPanel(); } };
 
 // ------------------------------------------------------------ busy + toast
 let pollT = null;
@@ -4221,7 +4428,7 @@ function stashTab() {
 async function saveLayoutNow() { // the cuts, saved before the engine moves to another scan
   clearTimeout(autoT);
   if (!S.scan || !S.T) return;
-  const L = layoutNow(), key = JSON.stringify([L.cuts, L.joins, L.pulls, L.insert, L.slice_at]);
+  const L = layoutNow(), key = JSON.stringify([L.cuts, L.joins, L.pulls, L.insert, L.slice_at, L.box]);
   if (key === autoLast) return;
   autoLast = key;
   await api("/api/layouts", { op: "auto", layout: L }).catch(() => {});
@@ -4254,7 +4461,7 @@ async function unstashTab(t, info) {
   if (u && !fresh) { camera.position.fromArray(u.cam[0]); orbit.target.fromArray(u.cam[1]); orbit.update(); }
   else if (kept && S.show === "plates") framePlates();
   else viewFrom("fit");
-  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "shell" ? "shell" : t.job.send === "parts" ? "parts" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
+  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "box" ? "mold box" : t.job.send === "shell" ? "shell" : t.job.send === "parts" ? "parts" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
   t.unseen = false;
 }
 // A scan's last build, kept in its folder, comes back when the scan is opened again.
@@ -4427,9 +4634,9 @@ function buildBar() {
   const on = st === "running" || st === "queued";
   $("#buildBar").hidden = !on;
   if (!on) return;
-  const what = j.send === "shell" ? "shell for the printers" : j.send === "parts" ? "parts for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
+  const what = j.send === "box" ? "mold box for the printers" : j.box ? "mold box" : j.send === "shell" ? "shell for the printers" : j.send === "parts" ? "parts for the printers" : j.send ? "test slices for the printer" : j.slices_only ? "test slices" : "shell";
   $("#buildBar").classList.toggle("queued", st === "queued");
-  $("#bbTitle").textContent = st === "running" ? (j.send === "shell" ? "Sending the shell to the printers…" : j.send === "parts" ? "Sending the parts to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
+  $("#bbTitle").textContent = st === "running" ? (j.send === "box" ? "Sending the mold box to the printers…" : j.box ? "Building the mold box…" : j.send === "shell" ? "Sending the shell to the printers…" : j.send === "parts" ? "Sending the parts to the printers…" : j.send ? "Sending the test slices…" : j.slices_only ? "Cutting the test slices…" : "Building the shell…") :
     `Waiting to build the ${what}: ${j.place === 1 ? "1 build" : `${j.place} builds`} ahead`;
   $("#bbSub").textContent = st === "running" ? (j.progress || "") + " · you can keep working, or open another tab" : "It starts by itself when the one before it is done.";
   $("#bbStop").textContent = st === "running" ? "Stop" : "Take it out";
@@ -4460,18 +4667,18 @@ async function pollBuilds() {
 async function buildFinished(t) {
   const j = t.job, here = t.key === TABS.active && S.scan && S.scan.name === t.name && !busyNow();
   if (j.state === "failed") {
-    if (j.send) { toast(`${t.name}: the ${j.send === "shell" ? "shell wasn't" : j.send === "parts" ? "parts weren't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
+    if (j.send) { toast(`${t.name}: the ${j.send === "box" ? "mold box wasn't" : j.send === "shell" ? "shell wasn't" : j.send === "parts" ? "parts weren't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
     if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build didn't finish. ${j.error}`); }
     return;
   }
   if (j.send) { toast(sentText(t.name, j.result.send), true, 20000); return; }
   if (!here) { t.unseen = true; toast(`${t.name} is ${j.slices_only ? "sliced" : "built"}. Its tab has it.`, true); return; }
-  S.build = j.result; setShow(j.result.slices_only ? "latex" : "shell"); await showBuild(j.result); go("done"); viewFrom("fit");
+  S.build = j.result; setShow(j.result.slices_only ? "latex" : "shell"); await showBuild(j.result); go("done"); boxFit();
 }
 // what Send test slices did, in words
 function sentText(name, r) {
   if (!r) return `${name}: it was sent.`;
-  if (r.kind === "shell" || r.kind === "parts") return shellSentText(name, r);
+  if (r.kind === "shell" || r.kind === "parts" || r.kind === "mold box") return shellSentText(name, r);
   const sizes = "for " + r.sizes.map((x) => `${x}`).join(" and ") + " mm tall";
   const n = r.prints.length;
   const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they didn't fit on one plate)` : `${r.printer}'s queue`;
@@ -4486,22 +4693,23 @@ function shellSentText(name, r) {
   const n = r.prints.length;
   const where = r.prints.map((p) => `${n > 1 ? `plate ${p.plate} → ` : ""}${p.printer}${p.ready ? " (free now)" : p.ahead ? ` (behind ${p.ahead})` : ""}`).join(", ");
   const probs = r.prints.filter((p) => p.problem).map((p) => `${p.printer}: ${p.problem}`).join(" ");
-  return `${name}: the ${r.kind === "parts" ? "parts are" : "shell is"} in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
+  return `${name}: the ${r.kind === "parts" ? "parts are" : r.kind === "mold box" ? "mold box is" : "shell is"} in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
     `Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear.${probs ? " GnomeWork says: " + probs : ""}`;
 }
 // Send shell to printers: the last build's plates, sliced and queued in the background
 async function sendShell() {
   if (!S.build || S.build.slices_only) { toast("Build the shell first, then send it."); return; }
+  const box = !!S.build.box;
   if (!String(S.settings.gnomework_token || "").trim()) {
     toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
     go("cut"); showTab("settings"); return;
   }
   const tab = tabNow();
-  api("/api/build", { cuts: [], settings: S.settings, send: "shell" })
+  api("/api/build", { cuts: [], settings: S.settings, send: box ? "box" : "shell" })
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
       renderTabs(); pollBuilds();
-      toast(`Slicing the shell for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
+      toast(`Slicing the ${box ? "mold box" : "shell"} for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
     })
     .catch((e) => toast(e.message));
 }
@@ -5648,7 +5856,8 @@ function applyInsView() {
   $("#railIns").setAttribute("aria-pressed", String(on));
   $("#railIns").dataset.tip = S.insert?.on ? "Just the insert and its holder, with the latex and shell grayed out." : "Turn the silicone insert on first, on the Insert tab.";
   paintTabs();
-  if (S.step === "cut") { $("#legend").hidden = on; $("#hud").hidden = on; $("#labels").hidden = on; $("#toggles").hidden = on; }
+  const box = boxOn(); // the box covers the model: what is said about the shell waits
+  if (S.step === "cut") { $("#legend").hidden = $("#hud").hidden = $("#labels").hidden = on || box; $("#toggles").hidden = on; }
   if (!on) return;
   groups.planes.visible = groups.regions.visible = groups.arrows.visible = groups.slicePlan.visible = groups.pour.visible = false;
   detachHandle();
@@ -6082,9 +6291,9 @@ var HID = new Set();
 var OL = { open: new Set(["shell", "split", "insert", "cut-scan", "cut-guides"]), closed: new Set(), sel: null };
 function applyHidden() {
   if (!HID) return;
-  skinVis();
+  skinVis(); boxVis();
   if (HID.has("latex") && S.step === "cut") groups.latex.visible = false;
-  for (const g of [groups.pieces, groups.slices]) g.children.forEach((m) => { m.visible = !HID.has(m.userData.name); });
+  for (const g of [groups.pieces, groups.slices]) g.children.forEach((m) => { m.visible = !HID.has(m.userData.name) && !boxHides(m.userData); });
   groups.plates.children.forEach((pl) => pl.children.forEach((m) => { if (m.userData.name) m.visible = !HID.has(m.userData.name); }));
 }
 // the cut step's rows stand for the Show menu's switches, so the two always agree
@@ -6096,6 +6305,7 @@ const CUT_ROWS = [
   { id: "tPour", name: "Pour collar", kind: "pour", box: true },
   { id: "tSlices", name: "Test slices", kind: "test", box: true },
   { id: "tSeam", name: "Seam cards", kind: "seam", box: true },
+  { id: "tBox", name: "Mold box", kind: "holder", box: true },
 ];
 const OL_ICON = {
   folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
@@ -6131,11 +6341,14 @@ function builtTree() {
   if (ins.length) tree.push({ id: "insert", name: "Silicone insert", folder: true, kids: ins });
   const seams = parts.filter((u) => u.kind === "seam").map((u) => leaf(u, "seam"));
   if (seams.length) tree.push({ id: "seams", name: "Seam cards", folder: true, kids: seams });
+  const box = parts.filter((u) => ["box", "bed", "vent"].includes(u.kind)), rub = parts.filter((u) => u.kind === "rubber");
+  if (box.length) tree.push({ id: "moldbox", name: "Mold box", folder: true, kids: box.map((u) => leaf(u, "holder")) });
+  if (rub.length) tree.push({ id: "rubber", name: "Rubber", folder: true, kids: rub.map((u) => leaf(u, "pour")) });
   if (tests.length) tree.push({ id: "tests", name: "Test slices", folder: true, kids: tests.map((u) => leaf(u, "test")) });
   return tree;
 }
 function cutTree() {
-  const rows = CUT_ROWS.filter((r) => (r.id !== "tSeam" || SEAM.cards.length) && r.id !== "tSkin").map((r) => ({ ...r })), sk = outMesh !== latexMesh ? [CUT_ROWS.find((r) => r.id === "tSkin")] : [];
+  const rows = CUT_ROWS.filter((r) => (r.id !== "tSeam" || SEAM.cards.length) && (r.id !== "tBox" || BOX.r?.previews) && r.id !== "tSkin").map((r) => ({ ...r })), sk = outMesh !== latexMesh ? [CUT_ROWS.find((r) => r.id === "tSkin")] : [];
   return [
     { id: "cut-scan", name: "Scan", folder: true, kids: [{ ...rows[0], name: S.scan?.file || S.scan?.name || "Latex scan" }, ...sk] },
     { id: "cut-guides", name: "Guides", folder: true, kids: rows.slice(1) },
