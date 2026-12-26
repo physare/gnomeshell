@@ -41,6 +41,7 @@ th { text-align: left; font-weight: 400; color: #333; padding: 0 8pt 2pt 0; }
 td { vertical-align: top; padding: 2pt 8pt 2pt 0; border-top: 1px solid #ccc; overflow-wrap: anywhere; }
 tr { break-inside: avoid; }
 td:first-child { width: 1.35in; } td.prod { width: 1.75in; } td.amt { width: 2in; font-weight: 500; }
+.kv dd small { display: block; font-weight: 400; }
 td.amt small { font-weight: 400; font-size: inherit; }
 td:last-child { padding-right: 0; }
 .cols { display: grid; grid-template-columns: 1.12fr 1fr; gap: 0 18pt; align-items: start; }

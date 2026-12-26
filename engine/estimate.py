@@ -11,6 +11,7 @@ Printed parts: once a shell or mold box is built, its own volume counts.
 Before that the size of the box, shell or flange is worked out from the
 model's size. Either way the filament is the outer lines of every part solid
 (PRINT_SKIN_MM, our judgment) and the infill from Settings inside."""
+import heapq
 import json
 import math
 import os
@@ -24,6 +25,7 @@ UNITS = {"kg": ("kg", 1.0), "g": ("kg", 0.001), "lb": ("kg", 0.45359237), "oz": 
 UNIT_WORD = {"l": "L", "floz": "fl oz"}
 OTHER = {"filament": "Printer filament", "release_agent": "Release agent", "sealer": "Sealer"}
 PRINT_SKIN_MM = 0.9  # two printed lines
+BOX_PLATE_MM, BOX_EAR_MM = 6.0, 18.0  # a mold box's base plate, and how far its ends stick out (PLATE and EAR in moldbox.py)
 HOURS = {"min": 1 / 60, "h": 1.0, "d": 24.0, "w": 168.0}
 LIFE_KEYS = ("mold_life", "castings", "casts")
 # published for concrete in urethane molds; the advisor quotes the same figure
@@ -84,17 +86,19 @@ def own_container(r):
 
 def _cheapest(need, sizes):
     """How many of each container cover need for the least money: (cost, [count])."""
-    step = max(need / 20000, 0.001)
-    n = max(1, math.ceil(need / step - 1e-6))
-    have = [max(1, math.floor(q / step + 1e-6)) for q, _ in sizes]
-    best, took = [0.0] * (n + 1), [0] * (n + 1)
-    for i in range(1, n + 1):
-        best[i], took[i] = min((round(best[max(0, i - h)] + sizes[j][1], 6), j) for j, h in enumerate(have))
-    count, i = [0] * len(sizes), n
-    while i > 0:
-        count[took[i]] += 1
-        i -= have[took[i]]
-    return best[n], count
+    good = min(range(len(sizes)), key=lambda j: sizes[j][1] / sizes[j][0])
+    many = max(0, int(need / sizes[good][0]) - 20)  # a big order is mostly the best value; the mix is only at its end
+    start = tuple(many if j == good else 0 for j in range(len(sizes)))
+    heap, most = [(many * sizes[good][1], -many * sizes[good][0], start)], -1.0
+    while True:  # cheapest first, so the first one that is enough is the answer
+        cost, got, count = heapq.heappop(heap)
+        if -got >= need - 1e-9 * max(1.0, need):
+            return cost, list(count)
+        if -got <= most:
+            continue  # something no dearer already holds as much
+        most = -got
+        for j, (q, p) in enumerate(sizes):
+            heapq.heappush(heap, (cost + p, got - q, count[:j] + (count[j] + 1,) + count[j + 1:]))
 
 
 def buy(kg, l, rows):  # noqa: E741
@@ -162,12 +166,13 @@ def mold_box_shape(m, x, L):
     t, wall = float(x["amount"]["thickness_mm"]), L["box_wall_mm"]
     relief = x["seam"]["name"] == "Open-face block" and m.get("back")
     w, d, h = (relief["width"], relief["length"], relief["depth"]) if relief else m["dims"]
-    iw, id_, ih = w + 2 * t, d + 2 * t, h + t + L["box_rim_mm"]
-    walls, base = 2 * (iw + id_ + 2 * wall) * ih, (iw + 2 * wall) * (id_ + 2 * wall)
-    mm3, mm2 = (walls + base) * wall, 2 * (walls + base)
+    iw, id_, ih = w + 2 * t, d + 2 * t, h + t + 2 * L["box_rim_mm"]
+    walls, plate = 2 * (iw + id_ + 2 * wall + 2 * BOX_EAR_MM) * ih, (iw + 2 * wall) * (id_ + 2 * wall)
+    base = plate * BOX_PLATE_MM + iw * id_ * L["box_rim_mm"]  # the plate, and the step the sides close round
+    mm3, mm2 = walls * wall + base, 2 * (walls + plate)
     if x["seam"]["id"] == "two_piece":  # a base on both halves, and a bed that fills half the room round the model
         room = max(0.0, iw * id_ * (h + t) - m["volume_mm3"]) / 2
-        mm3, mm2 = mm3 + base * wall + room, mm2 + 2 * base + m["skin_mm2"] / 2 + 2 * ih * max(iw, id_)
+        mm3, mm2 = mm3 + base + room, mm2 + 2 * plate + m["skin_mm2"] / 2 + 2 * ih * max(iw, id_)
     return mm3, mm2
 
 
@@ -242,7 +247,9 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None):
         q["missing"] = None if b else "amount" if q["kg"] is None else "price"
     known = any(got.values())
     out = {"lines": lines, "buys": [dict(b, key=k, name=word.get(k, k)) for k, b in got.items() if b], "complete": whole,
-           "used": round(used, 2) if known else None, "buy": round(spent, 2) if known else None, "casts": inp["casts"], "life": None, "molds": [1, 1], "per_cast": None}
+           "used": round(used, 2) if known else None, "buy": round(spent, 2) if known else None, "casts": inp["casts"], "life": None, "molds": [1, 1], "per_cast": None,
+           "extras": [dict({q: r.get(q) for q in ("product", "size", "price", "seller", "url", "read", "own")}, name=OTHER[k], key=k)
+                      for k in ("release_agent", "sealer") for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
     life = _life(x, mat, inp["casting"])
     if life:
         (lo, hi), src = life
@@ -307,8 +314,7 @@ def ready(x, mo, data, coats=None, pieces=None):
 
     def add(what, fact, lo=1, hi=None):
         t, hi = hours(fact), lo if hi is None else hi
-        steps.append({"what": what, "lo": t and t[0] * lo, "hi": t and t[1] * hi, "open": bool(t and t[2]), "each": (fact or {}).get("value") if isinstance((fact or {}).get("value"), str) else None,
-                      "each_h": t and [t[0], t[1]], "source": (fact or {}).get("source")})
+        steps.append({"what": what, "lo": t and t[0] * lo, "hi": t and t[1] * hi, "open": bool(t and t[2]), "source": (fact or {}).get("source")})
     each = "" if n == 1 else (", both halves" if n == 2 and kind != "rigid" else f", {n} pieces")
     F = mat["facts"]
     if kind == "brushed":
@@ -332,6 +338,8 @@ def _t(v, unit):
 def span_text(lo, hi, more=False):
     """"16 hours", "8.5 to 12 days", "at least 7 days"."""
     unit, f = ("minute", 60) if hi < 1.5 else ("hour", 1) if hi < 48 else ("day", 1 / 24)
+    if 0 < lo * f < 1:  # "9 hours to 3.2 days"
+        return f"{span_text(lo, lo)} to {span_text(hi, hi)}"
     a, b = _t(lo * f, unit), _t(hi * f, unit)
     t = f"{b[0]} {b[1]}" if a[0] == b[0] else f"{a[0]} to {b[0]} {b[1]}"
     return f"at least {t}" if more else t
@@ -347,13 +355,13 @@ def ready_text(r):
 def add_to(advice, data, prices, settings, original=False, built=None):
     """Put the cost and the time on every method and mother mold of an advice. The order stays as it is."""
     for x in advice["methods"]:
-        opts = []
+        opts, by = [], {}  # by mother mold, kept here: the methods share their list of mother molds
         for mo in x["mothers"] or [None]:
             r = ready(x, mo, data)
             e = {"cost": cost(x, mo, advice["measures"], advice["inputs"], data, prices, settings, original, (built or {}).get(x["id"])),
                  "ready": dict(r, text=ready_text(r), steps=[dict(s, text=None if s["lo"] is None else span_text(s["lo"], s["hi"], s["open"])) for s in r["steps"]])}
             opts.append(e)
             if mo is not None:
-                mo["estimate"] = {"used": e["cost"]["used"], "buy": e["cost"]["buy"], "complete": e["cost"]["complete"], "ready": e["ready"]["text"], "ready_complete": r["complete"]}
-        x["estimate"] = opts[0]
+                by[mo["id"]] = {"used": e["cost"]["used"], "buy": e["cost"]["buy"], "complete": e["cost"]["complete"], "ready": e["ready"]["text"], "ready_complete": r["complete"]}
+        x["estimate"] = dict(opts[0], mothers=by)
     return advice
