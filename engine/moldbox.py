@@ -36,7 +36,7 @@ import split as sp
 
 KINDS = ("face", "block", "halves")
 METHODS = ("urethane_pour", "silicone_pour")
-RANGE = {"wall_mm": ("Rubber wall", 3.0, 100.0), "depth_mm": ("Rubber over the original", 3.0, 100.0)}
+RANGE = {"wall_mm": ("Rubber wall", 3.0, 100.0), "depth_mm": ("Rubber depth", 3.0, 100.0)}
 # Fixed proportions, all judgment. The sizes someone may want to change are
 # with the other limits in mold_materials.json ("Mold box: ...").
 EAR = 18.0            # how far the ends stick out past the sides, for the rods and straps
@@ -696,8 +696,8 @@ def build(latex, P, preview=False, progress=None):
         solo = r["kind"] == "vent" and not r.get("own") and (halves or long > STUB)
         r["late"] = bool(solo and halves and tip.z < -(rad + 0.5))  # under the parting plane: goes in for the second pour
         more = 0.0 if r.get("own") or r["kind"] == "vent" else long * math.tan(math.radians(PLUG_DEG))
-        root = tip + down * (long + (thick_face if solo else 2.0))
-        full = long + (thick_face if solo else 2.0) + sink
+        root = tip + down * (long + (thick_face - 0.3 if solo else 2.0))
+        full = long + (thick_face - 0.3 if solo else 2.0) + sink
         k = full / long if more else 1.0
         o = _cone(root, -down, rad + more * k, rad, full)
         if solo:
@@ -705,7 +705,7 @@ def build(latex, P, preview=False, progress=None):
             ins._bool(o, [head], "UNION")
             ms._remove(head)
         if not r.get("own"):
-            inner.append((_cone(tip + down * long, -down, rad + more, rad, long + sink), r["late"]))
+            inner.append((_cone(tip + down * long, -down, rad + more * (long + sink) / long, rad, long + sink), r["late"]))
         r["long"], r["loose"] = round(long, 1), solo
         (loose if solo else stubs).append((o, r))
     first = _copy(M, "ms_tmp_first")  # what is in the box for the first pour

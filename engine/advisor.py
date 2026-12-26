@@ -408,20 +408,24 @@ def _support(key, seam_id, mother):
         return {"builds": "no", "text": "GnomeShell cannot design this mother mold yet. Its cuts still show where to part the shell."}
     if key == "plaster_piece":
         return {"builds": "no", "text": "GnomeShell cannot build plaster piece molds yet. Its cuts still show where the pieces part."}
-    return {"builds": "no", "text": "GnomeShell cannot build mold boxes for poured rubber yet."}
+    if seam_id == "two_piece":
+        return {"builds": "yes", "text": "GnomeShell builds the mold box for both halves, with keys and a printed bed for the first pour."}
+    return {"builds": "yes", "text": "GnomeShell builds the mold box and works out the rubber to mix."}
 
 
 def _links(key, seam_id, m, supp):
     out = []
     if key in BRUSHED and supp["builds"] != "no":
         out.append("skin")
-    if key in BRUSHED or key == "plaster_piece":
+    if key.endswith("_pour"):
+        out.append("box")
+    if key in BRUSHED or key == "plaster_piece" or seam_id == "two_piece":
         out.append("cuts")
     if key in BRUSHED and seam_id == "slit":
         out.append("seam")
     if m["gaps_cm2"]:
         out.append("webs")
-    if m["air_pockets"] and supp["builds"] != "no":
+    if m["air_pockets"] and supp["builds"] != "no" and not key.endswith("_pour"):  # a mold box puts in its own
         out.append("vents")
     return out
 

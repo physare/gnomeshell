@@ -74,8 +74,8 @@ def egg():         # touches the bench at a point: no way in through its base
     return solid_of("egg", ("o", 0, 0, 30, 30))
 
 
-def lamp():        # a post with a wide flat plate on it: air stays under the plate
-    return solid_of("lamp", ("c", 0, 0, 0, 40, 14, 14), ("c", 0, 0, 39, 52, 40, 40), ("c", 0, 0, 51, 60, 40, 30))
+def lamp(up=22):   # a post with a wide plate and a block hanging from it: air stays in the block
+    return solid_of("lamp", ("c", 0, 0, 0, up + 20, 14, 14), ("c", 0, 0, up + 18, up + 30, 40, 40), ("b", 22, -6, up, 34, 6, up + 25))
 
 
 # ------------------------------------------------------------ measuring
@@ -170,6 +170,8 @@ class Box(unittest.TestCase):
         lows = []
         for n in self.walls():
             q = self.parts[n]
+            if q["label"] == "Pour end":
+                continue  # the original stands on this one
             pts, nrm = spread(q["obj"])
             inward = nrm @ np.array(q["pull"]) < -0.99
             lows.append(dist(orig, pts[inward]).min())
@@ -235,7 +237,7 @@ class Face(Box):
             self.assertGreater(np.median(near), 0.6 * g)
             self.assertLess(np.median(near), 1.5 * g)
             pts, nrm = spread(self.obj("BOX_BASE"), 8000)
-            facing = nrm @ np.array(q["pull"]) > 0.99
+            facing = (nrm @ np.array(q["pull"]) > 0.99) & (pts[:, 2] > L["box_seat_mm"] - L["box_rim_mm"])  # not the plate's own edge
             self.assertAlmostEqual(float(dist(tree(q["obj"]), pts[facing]).min()), g, delta=0.02)
         # and the order: the ends, the sides, then the base
         self.pulls_off("BOX_END_1", ["BOX_END_2", "BOX_SIDE_1", "BOX_SIDE_2", "BOX_BASE", "RUBBER_1"])
@@ -303,14 +305,12 @@ class Block(Box):
         self.assertGreaterEqual(len(vents), 1)
         for r in vents:
             up = tree(self.rubber()).ray_cast(Vector((*r["at"], -5)), Vector((0, 0, 1)))[0]
-            self.assertGreater(up.z, 51)  # clear through the rubber and the model's own space to the top
+            self.assertGreater(up.z, 51.9)  # clear through the rubber and the model's own space to the top
         self.pulls_off("BOX_BASE", ["RUBBER_1", "ORIGINAL"])
         self.assertEqual([r for r in self.make(lamp, "block", vents=False)["rods"]], [])
 
     def test_long_vents_are_loose_rods(self):
-        def tall():
-            return solid_of("tall", ("c", 0, 0, 0, 80, 14, 14), ("c", 0, 0, 79, 95, 40, 40))
-        P = self.make(tall, "block")
+        P = self.make(lambda: lamp(60), "block")
         rods = [n for n in self.parts if n.startswith("BOX_VENT")]
         self.assertEqual(len(rods), sum(r["kind"] == "vent" for r in P["rods"]))
         self.assertGreaterEqual(len(rods), 1)
@@ -354,9 +354,8 @@ class Halves(Box):
         self.halves(vase)
         self.check_wall()
         x0, y0, z0, x1, y1, z1 = self.P["cav"]
-        gone = math.pi * (400 + 500 + 625) / 3 * 0  # (the original's own volume is measured below)
         inside = ms._volume(self.obj("ORIGINAL")) - math.pi * 25 ** 2 * L["box_seat_mm"]
-        want = (x1 - x0) * (y1 - y0) * (z1 - z0) - inside - gone
+        want = (x1 - x0) * (y1 - y0) * (z1 - z0) - inside
         self.assertAlmostEqual(sum(self.rep["pours_mm3"]) / want, 1, delta=0.003)
         self.assertAlmostEqual(self.rep["pours_mm3"][0] / self.rep["pours_mm3"][1], 1, delta=0.02)
 
@@ -500,7 +499,7 @@ class Choices(unittest.TestCase):
         with self.assertRaises(mb.Unsuited) as e:
             mb.plan(egg(), {"kind": "face"}, DATA, SET)
         self.assertIn("flat back", str(e.exception))
-        self.assertEqual(e.exception.plan["suggest"], "block")
+        self.assertEqual(e.exception.plan["suggest"], "halves")
 
     def test_only_an_upright_cut_will_do(self):
         shapes.clear()
