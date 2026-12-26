@@ -420,6 +420,8 @@ h2 { font-size: 11px; margin-top: 4px; }
 .web-head .bad { color: #f08a70; }
 .menu-btn { margin-left: 6px; padding: 5px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .menu-btn:hover, .menu-btn[aria-expanded="true"] { background: #2f3438; color: var(--text); }
+.fill-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 13px; }
+.fill-row select { flex: none; width: auto; height: 26px; padding: 3px 6px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 12.5px; }
 .units-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 2px 12px; }
 .units-row > span { color: var(--muted); font-size: 13px; }
 .split-cut .split-scope { grid-column: 1 / -1; width: 100%; height: 26px; padding: 3px 8px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 12px; margin-top: -2px; }
@@ -705,3 +707,41 @@ body.no-panel .panel { display: none; }
 /* six tabs: the small line under each keeps inside its own tab */
 .ptabs button { min-width: 0; overflow: hidden; }
 .ptabs .n { max-width: 100%; }
+
+/* mold results */
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pills button { padding: 4px 11px; min-height: 28px; border-radius: 999px; border: 1px solid var(--field-line); background: var(--field); color: #c5cacd; font-size: 12.5px; }
+.pills button:hover { border-color: #4a5157; color: var(--text); }
+.pills button[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--latex); color: var(--gold-ink); }
+.res-form { display: grid; gap: 9px; padding: 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--latex); }
+.res-form textarea { width: 100%; min-height: 58px; resize: vertical; padding: 6px 8px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); color: var(--text); font: 400 13px/1.45 var(--sans); }
+.res-form .two { display: flex; gap: 4px; width: 46%; flex: none; }
+.res-form .two input { flex: 1; min-width: 0; width: auto; }
+.res-form .two select { flex: none; width: 58px; padding: 3px 4px; }
+.res-form .group { background: var(--card); }
+.res-title { font-weight: 500; }
+.res-err { margin: 0; color: #f08a70; font-size: 12.5px; }
+.res-err:empty { display: none; }
+.res-find { width: 100%; height: 30px; padding: 3px 10px; border-radius: 6px; background: var(--field); border: 1px solid var(--field-line); color: var(--text); font-size: 13px; }
+.res-list { display: grid; gap: 4px; }
+.res-row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-align: left; }
+.res-row:hover { border-color: var(--line-2); }
+.res-row > .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-row > .sub { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.res-like { display: grid; gap: 4px; padding: 9px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+.res-like .res-row { padding: 0; border: 0; background: transparent; }
+.res-like .res-row:hover .nm { text-decoration: underline; }
+.res-like + .res-like { margin-top: 4px; }
+.res-prop { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: #2f2a1c; border: 1px solid #6b5a2e; }
+.res-prop .adv-list { color: #f1e3c0; }
+.res-move { display: flex; align-items: baseline; gap: 8px; font-size: 16px; font-weight: 500; }
+.res-move .was { color: var(--muted); font-weight: 400; }
+.chip { flex: none; }
+.res-prop .chip.warn { background: transparent; border: 1px solid #b08a3a; }
+.res-form textarea:focus-visible, .res-find:focus-visible { outline: 2px solid var(--latex); outline-offset: 2px; }
+/* a narrow panel: labels over their fields, so neither is cut short */
+@media (max-width: 760px) {
+  .mold-pane .fields label:not(.check) { flex-direction: column; align-items: stretch; gap: 3px; }
+  .mold-pane .fields label > input, .mold-pane .fields label > select, .res-form .two { width: 100%; }
+}
+@media (max-width: 620px) { .ptabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .res-row { grid-template-columns: minmax(0, 1fr); } .res-row .chip { justify-self: start; } }

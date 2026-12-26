@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.18.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.19.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1669,6 +1669,10 @@ function fillSettings() {
     if (el.type === "checkbox") el.checked = !!S.settings[el.id]; else el.value = "pct" in el.dataset ? Math.round(S.settings[el.id] * 100) : S.settings[el.id];
   });
   $("#pair_gap_mm").disabled = !S.settings.channel_pairs;
+  // one pour spout size: the spout you place by hand is the one Find air traps suggests
+  if (S.settings.pour_d_mm != null) $("#spoutD").value = S.settings.pour_d_mm;
+  if (S.settings.pour_h_mm != null) $("#spoutH").value = S.settings.pour_h_mm;
+  if (SPOUT) drawSpout();
   $("#maskLipFields").hidden = !S.settings.mask_lip;
   pegFields();
   $$("#sliceStyle button").forEach((b) => b.classList.toggle("on", b.dataset.style === S.settings.test_slice_style));
@@ -1849,10 +1853,44 @@ async function saveLayout() {
 $("#layoutSave").onclick = saveLayout;
 $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") saveLayout(); });
 
+// how much concrete the mold takes, in the units picked next to it. The engine
+// gives the volume and the weight; this only shows them.
+const VOL = { // mm³ in one of each, and how to show it
+  l: { per: 1e6, name: "L", small: [1e3, "mL"] },
+  cm3: { per: 1e3, name: "cm³" },
+  usgal: { per: 3785411.784, name: "gal", small: [946352.946, "qt"], us: true },
+  qt: { per: 946352.946, name: "qt", small: [236588.2365, "cups"], us: true },
+  in3: { per: 16387.064, name: "in³", us: true },
+  ft3: { per: 28316846.592, name: "ft³", us: true },
+};
+function volText(mm3, unit) {
+  const u = VOL[unit];
+  let v = mm3 / u.per, name = u.name;
+  if (u.small && v < 1) { v = mm3 / u.small[0]; name = u.small[1]; }
+  return `${v.toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 0 : v >= 10 ? 1 : 2 })} ${name}`;
+}
+function showFill() {
+  const v = S.scan?.volume_mm3;
+  $("#fillRow").hidden = !v;
+  if (!v) return;
+  let unit = "l";
+  try { unit = localStorage.getItem("gs.volUnit") || "l"; } catch (e) { /* default */ }
+  if (!VOL[unit]) unit = "l";
+  $("#volUnit").value = unit;
+  $("#fillVol").textContent = volText(v, unit);
+  $("#fillKg").textContent = `, about ${advKg(S.scan.concrete_kg, !!VOL[unit].us)}`;
+}
+$("#volUnit").addEventListener("change", () => {
+  try { localStorage.setItem("gs.volUnit", $("#volUnit").value); } catch (e) { /* not kept */ }
+  showFill();
+});
+
 async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   advReset(); // so was the mold advice
+  resScan();
+  showFill();
   $("#fileName").textContent = info.file || info.name;
   renderOutliner(); // it shows the name too
   $("#fileMeta").textContent = `${info.dims.join(" × ")} mm · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
@@ -2828,6 +2866,14 @@ $("#spoutTop").onclick = () => {
 };
 $$("#spoutDir button").forEach((b) => b.onclick = () => { $$("#spoutDir button").forEach((x) => x.classList.toggle("on", x === b)); drawSpout(); });
 ["spoutD", "spoutH"].forEach((id) => $("#" + id).addEventListener("input", drawSpout));
+// and back: the hand-placed spout's size is the Pour spout diameter and height below
+[["spoutD", "pour_d_mm"], ["spoutH", "pour_h_mm"]].forEach(([a, b]) => $("#" + a).addEventListener("change", () => {
+  const from = $("#" + a), to = $("#" + b);
+  to.value = from.value;
+  to.dispatchEvent(new Event("change"));
+  from.value = S.settings[b]; // a size it can't be was refused: both go back
+  drawSpout();
+}));
 $("#spoutAdd").onclick = () => {
   if (!SPOUT.at) return;
   const d = +$("#spoutD").value, h = +$("#spoutH").value, dir = spoutDir();
@@ -3111,7 +3157,7 @@ baseLabels();
 var ADV = { opt: null, r: null, open: new Set(), seq: 0 }; // var: showScan may run before this line
 const advUS = () => window.__units?.get() === "in";
 const advRound = (v) => String(+(v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)));
-const advKg = (v) => (advUS() ? (v * 2.20462 < 1 ? `${advRound(v * 35.274)} oz` : `${advRound(v * 2.20462)} lb`) : v < 1 ? `${Math.round(v * 1000)} g` : `${advRound(v)} kg`);
+const advKg = (v, us = advUS()) => (us ? (v * 2.20462 < 1 ? `${advRound(v * 35.274)} oz` : `${advRound(v * 2.20462)} lb`) : v < 1 ? `${Math.round(v * 1000)} g` : `${advRound(v)} kg`);
 const advL = (v) => (advUS() ? (v * 0.264172 < 0.25 ? `${advRound(v * 33.814)} fl oz` : `${advRound(v * 0.264172)} gal`) : v < 1 ? `${Math.round(v * 1000)} ml` : `${advRound(v)} L`);
 const advText = (t) => maskEsc(t).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? advKg(+v) : advL(+v)));
 const advPlural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -3150,6 +3196,7 @@ function advCard(x) {
   const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
   const body = `<div class="adv-pills"><span class="chip plain">${maskEsc(x.seam.name)}</span><span class="chip plain">${maskEsc(x.mother)}</span></div>
+    ${advSimilar(x.id)}
     <ul class="adv-list">${reasons}</ul>
     <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
     <div class="row-label">Risks</div>
@@ -3157,7 +3204,7 @@ function advCard(x) {
     ${shells ? advGroup(x.id + ":shells", "<span>Mother mold options</span>", shells + (x.mothers[0] ? `<div class="row-label">${maskEsc(x.mothers[0].name)}</div>` + advFacts(x.mothers[0].facts) : "")) : ""}
     ${advGroup(x.id + ":facts", "<span>Material facts</span>", advFacts(x.facts))}
     <p class="adv-note">${maskEsc(x.support.text)}</p>
-    ${x.links.length ? `<div class="card-acts">${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>` : ""}`;
+    <div class="card-acts"><button type="button" class="btn sm" data-resuse="${x.id}">Record a result</button>${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
   return advGroup(x.id, `<span>${maskEsc(x.name)}</span>${advChip(x.verdict)}`, body, " adv");
 }
 function advMeasured(r) {
@@ -3185,7 +3232,7 @@ function advRender() {
 }
 function advReset() {
   ADV.r = null; ADV.seq++; ADV.open.clear(); advRender();
-  if (curTab() === "mold") setTimeout(advOpen, 0);
+  if (curTab() === "mold") setTimeout(() => { advOpen(); resOpen(); }, 0);
 }
 function advShow(r) {
   const top = ADV.r?.methods[0].id;
@@ -3231,6 +3278,9 @@ $("#advGo").onclick = advAsk;
 }));
 $("#advOut").addEventListener("toggle", (e) => { const k = e.target.dataset?.adv; if (k) ADV.open[e.target.open ? "add" : "delete"](k); }, true);
 $("#advOut").addEventListener("click", (e) => {
+  const use = e.target.closest("[data-resuse]")?.dataset.resuse, row = e.target.closest("[data-res]")?.dataset.res;
+  if (use) { resNew(ADV.r.methods.find((m) => m.id === use)); return; }
+  if (row) { resEdit(row); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
   if (to === "cuts") { showTab("cuts"); return; }
   showTab("scan");
@@ -3248,7 +3298,197 @@ $("#advLimitReset").onclick = async () => {
   advLimits();
   if (ADV.r) advAsk();
 };
-$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); }, 0)));
+$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); resProps(); }, 0)));
+
+// ---- mold results: what really happened, kept by the engine in Documents
+var RES = { d: null, show: 30, form: null, drafts: {}, bad: null }; // form: { id, scan, v }; var: showScan may run before this line
+const RES_CHIP = { clean: "", hard: " warn" };
+const RES_UNITS = { g: "g", kg: "kg", oz: "oz", lb: "lb", ml: "ml", l: "L", floz: "fl oz", gal: "gal" };
+const resChip = (o) => `<span class="chip${RES_CHIP[o] ?? " bad"}">${maskEsc(RES.d.names.outcomes[o] || o)}</span>`;
+const resDate = (t) => { const d = new Date(t); return isNaN(d) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
+const resBy = (id) => RES.d?.results.find((r) => r.id === id);
+const resCap = (t) => t[0].toUpperCase() + t.slice(1);
+function resSub(r, method = true) {
+  const v = r.result, n = RES.d.names;
+  return [method ? n.methods[v.method] : null, v.product || null, n.seams[v.seam], v.coats ? advPlural(v.coats, "coat") : null, v.casts != null ? advPlural(v.casts, "cast") : null, method ? resDate(r.created) : null].filter(Boolean).join(", ");
+}
+const resRow = (r, method) => `<button type="button" class="res-row" data-res="${r.id}"><span class="nm" data-raw>${maskEsc(r.scan)}</span>${resChip(r.result.outcome)}<span class="sub" data-raw>${maskEsc(resSub(r, method))}</span></button>`;
+// results from models like this one, in the card of the material they used
+function advSimilar(method) {
+  const list = (ADV.r.similar || []).filter((x) => x.method === method && resBy(x.id));
+  if (!list.length) return "";
+  const one = (x) => `<div class="res-like">${resRow(resBy(x.id), false)}<ul class="adv-list">${x.why.map((w) => `<li><span>${maskEsc(resCap(w))}</span></li>`).join("")}</ul></div>`;
+  return `<div class="row-label">Your results with similar models</div><div>${list.slice(0, 2).map(one).join("")}</div>${list.length > 2 ? advGroup(method + ":like", `<span>${list.length - 2} more similar</span>`, `<div>${list.slice(2).map(one).join("")}</div>`) : ""}`;
+}
+const resVal = (v, u) => (u === "kg" ? advKg(v) : u === "l" ? advL(v) : `${+(+v).toFixed(2)}${u === "×" || u === "%" ? u : u ? " " + u : ""}`);
+// changes to limits the results call for: shown with what's behind them, made only when accepted
+function resProps() {
+  const ps = RES.d?.proposals || [];
+  const ev = (p, x, cls) => { const r = resBy(x.id); return r ? `<li class="${cls}"><span><span data-raw>${maskEsc(r.scan)}</span>: ${maskEsc(!x.held && r.result.failed.length ? RES.d.names.failures[r.result.failed[0]].toLowerCase() : RES.d.names.outcomes[r.result.outcome].toLowerCase())} at ${resVal(x.value, p.unit)}</span></li>` : ""; };
+  const few = (a) => (a.length > 8 ? a.slice(0, 8) : a), rest = (a) => (a.length > 8 ? `<li><span>and ${a.length - 8} more</span></li>` : "");
+  $("#resProps").innerHTML = !ps.length ? "" : `<h2>${ps.length === 1 ? "Suggested limit change" : "Suggested limit changes"}</h2>` + ps.map((p) => `<div class="res-prop">
+    <div class="adv-pills"><span class="res-title">${maskEsc(p.label)}</span></div>
+    <div class="res-move"><span class="was">${resVal(p.from, p.unit)}</span><span>to</span><span>${resVal(p.to, p.unit)}</span></div>
+    <div class="adv-pills"><span class="chip plain">${advPlural(p.support.length, "result")} for${p.against.length ? `, ${p.against.length} against` : ""}</span>${p.weak ? '<span class="chip warn">Weak evidence</span>' : ""}</div>
+    <ul class="adv-list">${few(p.support).map((x) => ev(p, x, "good")).join("")}${rest(p.support)}${few(p.against).map((x) => ev(p, x, "less")).join("")}${rest(p.against)}</ul>
+    <div class="card-acts"><button type="button" class="btn primary" data-prop="accept" data-limit="${p.limit}" data-to="${p.to}">Use ${resVal(p.to, p.unit)}</button><button type="button" class="btn" data-prop="dismiss" data-limit="${p.limit}" data-to="${p.to}">Not now</button></div></div>`).join("");
+}
+function resText(r) { // everything a search looks through
+  const v = r.result, n = RES.d.names;
+  return (r._t ??= [r.scan, n.methods[v.method], v.product, n.seams[v.seam], v.mother === "none" ? "no mother mold" : n.mothers[v.mother], n.castings[v.casting], n.outcomes[v.outcome], ...v.failed.map((f) => n.failures[f]), v.notes, resDate(r.created)].filter(Boolean).join(" \n ").toLowerCase());
+}
+function resListRender() {
+  const all = RES.d?.results || [], words = $("#resFind").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = words.length ? all.filter((r) => words.every((w) => resText(r).includes(w))) : all;
+  $("#resFind").hidden = all.length < 2;
+  $("#resCount").textContent = RES.bad || (!all.length ? "" : words.length ? `${hit.length} of ${advPlural(all.length, "result")}` : advPlural(all.length, "result"));
+  $("#resList").innerHTML = hit.slice(0, RES.show).map((r) => resRow(r, true)).join("");
+  $("#resMore").hidden = hit.length <= RES.show;
+}
+function resTake(d) { RES.d = d; RES.bad = null; resProps(); resListRender(); }
+async function resOpen(again) {
+  if (RES.d && !again) return;
+  try { resTake(await api("/api/results")); if (ADV.r) advRender(); } catch (e) { RES.bad = e.message; resListRender(); }
+}
+// after a change: the similar results and the limits may both be different now
+async function resAfter(d) {
+  resTake(d);
+  try { ADV.opt = await api("/api/advisor"); advLimits(); } catch (e) { /* shown next time */ }
+  if (!ADV.r) { await advOpen(); return; }
+  const seq = ADV.seq;
+  try { const r = await api("/api/advise", { inputs: advInputs(), peek: true }); if (r.methods.length && seq === ADV.seq) advShow(r); } catch (e) { advRender(); }
+}
+
+// ---- the form: mold material, seam and how it came off are all it needs
+function resScan() { // another scan is open: its own half-written result comes back with it
+  if (!RES.form || RES.form.scan === S.scan?.name) { if (!RES.form && RES.drafts[S.scan?.name]) { RES.form = RES.drafts[S.scan.name]; resFormRender(); } return; }
+  resRead(); RES.drafts[RES.form.scan] = RES.form;
+  RES.form = RES.drafts[S.scan?.name] || null;
+  resFormRender();
+}
+async function resNew(m) {
+  await resOpen(); try { await advOptions(); } catch (e) { toast(e.message); return; }
+  if (!RES.d) { toast(RES.bad); return; }
+  const v = m ? { method: m.id, seam: resSeamOf(m), mother: m.mothers[0]?.id || "none" } : {};
+  RES.form = { id: null, scan: S.scan.name, v: { failed: [], casting: $("#advCasting").value, casts: 1, amount_unit: advUS() ? "lb" : "kg", ...v } };
+  resFormRender(true);
+}
+const resSeamOf = (m) => (m.id === "plaster_piece" ? { one_piece: "rigid_one", two_piece: "rigid_two", multi_piece: "rigid_multi" } : m.id.endsWith("_pour") ? { glove: "block", slit: "block_slit", two_piece: "block_two" } : { glove: "glove", slit: "slit", two_piece: "two_piece", multi_piece: "multi_piece" })[m.seam.id];
+async function resEdit(id) {
+  try { await advOptions(); } catch (e) { toast(e.message); return; }
+  const r = resBy(id); if (!r) return;
+  RES.form = { id, scan: S.scan.name, v: JSON.parse(JSON.stringify(r.result)) };
+  resFormRender(true);
+}
+const resOpts = (o, v, first) => `<option value="">${first}</option>` + Object.entries(o).map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${maskEsc(t)}</option>`).join("");
+function resAdvice(r) { // what was measured and advised when it was recorded
+  const m = r.measures, a = r.advice?.methods?.[0];
+  const rows = [["Recorded", resDate(r.created)], r.updated !== r.created ? ["Changed", resDate(r.updated)] : null, ["Size", `${m.dims.map((v) => +v).join(" × ")} mm`], ["Stretch to come off whole", `${m.stretch.toFixed(1)}×`],
+    ["Overhang after cuts", `${+m.cuts.at(-1)[1].toFixed(1)}%`], ["Closed gaps", m.gaps_cm2.length || "none"], a ? ["Recommended", `${maskEsc(a.name)}, ${maskEsc(a.seam.name.toLowerCase())}`] : null, a ? ["Mother mold advised", maskEsc(a.mother)] : null].filter(Boolean);
+  return `<details class="group"><summary><span>Model and advice at the time</span></summary><div class="group-body"><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div></details>`;
+}
+function resFormRender(focus) {
+  const f = $("#resForm"), F = RES.form;
+  f.hidden = !F; $("#resNew").hidden = !!F;
+  if (!F) { f.innerHTML = ""; return; }
+  const v = F.v, n = RES.d.names, r = F.id ? resBy(F.id) : null, seams = v.method ? Object.fromEntries(RES.d.seams_for[v.method].map((k) => [k, n.seams[k]])) : {};
+  const adv = ADV.r?.methods.find((m) => m.id === v.method), ph = (t) => (t == null ? "" : ` placeholder="${maskEsc(t)}"`), val = (x) => (x == null ? "" : maskEsc(x));
+  const pill = (k, t, on, a) => `<button type="button" aria-pressed="${on}" data-${a}="${k}">${maskEsc(t)}</button>`;
+  const more = v.coats || v.thickness_mm || v.amount || v.notes || F.more;
+  f.innerHTML = `<div class="res-title" data-raw>${maskEsc(r ? r.scan : F.scan)}</div>
+    <div class="fields">
+      <label for="resMethod">Mold material<select id="resMethod">${resOpts(n.methods, v.method, "Choose")}</select></label>
+      <label for="resProduct">Product<input id="resProduct" type="text" maxlength="120"${ph(v.method ? n.examples[v.method] : "")} value="${val(v.product)}"></label>
+      <label for="resSeam">Seam<select id="resSeam"${v.method ? "" : " disabled"}>${resOpts(seams, v.seam, "Choose")}</select></label>
+      <label for="resMother">Mother mold<select id="resMother">${resOpts({ none: "None", ...n.mothers }, v.mother, "Not noted")}</select></label>
+      <label for="resCasting">Casting material<select id="resCasting">${resOpts(n.castings, v.casting, "Not noted")}</select></label>
+    </div>
+    <div class="row-label" id="resOutL">How it came off</div>
+    <div class="pills" role="group" aria-labelledby="resOutL">${Object.entries(n.outcomes).map(([k, t]) => pill(k, t, v.outcome === k, "out")).join("")}</div>
+    ${v.outcome && (v.outcome !== "clean" || v.failed.length) ? `<div class="row-label" id="resFailL">What failed</div><div class="pills" role="group" aria-labelledby="resFailL">${Object.entries(n.failures).map(([k, t]) => pill(k, t, v.failed.includes(k), "fail")).join("")}</div>` : ""}
+    <div class="fields"><label for="resCasts">Casts so far<input id="resCasts" type="number" step="1" min="0" max="100000" value="${val(v.casts)}"></label></div>
+    <details class="group" id="resMoreBox"${more ? " open" : ""}><summary><span>Amounts and notes</span></summary><div class="group-body">
+      <div class="fields">
+        <label for="resCoats">Coats<input id="resCoats" type="number" step="1" min="1" max="200" value="${val(v.coats)}"></label>
+        <label for="res_thick_mm">Thickness (mm)<input id="res_thick_mm" type="number" step="0.1" min="0.1" max="500" value="${val(v.thickness_mm)}"></label>
+        <label for="resAmount">Amount mixed<span class="two"><input id="resAmount" type="number" step="any" min="0" value="${val(v.amount)}"><select id="resUnit" aria-label="Unit of the amount mixed">${Object.entries(RES_UNITS).map(([k, t]) => `<option value="${k}"${k === v.amount_unit ? " selected" : ""}>${t}</option>`).join("")}</select></span></label>
+      </div>
+      <label class="stack" for="resNotes">Notes<textarea id="resNotes" maxlength="4000">${val(v.notes)}</textarea></label>
+    </div></details>
+    ${r?.measures ? resAdvice(r) : ""}
+    <p class="res-err" id="resErr" role="alert"></p>
+    <div class="card-acts"><button type="submit" class="btn primary">${F.id ? "Save changes" : "Save result"}</button><button type="button" class="btn" id="resCancel">Cancel</button>${F.id ? '<button type="button" class="btn" id="resDelete">Delete</button>' : ""}</div>`;
+  if (focus) { f.scrollIntoView({ block: "start" }); $("#resMethod").focus({ preventScroll: true }); }
+}
+function resRead() { // what's in the fields now
+  const F = RES.form; if (!F || !$("#resMethod")) return;
+  Object.assign(F.v, { method: $("#resMethod").value, product: $("#resProduct").value, seam: $("#resSeam").value, mother: $("#resMother").value, casts: $("#resCasts").value, coats: $("#resCoats").value,
+    thickness_mm: $("#res_thick_mm").value, amount: $("#resAmount").value, amount_unit: $("#resUnit").value, casting: $("#resCasting").value, notes: $("#resNotes").value });
+  F.more = $("#resMoreBox").open;
+}
+$("#resNew").onclick = () => resNew();
+$("#resForm").addEventListener("change", (e) => {
+  if (e.target.id !== "resMethod") return;
+  resRead(); const v = RES.form.v;
+  if (!RES.d.seams_for[v.method]?.includes(v.seam)) v.seam = "";
+  resFormRender(); $("#resMethod").focus();
+});
+$("#resForm").addEventListener("click", (e) => {
+  const o = e.target.closest("[data-out]")?.dataset.out, x = e.target.closest("[data-fail]")?.dataset.fail;
+  if (o || x) {
+    resRead(); const v = RES.form.v;
+    if (o) { v.outcome = o; } else v.failed = v.failed.includes(x) ? v.failed.filter((k) => k !== x) : [...v.failed, x];
+    resFormRender(); $(o ? `#resForm [data-out="${o}"]` : `#resForm [data-fail="${x}"]`).focus({ preventScroll: true });
+  }
+  if (e.target.id === "resCancel") { delete RES.drafts[RES.form.scan]; RES.form = null; resFormRender(); }
+  if (e.target.id === "resDelete") resAskDelete(RES.form.id);
+});
+$("#resForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); resRead();
+  const F = RES.form, err = (t) => { const p = $("#resErr"); if (p) { p.textContent = t; p.scrollIntoView({ block: "nearest" }); } };
+  if (!F || F.busy) return;
+  err("");
+  if ([...$$("#resForm input[type=number]")].some((i) => i.validity.badInput)) { err("One of the numbers can't be read."); return; }
+  F.busy = true; let d = null, bad = "";
+  await withBusy(F.id ? "Saving the changes" : "Saving the result", async () => {
+    try { d = await api("/api/results", { op: "save", id: F.id, scan: F.scan, fields: F.v, inputs: ADV.opt ? advInputs() : undefined }); } catch (x) { bad = x.message; }
+  }, true);
+  F.busy = false;
+  if (!d) { err(bad); return; }
+  const before = (RES.d.proposals || []).map((p) => p.limit + p.to).join();
+  delete RES.drafts[F.scan]; RES.form = null; resFormRender(); $("#resFind").value = "";
+  await resAfter(d);
+  const fresh = d.proposals.length && d.proposals.map((p) => p.limit + p.to).join() !== before;
+  $(fresh ? "#resProps" : "#resHead").scrollIntoView({ block: "start" });
+  toast(fresh ? "Result saved. It suggests a change to a limit. Nothing changes until you accept it." : "Result saved.", true);
+});
+let resAskFrom = null;
+function resAskDelete(id) {
+  const r = resBy(id); if (!r) return;
+  resAskFrom = document.activeElement;
+  $("#resAskText").textContent = `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. It also stops counting toward limit changes. This can't be undone.`;
+  $("#resAsk").hidden = false; $("#resAskNo").focus();
+  $("#resAskYes").onclick = async () => {
+    $("#resAsk").hidden = true;
+    let d; try { d = await api("/api/results", { op: "delete", id }); } catch (e) { toast(e.message); return; }
+    RES.form = null; resFormRender(); await resAfter(d); $("#resHead").scrollIntoView({ block: "start" }); toast("Result deleted.", true);
+  };
+}
+const resAskClose = () => { $("#resAsk").hidden = true; resAskFrom?.isConnected && resAskFrom.focus(); };
+$("#resAskNo").onclick = resAskClose;
+$("#resAsk").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); resAskClose(); }
+  if (e.key === "Tab") { e.preventDefault(); (document.activeElement === $("#resAskNo") ? $("#resAskYes") : $("#resAskNo")).focus(); }
+});
+$("#resFind").addEventListener("input", () => { RES.show = 30; resListRender(); });
+$("#resMore").onclick = () => { RES.show += 30; resListRender(); };
+$("#resList").addEventListener("click", (e) => { const id = e.target.closest("[data-res]")?.dataset.res; if (id) resEdit(id); });
+$("#resProps").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-prop]"); if (!b) return;
+  let d; try { d = await api("/api/results", { op: b.dataset.prop, limit: b.dataset.limit, to: +b.dataset.to }); } catch (x) { toast(x.message); resOpen(true); return; }
+  await resAfter(d);
+  toast(b.dataset.prop === "accept" ? "Limit changed. You can change it back under Limits." : "Left as it was. It comes back if new results support it.", true);
+});
 
 // ------------------------------------------------------------ side panel tabs
 // One job per tab. Each tab keeps its own scroll place.
@@ -3265,7 +3505,7 @@ function showTab(t) {
   drawSizer();
   if (S.T && (t === "scan" || was === "scan" || t === "mask" || was === "mask")) refresh({ keepHandle: true });
   maskVis();
-  if (t === "mold") advOpen();
+  if (t === "mold") { advOpen(); resOpen(); }
 }
 $$("#ptabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 function paintTabs() {
@@ -3965,7 +4205,7 @@ let escHadWork = false;
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const typing = e.target.matches?.("input, select, textarea");
-  const anyOpen = !$("#ctx").hidden || !$("#keys").hidden || !$("#closeAsk").hidden || !$("#cutAsk").hidden || busyNow() || $("#toggles").open;
+  const anyOpen = !$("#ctx").hidden || !$("#keys").hidden || !$("#closeAsk").hidden || !$("#cutAsk").hidden || !$("#resAsk").hidden || busyNow() || $("#toggles").open;
   const drawing = !!(shapeDraw || SPLIT.draw || cutLine || MASK.stroke || sizeDrag || optRun || insViewOn());
   const picks = S.selPieces.size || S.selSegs.size || S.selCuts.size || S.active != null;
   escHadWork = !!(typing || anyOpen || drawing || picks || (curTab() === "mask" && MASK.tool !== "view"));

@@ -146,10 +146,16 @@ def _seam_block(m, L):
     return "glove", "One-piece block", "The model slides out of the base without a cut."
 
 
+def cast_kg(volume_mm3, casting, data):
+    """What it takes to fill a mold this big, kg (None when the material's
+    density isn't known). The one place a volume becomes a weight."""
+    rho = _mid(data["castings"][casting]["density_g_cc"]["value"])
+    return None if rho is None or volume_mm3 is None else volume_mm3 / 1e6 * rho
+
+
 def _weights(m, data, inp):
     """What a cast weighs, kg (None when the density or the volume isn't known)."""
-    rho = _mid(data["castings"][inp["casting"]]["density_g_cc"]["value"])
-    return None if rho is None or not m["closed"] else m["volume_mm3"] / 1e6 * rho
+    return cast_kg(m["volume_mm3"], inp["casting"], data) if m["closed"] else None
 
 
 def _common(sc, mat, inp, data):
