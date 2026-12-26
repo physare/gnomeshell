@@ -574,10 +574,12 @@ def cup_matrix(s, box):
 
 # ------------------------------------------------------------ checks
 
-def clearances(s, box, R, latex_obj):
+def clearances(s, box, R, latex_obj, skin_mm=0.0):
     """Thinnest concrete between the insert and the latex (mm, negative if the
     insert pokes through), the same with the holder turned back to unlock,
-    and the least plastic around each twist-lock slot."""
+    and the least plastic around each twist-lock slot. skin_mm: how far the
+    shell's surface sits from latex_obj, when that is the original; the
+    concrete stops at the original, the plastic at the skin round it."""
     from mathutils.bvhtree import BVHTree
     import mold_shell as ms
     co, tris = ms._world_tris(latex_obj)
@@ -624,7 +626,7 @@ def clearances(s, box, R, latex_obj):
     for px, py in L["pegs"]:
         q = R @ Vector((px, py, L["z0"] + (L["pocket_lo"] - L["z0"] + L["pocket_hi"] - L["z0"]) / 2))
         hit = bvh.find_nearest(q)
-        lock_room.append(round(hit[3] - L["hole_r"], 1) if hit[0] is not None else None)
+        lock_room.append(round(hit[3] - skin_mm - L["hole_r"], 1) if hit[0] is not None else None)
     return dict(thinnest_mm=round(locked[0], 1), at=locked[1], latex_at=locked[2],
                 turning_mm=round(turning[0], 1), lock_room_mm=lock_room)
 
