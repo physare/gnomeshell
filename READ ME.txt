@@ -261,7 +261,7 @@ USE
          incomplete. Cost doesn't change the ranking.
          Printed parts are weighed as built once you've built them. Before
          that they're estimated from the size, with your infill setting:
-         within about 20% on our test models.
+         up to about a quarter low on our test models.
          Time is the waits between coats plus the cure, for each half of a
          two-piece mold, plus the mother mold's own drying. It leaves out
          working and printing time, and changes with temperature and
