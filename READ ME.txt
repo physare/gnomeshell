@@ -122,8 +122,9 @@ USE
          A skin brushed by hand varies in thickness. Extra clearance is room
          for the thick spots. The 0.5 mm it starts at is our judgment, not a
          measured value. Print a test slice and try it over the real skin
-         before you print the shell. A seam card's flap and a flange brushed
-         out over the board aren't part of the skin GnomeShell shows.
+         before you print the shell. A seam card's flap isn't part of the skin
+         GnomeShell shows. The edges of a two-piece skin are: see Two-piece
+         skin below.
          The choice is kept with the scan, and Ctrl+Z takes a change back. On
          the Mold tab, Design from the original on a brushed-skin method fills
          all this in for you. If you load a different file by the same name,
@@ -143,9 +144,11 @@ USE
          amount to mix, the risks, and the material facts with links to the
          makers' pages. A fact that wasn't found says unknown. The buttons at
          the bottom go to Cuts, Seam card, Gap webs and Air vents where they
-         help. Design from the original sets up the shell for that skin, and
-         Mold box sets up a box for that rubber. GnomeShell can't build
-         plaster piece molds or two-piece skins yet, and says so on those.
+         help. Design from the original sets up the shell for that skin,
+         Two-piece skin sets up its flange, and Mold box sets up a box for
+         that rubber. GnomeShell can't build plaster piece molds or skins in
+         more than two pieces yet, and says so on those. With a silicone
+         insert on, the cast weight is what goes around the insert.
          Changing a choice updates the advice at once. It's kept with the scan
          until the scan's shape or size changes. Not judged from the model
          lists what a scan can't tell.
@@ -155,6 +158,49 @@ USE
          kept in Documents\Mold Shells\mold limits.json, so updates leave them
          alone. Reset limits puts them back. The amounts are estimates, and
          the advice is guidance: test on something small first.
+       - Two-piece skin (Mold tab, under the advice): a brushed skin in two
+         halves, with a printed flange to brush both against. The loaded model
+         has to be the original, with a planned skin. Pick Two halves. The
+         halves part along an upright cut from the Cuts tab: Suggest a parting
+         cut finds the one with the least overhang, and you move or turn it on
+         the Cuts tab like any other. A cut that leans or lies level can't be
+         used: the flange has to stand upright on the bench to be brushed
+         against. A cut that misses the base can't either.
+         Show the flange works out all of it: the flange against the original,
+         the first half on it, and both halves. Pull apart slides them open.
+         It lists the rubber to brush with both edges included, the printed
+         parts, the keys, and what the seam doesn't free: overhang, and closed
+         gaps that need a gap web. A gap the seam runs across comes free.
+         The flange stands on two feet that slide on from the sides. If it's
+         too big for the printer, or couldn't come off in one piece, it's made
+         in parts with clips over the joints. Flange width, Flange thickness
+         and Gap to model are settings. Where the original curves back behind
+         the flange, the flange stands off it a little so it can come away:
+         the panel says how much, and you fill that with clay.
+         The keys stand up from the flange, so the first half gets sockets and
+         the second half fills them. Order of work, in the panel:
+           1. Stand the flange against the original and brush the first half
+              over the original and out to the edge of the flange.
+           2. Slide off the feet and clips. Set the first half of the mother
+              mold on it and lay both down.
+           3. Draw the flange back off its keys and away. The first half of
+              the skin stays where it is.
+           4. Put release agent on the bare rubber edge, or the halves bond.
+           5. Brush the second half against it, then set the second half of
+              the mother mold.
+         Build shell then makes the mother mold with room for both edges and
+         their keys, and clamps the edges shut so concrete doesn't leak. The
+         flange is on the plates with it. Save flange files saves just the
+         flange, as "<scan> - flange.3mf" and an STL for each part, to print
+         and brush before the shell. Send flange to printers works as it does
+         for a shell.
+         Key size and spacing, how much the edges are squeezed (0.3 mm each),
+         the room where they leave the skin and the room in the feet and clips
+         are our judgment, under Limits. So are the 30 mm width, 3 mm
+         thickness and 0.2 mm gap it starts at, and the order of work. None of
+         it has been printed and brushed yet: try it on something small first.
+         If you add more cuts, look at their arrows: a piece that would pull
+         back across the rubber edge is named in the panel.
        - Mold box (Mold tab, under the advice): a printed box to pour urethane
          or silicone in, round the original as loaded. A planned skin isn't
          used. Pick the rubber and the kind of box, then Show the box: the
@@ -205,8 +251,9 @@ USE
          takes two pages. Sizes are in the unit set under Settings.
          The amounts are the advisor's. For a poured mold they come from the
          mold box once it's shown or built, along with its own order of work.
-         The insert, seam cards, gap webs, spouts and planned skin you chose
-         are on it. For a brushed skin, Mother mold at the top picks another
+         The insert, seam cards, gap webs, spouts, planned skin and two-piece
+         skin you chose are on it. With the insert on, the concrete is what
+         goes around it. For a brushed skin, Mother mold at the top picks another
          kind. Mother molds laid up by hand and plaster piece molds get a
          sheet too: it says those parts are made by hand.
          Not published means no value was found, with a line to write your
@@ -586,13 +633,15 @@ USE
                                             they take more than one plate
        holder.3mf, insert_cup.3mf           only with the silicone insert on
        <scan> - seam card.stl               only with seam cards placed
+       <scan> - flange.stl, flange foot...  only with a two-piece skin: print
+                                            these first and brush against them
        preview_with_latex.3mf               everything together, for looking
      The 3MFs come laid out on the plate, each part flat and apart from the
      others, ready to slice. The Plates view (top left, after a build) shows
      every printed part, each with its name over it, set out on plates the
      size of your printer, as many plates as it takes; each plate is saved
      as its own 3MF. The shell pieces (and every part a big piece was split
-     into), the insert holder, the insert mold and any seam cards share the
+     into), the insert holder, the insert mold, seam cards and a flange share the
      plates; the test slices get plates of their own (test_slices.3mf), since
      they're printed first. The insert mold shows with the silicone in it,
      as it would look poured, and after a build the shell view shows the

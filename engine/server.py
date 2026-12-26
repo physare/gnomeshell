@@ -61,7 +61,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.22.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.23.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -800,8 +800,6 @@ def job_two_preview(two):
     for r in _two_rows(parts + halves):
         ms._write_stl(os.path.join(PREVIEW_DIR, r["name"] + ".stl"), r["co"], r["tris"])
         prev.append({"name": r["name"], "label": r["label"], "kind": r["kind"], "pull": r["pull"], "url": f"/api/preview/{r['name']}.stl?t={STATE['two_rev']}"})
-    co, tris = ms._world_tris(outer)
-    ms._write_stl(os.path.join(PREVIEW_DIR, "SKIN_FLANGED.stl"), co, tris)
     vol, big = _printer(s), []
     for q in parts:
         flat = ms._world_tris(q["obj"])[0] @ flange.lay_down(q).T
@@ -809,7 +807,7 @@ def job_two_preview(two):
             big.append(q["label"])
     for q in parts + halves:
         ms._remove(q["obj"])
-    return dict(info, previews=prev, too_big=big, out_url=f"/api/preview/SKIN_FLANGED.stl?t={STATE['two_rev']}", dims=[round(float(x), 1) for x in np.ptp(co, axis=0)],
+    return dict(info, previews=prev, too_big=big, dims=[round(float(x), 1) for x in np.ptp(ms._world_tris(outer)[0], axis=0)],
                 seconds=round(time.time() - t0, 1))
 
 
@@ -876,7 +874,8 @@ def job_box(cuts, settings, frame=None, two=None):
     a corner lacks the room, so moving a cut can change the answer."""
     check_settings(settings)
     report = _measure_box(_latex(), cuts, settings, frame, two=two)
-    return {"grown_mm": report.get("box_grown_mm", 0), "tight": bool(report.get("corners_tight"))}
+    return {"grown_mm": report.get("box_grown_mm", 0), "tight": bool(report.get("corners_tight")),
+            "box": [round(float(v), 3) for v in report["box_frame"]] if two else None}
 
 
 def job_insert_only(spec_in, cuts, settings, frame=None, two=None):

@@ -65,6 +65,7 @@
       <label for="tPieces"><input id="tPieces" type="checkbox" checked> Piece colors</label>
       <label for="tPour"><input id="tPour" type="checkbox" checked> Pour collar</label>
       <label for="tSlices"><input id="tSlices" type="checkbox" checked> Test slices<kbd>T</kbd></label>
+      <label for="tTwo" id="tTwoRow" hidden><input id="tTwo" type="checkbox" checked> Two-piece skin</label>
       <label for="tBox" id="tBoxRow" hidden><input id="tBox" type="checkbox" checked> Mold box</label>
       <label for="tSeam"><input id="tSeam" type="checkbox" checked> Seam cards</label>
       <label for="tMaskArea"><input id="tMaskArea" type="checkbox" checked> Paint mask area</label>
@@ -74,6 +75,7 @@
     <div class="tgrp" id="doneTools" hidden>
       <button type="button" data-show="shell" class="on">Shell</button>
       <button type="button" data-show="latex">With latex</button>
+      <button type="button" data-show="flange" hidden>Flange</button>
       <button type="button" data-show="slices">Test slices</button>
       <button type="button" data-show="plates">Plates</button>
     </div>
@@ -456,6 +458,41 @@
             </div>
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
+            <details class="group" id="twoPanel">
+              <summary><span>Two-piece skin</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A brushed skin in two halves. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Keys on the flange make the halves line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
+              <div class="group-body">
+                <div class="row-label">Skin</div>
+                <div class="pills" role="group" aria-label="Skin" id="twoOn"><button type="button" data-v="0">One piece</button><button type="button" data-v="1">Two halves</button></div>
+                <div id="twoBody" class="box-out" hidden>
+                  <div id="twoModel" class="box-out" hidden>
+                    <ul class="adv-list"><li class="stop"><span>The flange is made against the original, and this model is set as a finished skin.</span></li></ul>
+                    <button type="button" class="btn slice-go" id="twoOrig">Set the model to original</button>
+                  </div>
+                  <div class="row-label">Parting cut</div>
+                  <div class="pills" role="group" aria-label="Parting cut" id="twoCut"></div>
+                  <button type="button" class="btn" id="twoSuggest">Suggest a parting cut</button>
+                  <div class="fields">
+                    <label for="flange_w_mm">Flange width (mm)<input id="flange_w_mm" data-set type="number" step="0.5" min="15" max="120"></label>
+                    <label for="flange_t_mm">Flange thickness (mm)<input id="flange_t_mm" data-set type="number" step="0.1" min="2" max="10"></label>
+                    <label for="flange_gap_mm">Gap to model (mm)<input id="flange_gap_mm" data-set type="number" step="0.05" min="0" max="3"></label>
+                  </div>
+                  <ul class="adv-list" id="twoWhy" role="status"></ul>
+                  <button type="button" class="btn slice-go" id="twoShow">Show the flange</button>
+                  <div id="twoOut" class="box-out" hidden>
+                    <div class="row-label">Show</div>
+                    <div class="pills" role="group" aria-label="Show" id="twoStage"><button type="button" data-v="1">Flange</button><button type="button" data-v="2">First half</button><button type="button" data-v="3">Both halves</button></div>
+                    <label class="slider" for="twoApart">Pull apart<input id="twoApart" type="range" min="0" max="150" step="1" value="0"><span class="mono" id="twoApartV">0 mm</span></label>
+                    <dl class="kv" id="twoKv"></dl>
+                    <ul class="adv-list" id="twoNotes"></ul>
+                    <details class="group" id="twoOrder"><summary><span>Order of work</span></summary><div class="group-body"><ol class="adv-list steps-list" id="twoSteps"></ol></div></details>
+                    <div class="btn-grid">
+                      <button type="button" class="btn primary" id="twoSave">Save flange files</button>
+                      <button type="button" class="btn" id="twoSend">Send flange to printers</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
             <details class="group" id="boxPanel">
               <summary><span>Mold box</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A printed box to pour rubber in, round the original as loaded (a planned skin isn't used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
               <div class="group-body">
