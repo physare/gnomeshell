@@ -766,3 +766,18 @@ body.no-panel .panel { display: none; }
 .adv-list.steps-list { counter-reset: st; }
 .adv-list.steps-list li { grid-template-columns: 18px minmax(0, 1fr); }
 .adv-list.steps-list li::before { counter-increment: st; content: counter(st); color: var(--latex-soft); font-variant-numeric: tabular-nums; }
+
+/* the Mold advisor's findings, shown on the model */
+.adv-show { display: grid; grid-template-columns: minmax(0, 1fr) 15px; gap: 8px; align-items: center; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--card); color: var(--text); font: inherit; text-align: left; }
+.adv-show:hover { border-color: var(--latex); }
+.adv-show svg { color: var(--faint); }
+.adv-show[aria-pressed=true] { border-color: var(--latex); background: #2a2620; }
+.adv-show[aria-pressed=true] svg { color: var(--latex); }
+.adv-list li > .adv-place { grid-column: 2; display: grid; gap: 4px; }
+.adv-place .gap-row[aria-pressed=true] { border-color: var(--latex); }
+.adv-place .btn { justify-self: start; }
+.chip.adv-pill { border: 1px solid var(--line-2); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.chip.adv-pill:hover, .chip.adv-pill[aria-pressed=true] { border-color: var(--latex); }
+.plabel.mark { pointer-events: none; }
+button.plabel.mark { pointer-events: auto; }
+.plabel.mark.wide { white-space: nowrap; margin-top: -20px; border-width: 1px; }

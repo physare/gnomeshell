@@ -68,6 +68,7 @@
       <label for="tTwo" id="tTwoRow" hidden><input id="tTwo" type="checkbox" checked> Two-piece skin</label>
       <label for="tBox" id="tBoxRow" hidden><input id="tBox" type="checkbox" checked> Mold box</label>
       <label for="tSeam"><input id="tSeam" type="checkbox" checked> Seam cards</label>
+      <label for="tMarks" id="tMarksRow" hidden><input id="tMarks" type="checkbox" checked> Mold findings</label>
       <label for="tMaskArea"><input id="tMaskArea" type="checkbox" checked> Paint mask area</label>
       <label for="tMask"><input id="tMask" type="checkbox" checked> Built paint mask</label>
       </div>
@@ -126,6 +127,7 @@
         <div class="leg-row" id="legSlice" hidden><i class="sw" style="background:var(--plan)"></i><span>Where the test slices are cut</span><span class="leg-n mono" id="legSliceN"></span></div>
       </div>
       <div class="labels" id="labels"></div>
+      <div class="labels" id="markLabels"></div>
       <div class="toolbar tr ins-bar" id="insViewBar" hidden>
         <span><span class="strong">Insert view</span> <span class="muted">· pull the dots to size it · Esc to go back</span></span>
         <button type="button" class="btn sm" id="insViewBack">Back to the cuts</button>
@@ -450,7 +452,7 @@
           </details>
 
           <div class="mold-pane" data-in="mold">
-            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. The rules are guidance: test on something small first.">?</span></div>
+            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. A reason with an eye can be pressed to show the place on the model. Seams and cuts shown there are suggestions. The rules are guidance: test on something small first.">?</span></div>
             <div class="fields">
               <label for="advCasting">Casting material<select id="advCasting"></select></label>
               <label for="advCasts">Casts planned<input id="advCasts" type="number" step="1" min="1" max="10000" value="10"></label>
