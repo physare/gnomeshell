@@ -7,7 +7,7 @@ import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, 
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.20.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.20.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -346,6 +346,7 @@ function refresh(o = {}) {
   if (!latexMesh || !latexTri) return;
   const T = compute();
   S.T = T;
+  measureRoom(T);
   // forget picks that no longer exist
   const segKeys = new Set(T.segs.map((s) => s.key)), pieceIds = new Set(T.pieces.map((P) => P.id)), cutIds = new Set(S.cuts.map((c) => c.id));
   [...S.selSegs].forEach((k) => { if (!segKeys.has(k)) S.selSegs.delete(k); });
@@ -1770,12 +1771,12 @@ $$(".resetDefaults").forEach((b) => b.onclick = async () => {
 function estimate() {
   const el = $("#estimate");
   if (!S.scan) { el.textContent = ""; return; }
-  let bx, by, bz;
+  let bx, by, bz, grown = 0;
   const hug = contourStyle();
   if (hug) {
     const t = (+S.settings.contour_mm || 4) + (+S.settings.strip_w_mm || 0), [x, y, z] = S.scan.skin?.dims || S.scan.dims;
     bx = x + 2 * t; by = y + 2 * t; bz = z + (+S.settings.contour_mm || 4) + (+S.settings.pour_extend_mm || 0);
-  } else if (S.T) { bx = S.T.boxHi[0] - S.T.boxLo[0]; by = S.T.boxHi[1] - S.T.boxLo[1]; bz = S.T.boxHi[2] - S.T.boxLo[2]; }
+  } else if (S.T) { const { lo, hi } = shellBox(S.T); bx = hi[0] - lo[0]; by = hi[1] - lo[1]; bz = hi[2] - lo[2]; grown = ROOM.grown; }
   else {
     const w = +S.settings.wall_mm || 6.35, pour = +S.settings.pour_extend_mm || 0;
     const [x, y, z] = S.scan.skin?.dims || S.scan.dims; bx = x + 2 * w; by = y + 2 * w; bz = z + w + pour;
@@ -1783,7 +1784,7 @@ function estimate() {
   const fits = fitsVol([bx, by, bz], printerVol());
   const n = S.T ? S.T.pieces.length : 2;
   el.className = "estimate" + (fits ? "" : " bad");
-  el.textContent = `${n} pieces · ${hug ? "shell at most" : "box about"} ${Math.round(bx)} × ${Math.round(by)} × ${Math.round(bz)} mm · ${fits ? "fits your printer" : S.settings.split_big_pieces !== false ? "pieces get split to fit your printer" : "bigger than your printer"} · roughly ${Math.max(1, Math.round(S.scan.triangles / 60000 * (1 + n / 4)))} min to build`;
+  el.textContent = `${n} pieces · ${hug ? "shell at most" : "box about"} ${Math.round(bx)} × ${Math.round(by)} × ${Math.round(bz)} mm · ${fits ? "fits your printer" : S.settings.split_big_pieces !== false ? "pieces get split to fit your printer" : "bigger than your printer"} · roughly ${Math.max(1, Math.round(S.scan.triangles / 60000 * (1 + n / 4)))} min to build` + (grown ? `. The box is ${grown} mm bigger on each side than the wall alone needs, so the bungee channels stay clear of the latex at its corners.` : "");
 }
 
 // pour collar preview
@@ -3999,6 +4000,47 @@ $("#phoneDetail").onchange = (e) => api("/api/phone/settings", { detail: e.targe
 setInterval(() => { if (S.step === "load" && !document.hidden) loadPhone(); }, 3000);
 
 // ------------------------------------------------------------ build
+// every line between two pieces, so channels that a line would cut get skipped
+function engineCuts(T) {
+  const byId = new Map(T.cells.map((L) => [L.id, L]));
+  const cuts = [];
+  for (const s of T.segs) {
+    const pl = T.planes.get(s.cut);
+    for (const [a, b] of s.pairs) {
+      const scope = [...byId.get(a).hs, ...byId.get(b).hs].filter((h) => h.cut !== s.cut).map((h) => [h.point.toArray(), h.n.toArray()]);
+      cuts.push({ id: s.cut, point: pl.n.clone().multiplyScalar(pl.d).toArray(), normal: pl.n.toArray(), scope });
+    }
+  }
+  return cuts;
+}
+// When the model fills its box into the corners, the engine makes the box
+// bigger so the bungee channels stay clear of the latex. It says by how much,
+// and the printer fit and the insert's holder go by that box. The cuts are
+// placed across T.boxLo to T.boxHi, which stays as it is, so none of them move.
+const ROOM = { key: null, base: null, mesh: null, tight: false, grown: 0, timer: 0 };
+const shellBox = (T) => ({ lo: [T.boxLo[0] - ROOM.grown, T.boxLo[1] - ROOM.grown, T.boxLo[2]], hi: [T.boxHi[0] + ROOM.grown, T.boxHi[1] + ROOM.grown, T.boxHi[2]] });
+function measureRoom(T) {
+  const s = S.settings;
+  if (ROOM.mesh !== outMesh.uuid) Object.assign(ROOM, { mesh: outMesh.uuid, base: null, tight: false, grown: 0 });
+  const none = contourStyle() || !(+s.holes_per_corner >= 1) || !S.cuts.length;
+  const base = none ? "" : JSON.stringify([outMesh.uuid, T.frame.ex.toArray(), T.frame.ey.toArray(),
+    ...["wall_mm", "bottom_trim_mm", "hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm", "pour_extend_mm", "pour_flare_deg"].map((k) => s[k])]);
+  const cuts = none ? [] : engineCuts(T), key = base + (ROOM.base === base && !ROOM.tight ? "" : JSON.stringify(cuts));
+  if (key === ROOM.key) return;
+  clearTimeout(ROOM.timer);
+  ROOM.key = key;
+  if (none) { ROOM.base = base; ROOM.tight = false; ROOM.grown = 0; return; }
+  if (ROOM.base === base && !ROOM.tight) return;
+  ROOM.timer = setTimeout(async () => {
+    const r = await api("/api/box", { cuts, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: s }).catch(() => null);
+    if (ROOM.key !== key) return; // something changed since: that has its own turn
+    if (!r) { ROOM.key = null; return; } // asked again at the next change
+    const was = ROOM.grown;
+    Object.assign(ROOM, { base, tight: r.tight, grown: r.grown_mm });
+    if (!r.tight) ROOM.key = base;
+    if (was !== ROOM.grown) refresh();
+  }, 400);
+}
 async function startBuild(slicesOnly, send, checked) {
   if (!S.cuts.length || !S.T) { toast("Add at least one cut first."); return; }
   if (S.scan && !S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
@@ -4009,16 +4051,7 @@ async function startBuild(slicesOnly, send, checked) {
     toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
     showTab("settings"); return;
   }
-  // every line between two pieces, so channels that a line would cut get skipped
-  const byId = new Map(T.cells.map((L) => [L.id, L]));
-  const cuts = [];
-  for (const s of T.segs) {
-    const pl = T.planes.get(s.cut);
-    for (const [a, b] of s.pairs) {
-      const scope = [...byId.get(a).hs, ...byId.get(b).hs].filter((h) => h.cut !== s.cut).map((h) => [h.point.toArray(), h.n.toArray()]);
-      cuts.push({ id: s.cut, point: pl.n.clone().multiplyScalar(pl.d).toArray(), normal: pl.n.toArray(), scope });
-    }
-  }
+  const cuts = engineCuts(T);
   // a cut that only just touches a flat bit or the tip of a bump can leave a
   // piece that isn't closed: say so before building, and offer to move it
   const tab = tabNow(); // the tab this build belongs to, even if another is picked while the cuts are checked
@@ -4128,8 +4161,8 @@ async function showBuild(res) {
     ` + (res.shell_style === "CONTOUR" ? `<dt>Shell</dt><dd>contour shell · ${d.join(" × ")} mm across</dd>
     <dt>Cord notches</dt><dd>${res.notches}</dd>
     <dt>Alignment bumps</dt><dd>${res.bumps || "none"}</dd>
-    <dt>Pour stand</dt><dd>${res.stand_mm ? `${res.stand_mm} mm skirt ring at the top: turn it over to pour` : maskEsc(res.stand_note || "none")}</dd>` : `<dt>Box</dt><dd>${d.join(" × ")} mm</dd>
-    <dt>Bungee channels</dt><dd>${res.channels}${res.skipped_channels ? ` (${res.skipped_channels} skipped at a cut)` : ""}</dd>`) + `
+    <dt>Pour stand</dt><dd>${res.stand_mm ? `${res.stand_mm} mm skirt ring at the top: turn it over to pour` : maskEsc(res.stand_note || "none")}</dd>` : `<dt>Box</dt><dd>${d.join(" × ")} mm${res.box_grown_mm ? `. ${res.box_grown_mm} mm bigger on each side than the wall alone needs, to make room for the bungee channels at the latex's corners` : ""}</dd>
+    <dt>Bungee channels</dt><dd>${res.channels}${res.skipped_channels ? ` (${res.skipped_channels} skipped at a cut)` : ""}${res.moved_channels ? `. ${res.moved_channels === res.channels ? "All" : res.moved_channels} moved toward the corner edge, by up to ${res.channel_moved_mm} mm, to keep the full wall to the latex` : ""}</dd>`) + `
     <dt>Fits your printer</dt><dd style="color:${res.fits_plate || (res.split_pieces || []).length ? "var(--ok)" : "#f08a70"}">${res.fits_plate ? "yes" : (res.split_pieces || []).length ? "each part does" : "no"}</dd>` + ((res.plates || []).length ? `
     <dt>Plates</dt><dd>${res.plates.length}${res.plates.filter((p) => p.kind !== "test").length > 1 ? ` · shell.3mf has every plate (one Bambu Studio project), and each is also saved on its own: ${res.plates.map((p) => p.file).join(", ")}` : " · shell.3mf"}</dd>` : "") + ((res.split_pieces || []).length ? `
     <dt>Split to fit</dt><dd>${res.split_pieces.every((s) => !s.pegs)
@@ -5461,7 +5494,7 @@ function insSlotRoom(T, bc, spot, R, theta) {
 // between it and the latex. Worked out once per shell box and peg size.
 let pegCache = null;
 function insPegsClear(T) {
-  const [x0, y0] = T.boxLo, [x1, y1] = T.boxHi, key = [x0, y0, x1, y1, T.boxLo[2], INS.foot_r, skinMM()].map((v) => v.toFixed(2)).join(",");
+  const { lo: [x0, y0], hi: [x1, y1] } = shellBox(T), key = [x0, y0, x1, y1, T.boxLo[2], INS.foot_r, skinMM()].map((v) => v.toFixed(2)).join(",");
   if (pegCache && pegCache.key === key && pegCache.tri === latexTri) return pegCache.L;
   const def = insPegs(x0, y0, x1, y1), bc = [(x0 + x1) / 2, (y0 + y1) / 2];
   const L = { ...def, Rs: [def.R, def.R, def.R, def.R], rooms: def.spots.map((sp) => insSlotRoom(T, bc, sp, def.R, def.theta)), moved: [], shifted: false };
@@ -5479,7 +5512,7 @@ function insFitPegs(T) {
 }
 function insLayout(s, T) {
   insPegSize(s);
-  const [x0, y0, z0] = T.boxLo, [x1, y1] = T.boxHi;
+  const { lo: [x0, y0, z0], hi: [x1, y1] } = shellBox(T);
   const bc = [(x0 + x1) / 2, (y0 + y1) / 2];
   // the centre is kept in scan x, y so it stays put if the cuts turn the box
   const c = s.cx == null ? bc : [T.frame.ex.x * s.cx + T.frame.ex.y * s.cy, T.frame.ey.x * s.cx + T.frame.ey.y * s.cy];
@@ -5885,7 +5918,7 @@ function insSolids(s, L, T) {
     g.add(rod(INS.air_d / 2, INS.air_d / 2, z0 - t - 0.3, z0 + 0.3, [L.c[0] + rho * Math.cos(a), L.c[1] + rho * Math.sin(a)], mat("#1d1f22")));
   }
   // the shell, greyed: its outline and the face the holder sits on
-  const [bx0, by0, bz0] = T.boxLo, [bx1, by1, bz1] = T.boxHi;
+  const { lo: [bx0, by0, bz0], hi: [bx1, by1, bz1] } = shellBox(T);
   const box = new THREE.BoxGeometry(bx1 - bx0, by1 - by0, bz1 - bz0);
   const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: "#8a9096", transparent: true, opacity: 0.6 }));
   edges.position.set((bx0 + bx1) / 2, (by0 + by1) / 2, (bz0 + bz1) / 2);
@@ -6084,7 +6117,7 @@ $("#insOnly").onclick = () => {
   if (!insValid(S.insert)) { toast("The insert's wall leaves no room for the core."); return; }
   const T = S.T;
   withBusy("Making the holder and cup", async () => {
-    const r = await api("/api/insert", { insert: insSpec(), cuts: [], frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: S.settings });
+    const r = await api("/api/insert", { insert: insSpec(), cuts: engineCuts(T), frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: S.settings });
     const i = r.insert;
     toast(`Saved holder.3mf (${i.holder_mm.slice(0, 2).join(" × ")} mm) and insert_cup.3mf in the scan's folder. Mix about ${i.silicone_l} L of silicone.${i.fits_plate ? "" : " The holder is bigger than your plate."}`, true);
   }, true);
