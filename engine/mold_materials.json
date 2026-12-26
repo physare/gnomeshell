@@ -1345,6 +1345,54 @@
    "min": 50,
    "max": 2000,
    "basis": "judgment"
+  },
+  "flange_key_mm": {
+   "value": 4,
+   "unit": "mm",
+   "label": "Two-piece skin: key height, least",
+   "min": 2,
+   "max": 12,
+   "basis": "judgment"
+  },
+  "flange_key_gap_mm": {
+   "value": 60,
+   "unit": "mm",
+   "label": "Two-piece skin: between keys, least",
+   "min": 15,
+   "max": 500,
+   "basis": "judgment"
+  },
+  "flange_squeeze_mm": {
+   "value": 0.3,
+   "unit": "mm",
+   "label": "Two-piece skin: each rubber edge squeezed by",
+   "min": 0,
+   "max": 3,
+   "basis": "judgment"
+  },
+  "flange_relief_mm": {
+   "value": 1.5,
+   "unit": "mm",
+   "label": "Two-piece skin: extra room where the edge leaves the skin",
+   "min": 0,
+   "max": 10,
+   "basis": "judgment"
+  },
+  "flange_fill_mm": {
+   "value": 3,
+   "unit": "mm",
+   "label": "Two-piece skin: largest gap to fill with clay",
+   "min": 0,
+   "max": 15,
+   "basis": "judgment"
+  },
+  "flange_fit_mm": {
+   "value": 0.25,
+   "unit": "mm",
+   "label": "Two-piece skin: room in the feet and clips",
+   "min": 0.05,
+   "max": 1,
+   "basis": "judgment"
   }
  },
  "points": {

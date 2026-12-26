@@ -760,7 +760,8 @@ body.no-panel .panel { display: none; }
 .box-out[hidden] { display: none; }
 #boxPartRow, #boxCutRow, #boxPourRow { display: grid; gap: 8px; }
 #boxPartRow[hidden], #boxCutRow[hidden], #boxPourRow[hidden] { display: none; }
-#boxPanel .kv { font-size: 12.5px; row-gap: 6px; }
+#boxPanel .kv, #twoPanel .kv { font-size: 12.5px; row-gap: 6px; }
+#twoPanel .kv { grid-template-columns: fit-content(58%) minmax(0, 1fr); }
 #boxWhy:empty, #boxNotes:empty { display: none; }
 .adv-list.steps-list { counter-reset: st; }
 .adv-list.steps-list li { grid-template-columns: 18px minmax(0, 1fr); }
