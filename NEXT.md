@@ -20,4 +20,3 @@ In order:
 8. **His own prices.** A price per kilogram or gallon he can type in, and the cost of each method from it. No prices until he does.
 9. **More from the results.** Photos with a result, and advice that counts the person's own product names. When a measurement is changed in the app, measure the scans behind old results again, so old and new numbers can be compared.
 10. **Planned skins, checked against real ones.** Compare a brushed skin with the thickness that was planned, and set the 0.5 mm extra clearance from results instead of judgment. Record the planned thickness with a result. Thicker spots by hand (a filled undercut), and the flap a seam card leaves.
-11. **Bungee channels at a square corner.** On a model that fills its box right into the corners, the channels graze the cavity, and the clearance check only looks at the channels' ends. Measure along the whole channel and move it out.
