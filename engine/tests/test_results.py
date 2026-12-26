@@ -267,6 +267,7 @@ class Engine(unittest.TestCase):
         try:
             sv.APP_DIR, sv._fetch, sv.update_check = app, lambda *a, **k: z.getvalue(), lambda **k: {"newer": True, "latest": "9.9.9"}
             self.assertTrue(sv.update_install()["ok"])
+            self.assertTrue(sv.apply_update())  # nothing is running: what the restart thread does next
         finally:
             sv.APP_DIR, sv._fetch, sv.update_check = was
         with open(os.path.join(app, "engine", "mold_materials.json"), encoding="utf-8") as f:
