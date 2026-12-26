@@ -80,6 +80,14 @@ def standing(built, now):
     return {"state": "old", "text": f"Out of date: {_and([CHANGED[k] for k in diff])} changed after these parts were built."}
 
 
+def other_skin(plan, method, data):
+    """Why a shell built round a skin planned in another material doesn't fit
+    this method, or None. A shell round a finished skin fits what was scanned."""
+    if not plan or plan.get("model") != "original" or plan.get("material") == method or plan.get("material") not in data["materials"]:
+        return None
+    return {"state": "old", "text": f"Built for another skin: {data['materials'][plan['material']]['name'].lower()}, {plan['thickness_mm']:g} mm."}
+
+
 # ------------------------------------------------------------ the sheet
 
 class _Sheet:

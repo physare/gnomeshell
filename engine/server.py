@@ -2410,7 +2410,7 @@ def _built(folder):
             skip = ("rubber", "original", "insert", "pour")
             had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
                          "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
-                         "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert")}
+                         "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}
     for kind, f in (("shell", "shell.3mf"), ("box", BOX_FILES + ".3mf")):
         if had.get(kind):
             had[kind]["file"] = f
@@ -2452,7 +2452,8 @@ def job_sheet(v):
         now = _shell_inputs(latex, dict(args or {}, seam_cards=ctx["seam_cards"]), s)
         if not args:
             now.pop("cuts"), now.pop("insert")
-        ctx["shell"] = dict(shell, standing=sheet.standing(shell, dict(now, dims=dims)), order=_off_order(shell.get("order")))
+        plan = (shell.get("inputs") or shell).get("skin")
+        ctx["shell"] = dict(shell, standing=sheet.other_skin(plan, method, data) or sheet.standing(shell, dict(now, dims=dims)), order=_off_order(shell.get("order")))
     want = (args or {}).get("insert")
     if want:
         fresh = shell and shell.get("insert") and sheet.same((shell.get("inputs") or {}).get("insert"), want)

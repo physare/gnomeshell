@@ -197,6 +197,8 @@ class Shell(_Engine):
         self.assertIn(f"{r['channels']} channels", item(s, "Bungee cord")["amount"][0]["v"])
         self.assertTrue(any("Pieces come off in this order: 1, then 2." in q["text"] for q in s["steps"]))
         self.assertAlmostEqual(dict(numbers(s["materials"][0]))["kg"], x["amount"]["kg"], places=3)
+        other = self.sheet("urethane_brush", shell=a)["parts"]["standing"]  # three times as thick: that shell can't go round it
+        self.assertEqual((other["state"], other["text"]), ("old", f"Built for another skin: brushed latex, {plan['thickness_mm']:g} mm."))
         self.assertEqual(standing(shell=specs(5))["text"], "Out of date: the cuts changed after these parts were built.")
         self.assertEqual(standing(shell=None)["state"], "current")  # no cuts on the screen to compare
         sv.save_settings(dict(sv.load_settings(), wall_mm=9))

@@ -20,7 +20,7 @@ function amount(q) {
 }
 function partsHTML(p) {
   const st = p.standing, none = p.by_hand || p.none;
-  return (st?.text ? `<p class="warn">${esc(st.text)}${st.state === "old" ? " Build them again before you print." : ""}</p>` : "")
+  return (st?.text ? `<p class="warn">${txt(st.text)}${st.state === "old" ? " Build them again before you print." : ""}</p>` : "")
     + (none ? `<p>${esc(none)}</p>` : "")
     + (p.list.length ? `<ul class="parts">${p.list.map((n) => `<li>${sq}${esc(n)}</li>`).join("")}</ul>
       <p class="sub">${esc(p.file)}, ${p.plates} ${p.plates === 1 ? "plate" : "plates"}, built ${esc(when(p.built_at, { hour: "numeric", minute: "2-digit" }))}</p>` : "")
