@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 19, 0),
+    "version": (0, 20, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -1457,10 +1457,11 @@ def _band(obj, normal, d, half, name="ms_tmp_band"):
     return None
 
 
-def _offset_solid(obj, dist, voxel, name="ms_tmp_offset"):
+def _offset_solid(obj, dist, voxel, name="ms_tmp_offset", merge=0.1):
     """The solid grown out by dist all round (an even offset that never folds
     over itself), worked out on a voxel grid of the given size. Smooth and
-    closed; the fine detail of the scan is softened to about one voxel."""
+    closed; the fine detail of the scan is softened to about one voxel. merge:
+    how readily flat parts are joined into bigger triangles (fewer, less exact)."""
     ng = bpy.data.node_groups.new("ms_offset", "GeometryNodeTree")
     ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -1469,7 +1470,7 @@ def _offset_solid(obj, dist, voxel, name="ms_tmp_offset"):
     sdf.inputs["Voxel Size"].default_value = voxel
     sdf.inputs["Band Width"].default_value = int(math.ceil(abs(dist) / voxel)) + 3
     g2m.inputs["Threshold"].default_value = dist
-    g2m.inputs["Adaptivity"].default_value = 0.1
+    g2m.inputs["Adaptivity"].default_value = merge
     ng.links.new(gi.outputs[0], sdf.inputs["Mesh"])
     ng.links.new(sdf.outputs[0], g2m.inputs["Grid"])
     ng.links.new(g2m.outputs[0], go.inputs[0])
@@ -1566,30 +1567,58 @@ def _pour_stand(outer, p, ez, top, t, voxel, mm, report):
     return skirt, (at + bench) / 2
 
 
+def _surface(me):
+    """The mesh's surface area, counted over its triangles."""
+    me.calc_loop_triangles()
+    ar = np.empty(len(me.loop_triangles), dtype=np.float64)
+    me.loop_triangles.foreach_get("area", ar)
+    return float(ar.sum())
+
+
 def _fast_bool(target, other, op):
     """A boolean with Blender's Manifold solver (quick on big meshes), checked;
-    the careful Exact one if the result doesn't add up."""
+    the careful Exact one if the result doesn't add up. A big flat face with a
+    hole in it (a contour piece's seam) can come back tiled right across the
+    hole: a film with no thickness, closed and of the right volume. No boolean
+    has more surface than its two solids together, so that gives it away; cut
+    into triangles first, the same face comes out right."""
     v0, v1 = _volume(target), _volume(other)
-    m = target.modifiers.new("ms_bool", "BOOLEAN")
-    m.operation, m.solver, m.object = op, "MANIFOLD", other
-    bpy.context.view_layer.update()
-    dg = bpy.context.evaluated_depsgraph_get()
-    me = bpy.data.meshes.new_from_object(target.evaluated_get(dg))
-    target.modifiers.clear()
-    bm = bmesh.new()
-    bm.from_mesh(me)
-    vol = abs(bm.calc_volume()) if len(bm.faces) else 0.0
-    closed = len(bm.faces) and not any(not e.is_manifold for e in bm.edges)
-    bm.free()
-    ok = closed and (vol >= max(v0, v1) * 0.999 if op == "UNION" else
-                     vol <= v0 * 1.0001 if op == "DIFFERENCE" else vol <= min(v0, v1) * 1.0001)
-    if ok:
-        old = target.data
-        target.data = me
-        if old.users == 0:
-            bpy.data.meshes.remove(old)
-        return target
-    bpy.data.meshes.remove(me)
+    most = _surface(target.data) + _surface(other.data)
+    whole = target.data
+    for again in (False, True):
+        if again:
+            bm = bmesh.new()
+            bm.from_mesh(whole)
+            bmesh.ops.triangulate(bm, faces=bm.faces[:])
+            target.data = bpy.data.meshes.new(whole.name)
+            bm.to_mesh(target.data)
+            bm.free()
+        m = target.modifiers.new("ms_bool", "BOOLEAN")
+        m.operation, m.solver, m.object = op, "MANIFOLD", other
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = bpy.data.meshes.new_from_object(target.evaluated_get(dg))
+        target.modifiers.clear()
+        if again:
+            cut, target.data = target.data, whole
+            bpy.data.meshes.remove(cut)
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        vol = abs(bm.calc_volume()) if len(bm.faces) else 0.0
+        closed = len(bm.faces) and not any(not e.is_manifold for e in bm.edges)
+        bm.free()
+        film = _surface(me) > most * 1.001
+        ok = closed and not film and (vol >= max(v0, v1) * 0.999 if op == "UNION" else
+                                      vol <= v0 * 1.0001 if op == "DIFFERENCE" else vol <= min(v0, v1) * 1.0001)
+        if ok:
+            target.data = me
+            if whole.users == 0:
+                bpy.data.meshes.remove(whole)
+            return target
+        bpy.data.meshes.remove(me)
+        if not film:
+            break
+        print("[mold shell] a boolean left a film across a hole, retrying")
     return _apply_booleans(target, [other], op)
 
 

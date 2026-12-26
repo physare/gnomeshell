@@ -104,6 +104,30 @@ USE
        - Scan tab: set the size, lay it flat, rotate, fix units, trim a
          ragged base, repair holes, or simplify a heavy scan so builds go
          faster.
+       - Loaded model (Scan tab): say what the model is. Finished skin is a
+         scan of the rubber skin itself, and the shell is carved to it, as it
+         always was. Original is the piece the skin will be brushed over, so
+         you can print the mother mold before the skin is made. Pick Latex,
+         Urethane rubber or Silicone and the thickness from its data sheet is
+         filled in; change it if yours differs. The skin shows in blue around
+         the original. The shell, its cuts, the overhang, the test slices, the
+         pour collar and the printer fit all use the outside of it. The
+         concrete, air vents, the insert, seam cards, gap webs and the paint
+         mask stay on the original. The base stays open and level, and so does
+         the end of a pour spout or vent.
+         Where the rubber fills a narrow gap (orange in the view), it's listed
+         with its width: click one to look at it. A hollow the rubber closes
+         over is filled and listed too. If the skin shouldn't fill a gap there,
+         change the original or use a thinner skin.
+         A skin brushed by hand varies in thickness. Extra clearance is room
+         for the thick spots. The 0.5 mm it starts at is our judgment, not a
+         measured value. Print a test slice and try it over the real skin
+         before you print the shell. A seam card's flap and a flange brushed
+         out over the board aren't part of the skin GnomeShell shows.
+         The choice is kept with the scan, and Ctrl+Z takes a change back. On
+         the Mold tab, Design from the original on a brushed-skin method fills
+         all this in for you. If you load a different file by the same name,
+         it starts as Finished skin again.
        - Mold advisor (Mold tab, or press 6): how to mold this model, and in
          what. Pick the Casting material (concrete unless you change it),
          Casts planned and what the original is made of, then press Recommend
@@ -119,7 +143,7 @@ USE
          amount to mix, the risks, and the material facts with links to the
          makers' pages. A fact that wasn't found says unknown. The buttons at
          the bottom go to Cuts, Seam card, Gap webs and Air vents where they
-         help. GnomeShell can't build mold boxes, plaster piece molds or
+         help, and Design from the original sets up the shell for that skin. GnomeShell can't build mold boxes, plaster piece molds or
          two-piece skins yet, and says so on those.
          Changing a choice updates the advice at once. It's kept with the scan
          until the scan's shape or size changes. Not judged from the model

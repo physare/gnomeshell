@@ -189,14 +189,24 @@ def _casts(sc, key, inp, L):
             sc.add("rigid_wear", f"Plaster edges chip and wear over {n} casts.")
 
 
+def skin_thickness(key, size, data):
+    """How thick a brushed skin of this material goes on a model this big, mm."""
+    t = data["materials"][key]["facts"]["thickness_mm"]["value"]
+    return float(t[0] if key == "latex" and size <= float(data["limits"]["small_mm"]["value"]) else t[1])
+
+
+def skins(size, data):
+    """The brushed skins to choose from, each with its thickness."""
+    return [{"id": k, "name": data["materials"][k]["name"], "thickness_mm": skin_thickness(k, size, data)} for k in BRUSHED]
+
+
 def _amount(key, m, data, L, mat):
     """Thickness, coats and how much to mix, from the model's own surface or
     box and the sheet's thickness."""
     F, waste = mat["facts"], 1 + L["waste_pct"] / 100
     w, d, h = m["dims"]
     if key in BRUSHED:
-        t = F["thickness_mm"]["value"]
-        thick = t[0] if key == "latex" and m["size"] <= L["small_mm"] else t[1]
+        thick = skin_thickness(key, m["size"], data)
         coats = F["coats"]["value"]
         coats_s = f"{coats[0]} coats" if coats[0] == coats[1] or (key == "latex" and m["size"] <= L["small_mm"]) else f"{coats[0]} to {coats[1]} coats"
         dry_l = m["skin_mm2"] * thick / 1e6
@@ -388,7 +398,7 @@ def _support(key, seam_id, mother):
     if key in BRUSHED and mother == "printed":
         if seam_id in ("two_piece", "multi_piece"):
             return {"builds": "partly", "text": "GnomeShell builds the printed mother mold. It cannot split the skin into pieces yet, so lay those seams by hand."}
-        return {"builds": "yes", "text": "GnomeShell builds the printed mother mold from a scan of the finished skin."}
+        return {"builds": "yes", "text": "GnomeShell builds the printed mother mold from a scan of the finished skin, or from the original with the skin you plan."}
     if key in BRUSHED:
         return {"builds": "no", "text": "GnomeShell cannot design this mother mold yet. Its cuts still show where to part the shell."}
     if key == "plaster_piece":
@@ -398,6 +408,8 @@ def _support(key, seam_id, mother):
 
 def _links(key, seam_id, m, supp):
     out = []
+    if key in BRUSHED and supp["builds"] != "no":
+        out.append("skin")
     if key in BRUSHED or key == "plaster_piece":
         out.append("cuts")
     if key in BRUSHED and seam_id == "slit":
@@ -409,8 +421,9 @@ def _links(key, seam_id, m, supp):
     return out
 
 
-def advise(m, inputs=None, data=None):
-    """The methods, best first, with everything the screen shows."""
+def advise(m, inputs=None, data=None, original=False):
+    """The methods, best first, with everything the screen shows. original:
+    the person said the model is the original, not a scan of a finished skin."""
     data = data or load_data()
     inp = check_inputs(data, inputs)
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
@@ -431,10 +444,10 @@ def advise(m, inputs=None, data=None):
     methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
     kg = _weights(m, data, inp)
     return {"methods": methods, "inputs": inp, "measures": m, "cast_kg": None if kg is None else round(kg, 2),
-            "size_word": _size_word(m, L), "relief": _is_relief(m, L), "unknown": not_judged(m, inp, data), "sources": data["sources"]}
+            "size_word": _size_word(m, L), "relief": _is_relief(m, L), "unknown": not_judged(m, inp, data, original), "sources": data["sources"]}
 
 
-def not_judged(m, inp, data):
+def not_judged(m, inp, data, original=False):
     """What the mesh can't tell, said plainly."""
     out = []
     if not m["closed"]:
@@ -446,8 +459,9 @@ def not_judged(m, inp, data):
     else:
         out.append("Whether fine detail is real or scan noise.")
     out += ["Parts hidden behind other parts. Overhang is checked for a straight pull.",
-            "How strong, porous or sticky the original's surface is.",
-            "Whether the scan is of the piece or of a skin already on it. Sizes and amounts are for the shape as loaded."]
+            "How strong, porous or sticky the original's surface is."]
+    if not original:
+        out.append("Whether the scan is of the piece or of a skin already on it. Sizes and amounts are for the shape as loaded.")
     if inp["original"] == "unknown":
         out.append("What the original is made of. Test the rubber on a hidden spot before coating it.")
     return out

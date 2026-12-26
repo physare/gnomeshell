@@ -7,6 +7,7 @@ screens to your browser on http://127.0.0.1:8765, and does the geometry
 with Blender. Only your own computer can reach it.
 """
 
+import io
 import json
 import math
 import os
@@ -14,6 +15,7 @@ import queue
 import re
 import subprocess
 import urllib.request
+import zlib
 import shutil
 import sys
 import tempfile
@@ -38,6 +40,7 @@ import split as sp  # noqa: E402
 import pour  # noqa: E402
 import web as gapweb  # noqa: E402
 import seam  # noqa: E402
+import skin  # noqa: E402
 import photoscan  # noqa: E402
 import marker_sheet  # noqa: E402
 import cleanup as scanclean  # noqa: E402
@@ -54,7 +57,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.19.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.20.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -422,6 +425,14 @@ def job_load(stl_bytes, filename, resave=True, prepared=False):
         raise
 
 
+SKIN_FILE = "skin.json"  # what the loaded model is, and the skin planned for an original
+
+
+def _drop_file(path):
+    if os.path.isfile(path):
+        os.remove(path)
+
+
 def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     """Load a scan. A new file starts from the scan as it is; reopening a recent
     scan (prepared=True) brings back how you last sized, turned or trimmed it.
@@ -443,6 +454,9 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     src = os.path.join(folder, "scan.stl")
     prep_stl = os.path.join(folder, "prepared.stl")
     if resave:
+        with open(src, "rb") if os.path.isfile(src) else io.BytesIO() as f:
+            if f.read() != stl_bytes:  # another file by the same name may be the skin this time: ask again
+                _drop_file(os.path.join(folder, SKIN_FILE))
         if os.path.isfile(src):
             shutil.copyfile(src, src + ".last")  # the last good scan, in case this one won't open
         with open(src, "wb") as f:
@@ -470,6 +484,10 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     prep = _read_json(os.path.join(folder, "prep.json"), {}) if use_prep else {}
     if prep.get("spouts"):
         latex["spouts"] = json.dumps(prep["spouts"])
+    try:
+        latex["skin"] = json.dumps(skin.check(_read_json(os.path.join(folder, SKIN_FILE), {})))
+    except RuntimeError:  # the file was changed by hand into something that can't be built
+        latex["skin"] = json.dumps({"model": skin.FINISHED})
     # a scan only millimetres across was saved in other units: bring it up to size
     big = float(max(latex.dimensions))
     grow = _tiny_scale(big)
@@ -572,7 +590,7 @@ def part_label(name):
             "INSERT_POUR": "Silicone insert, poured"}.get(name, name)
 
 
-def _insert_parts(spec, report, folder, bed_mm, latex):
+def _insert_parts(spec, report, folder, bed_mm, latex, skin_mm=0.0):
     """The holder and the cup (the insert's mold) for a silicone insert, saved
     next to the shell, and the silicone itself as it would come out of the cup.
     Returns the holder, its info, and the parts to show: each with its points
@@ -614,7 +632,7 @@ def _insert_parts(spec, report, folder, bed_mm, latex):
         ms._write_stl(os.path.join(PREVIEW_DIR, p["name"] + ".stl"), p["co"], p["tris"])
     ms._remove(cup)
     ms._remove(sil)
-    clear = ins.clearances(spec, box, R, latex)
+    clear = ins.clearances(spec, box, R, latex, skin_mm)
     info = {"holder_mm": out["holder"], "cup_mm": out["insert_cup"], "silicone_l": round(ins.silicone_ml(spec) / 1000, 2),
             "thinnest_mm": clear["thinnest_mm"], "turning_mm": clear["turning_mm"], "lock_room_mm": clear["lock_room_mm"],
             "air_holes": int(holder.get("air_holes", 0)), "lock_channel_gap_mm": report.get("lock_channel_gap_mm"),
@@ -658,11 +676,12 @@ def job_insert_only(spec_in, cuts, settings, frame=None):
              pour_extend_mm=settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"], insert=spec)
     planes = [(Vector(c["point"]), Vector(c["normal"]).normalized(), None) for c in cuts]
     report = {"skipped_channels": 0}
-    ctx = ms._shell_setup(latex, p, planes, [(c["point"], c["normal"], c.get("scope") or []) for c in cuts], frame, report)
+    outer, _ = _outer(latex)
+    ctx = ms._shell_setup(outer, p, planes, [(c["point"], c["normal"], c.get("scope") or []) for c in cuts], frame, report)
     for k in ("holes", "locks"):
         if ctx.get(k):
             ms._remove(ctx[k])
-    if ctx["work"] is not latex:
+    if ctx["work"] is not outer:
         ms._remove(ctx["work"])
     report["box_frame"] = list(ctx["box"])
     report["frame_R"] = [list(r) for r in ctx["R"]]
@@ -670,7 +689,7 @@ def job_insert_only(spec_in, cuts, settings, frame=None):
     for f in ("holder.stl", "holder.3mf", "insert_cup.stl", "insert_cup.3mf"):
         if os.path.isfile(os.path.join(folder, f)):
             os.remove(os.path.join(folder, f))
-    holder, info, _ = _insert_parts(spec, report, folder, settings["bed_mm"], latex)
+    holder, info, _ = _insert_parts(spec, report, folder, settings["bed_mm"], latex, _skin_mm(latex))
     ms._remove(holder)
     progress("Done")
     files = [{"name": f, "size": os.path.getsize(os.path.join(folder, f))}
@@ -693,6 +712,10 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     for o in [o for o in bpy.data.objects if o.name.upper().startswith(ms.CUT_PREFIX)]:
         ms._remove(o)
     cut_list = [(c["point"], c["normal"], c.get("scope") or []) for c in cuts]
+
+    # everything the shell is built round: the scan of a finished skin, or the skin planned over an original
+    outer, spouts = _outer(latex)
+    skin_plan = _skin(latex)
 
     # report progress from inside the build
     steps = {"n": 0}
@@ -730,7 +753,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     try:
         progress("Shaping the shell round the latex, with its strips and cord notches" if contour and not slices_only else "Building the box")
         kw = dict(
-            shell_style="CONTOUR" if contour else "BOX", spouts=_spouts(latex),
+            shell_style="CONTOUR" if contour else "BOX", spouts=spouts,
             contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
             strip_t_mm=float(settings["strip_t_mm"]), notch_gap_mm=float(settings["notch_gap_mm"]),
             foot_mm=float(settings["foot_mm"]), bump_r_mm=float(settings["bump_r_mm"]),
@@ -747,16 +770,16 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             pour_extend_mm=settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"],
             insert=ins.spec_from(insert) if insert and not slices_only else None)
         if slices_only:
-            pieces, report = ms.build_test_slices(latex, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame, **kw)
+            pieces, report = ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame, **kw)
             if not pieces:
                 raise RuntimeError("None of the slices reached the shell. Check the cuts and try again.")
         else:
-            pieces, report = ms.build_shell(latex, auto_cut=False, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame,
+            pieces, report = ms.build_shell(outer, auto_cut=False, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame,
                                             test_slices=False, **kw)
             # test slices are a contour skin round the latex whatever the shell style, as with Test slices only
             if pieces and (piece_specs or kw["test_slice_whole"]):
                 progress("Cutting the test slices")
-                ms.build_test_slices(latex, units="MM", explode_mm=0, cuts=cut_list, pieces=piece_specs, frame=frame,
+                ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=piece_specs, frame=frame,
                                      clear=False, **dict(kw, insert=None))
     finally:
         ms._apply_booleans = real_bool
@@ -805,7 +828,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     paths = ms.export_pieces(folder, units="MM", latex_obj=None, bed_mm=settings["bed_mm"])
     extras, seam_files = [], []
     if kw.get("insert"):
-        holder, insert_info, extras = _insert_parts(kw["insert"], report, folder, settings["bed_mm"], latex)
+        holder, insert_info, extras = _insert_parts(kw["insert"], report, folder, settings["bed_mm"], latex, _skin_mm(latex))
     if seam_cards and not slices_only:
         progress("Making the seam cards")
         got, seam_files = _seam_parts(seam_cards, folder)
@@ -814,7 +837,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     mm = 1.0
     angle = pieces[0].get("box_angle", 0.0) if pieces else 0.0
     if not slices_only:
-        assembly = [("Latex scan",) + ms._mm_mesh(latex, mm, angle)] + \
+        inside = [("Latex scan", latex)] if outer is latex else [("Original", latex), ("Planned skin", outer)]
+        assembly = [(n,) + ms._mm_mesh(o, mm, angle) for n, o in inside] + \
                    [(o.name,) + ms._mm_mesh(o, mm, angle) for o in ms._pieces()]
         ms.write_3mf(os.path.join(folder, "preview_with_latex.3mf"), assembly, settings["bed_mm"])
 
@@ -929,6 +953,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         "seam_cards": len(seam_files),
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "scan_dims": [round(x, 1) for x in latex.dimensions],
+        "skin": skin_plan if outer is not latex else None,
     }
     with open(os.path.join(folder, "info.json"), "w", encoding="utf-8") as f:
         json.dump({k: summary[k] for k in ("name", "folder", "pieces", "box_mm", "built_at", "scan_dims", "slices_only")}, f, indent=2)
@@ -1201,7 +1226,7 @@ def job_send_test(cuts, settings, pieces=None, frame=None):
     if not plan:
         raise RuntimeError("Add a cut first, so GnomeShell knows where the test slice goes.")
     pt, n = Vector(plan["point"]), Vector(plan["normal"]).normalized()
-    if not ms.slice_section_width(latex, pt, n):
+    if not ms.slice_section_width(_outer(latex)[0], pt, n):
         raise RuntimeError("The test slice misses the scan. Drag its pink dot onto the model and try again.")
     # Each test size is the whole scan at a height, the height you'd type under Scan, Size:
     # the scan as it is, and Second size mm taller (grown evenly). That height is cut into the slice.
@@ -1219,7 +1244,7 @@ def job_send_test(cuts, settings, pieces=None, frame=None):
                       test_slice_at=settings["test_slice_at"], bottom_trim_mm=settings["bottom_trim_mm"],
                       test_slice_band=float(settings["test_slice_band"]), test_slice_whole=bool(settings["test_slice_whole"]),
                       pour_extend_mm=settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"],
-                      spouts=_spouts(latex))
+                      spouts=[])
     layer = _layer_for(float(settings["test_slice_mm"]))
     items, labels, unlabelled = [], [], []
     for k, size in enumerate(sizes):
@@ -1228,7 +1253,8 @@ def job_send_test(cuts, settings, pieces=None, frame=None):
         progress(f"Cutting the test slice at {label} mm tall")
         old = ms.scale_about_section(latex, pt, n, size / h0) if k else None
         try:
-            out, _ = ms.build_test_slices(latex, units="MM", explode_mm=0, cuts=cut_list, pieces=[dict(x) for x in (pieces or [])],
+            outer, contour_kw["spouts"] = _outer(latex)  # the same skin, on the original at this size
+            out, _ = ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=[dict(x) for x in (pieces or [])],
                                           frame=frame, **contour_kw)
         finally:
             if old is not None:
@@ -1326,6 +1352,93 @@ def _set_spouts(latex, spouts):
         _write_json(os.path.join(STATE["folder"], "prep.json"), prep)
 
 
+def _skin(latex):
+    """What the loaded model is: a finished skin, or an original with the skin
+    planned for it (see skin.check)."""
+    try:
+        return skin.check(json.loads(latex.get("skin", "{}")))
+    except (TypeError, ValueError, RuntimeError):
+        return {"model": skin.FINISHED}
+
+
+def _set_skin(latex, choice):
+    latex["skin"] = json.dumps(choice)
+    if STATE.get("folder"):
+        path = os.path.join(STATE["folder"], SKIN_FILE)
+        if choice["model"] == skin.ORIGINAL or os.path.isfile(path):
+            _write_json(path, choice)
+
+
+def _skin_mm(latex):
+    """How far the shell's surface sits from the loaded model, mm (0 for a finished skin)."""
+    c = _skin(latex)
+    return skin.grown(c) if c["model"] == skin.ORIGINAL else 0.0
+
+
+def _outer(latex):
+    """The outside of the skin, which the shell and everything about it is
+    worked out from, and the spouts as the shell has to clear them. For a scan
+    of a finished skin that is the scan itself. For an original it is the
+    original with the planned skin on it, made once and kept until the model or
+    the skin changes."""
+    d = _skin_mm(latex)
+    if not d:
+        return latex, _spouts(latex)
+    M = latex.matrix_world
+    f = M.median_scale  # a test slice at a second size grows the model without touching its mesh
+    sps = [dict(x, top=list(M @ Vector(x["top"])), d=float(x["d"]) * f) for x in _spouts(latex)]
+    co, tris = ms._world_tris(latex)
+    key = f"{zlib.crc32(co.tobytes())}|{zlib.crc32(np.asarray(tris).tobytes())}|{d}|{json.dumps(sps)}"
+    had = bpy.data.objects.get(skin.NAME)
+    if had is None or had.get("key") != key:
+        if had is not None:
+            ms._remove(had)
+        if _open_edge_count(latex):
+            raise RuntimeError("The model has holes in its surface, so the skin can't be worked out. Press Repair mesh on the Scan tab.")
+        progress("Working out the skin")
+        had, info = skin.make(latex, d, sps)
+        had["key"] = key
+        STATE["skin_made"] = {"key": key, "hollows": [(tuple(m), v) for m, v in info["hollows"]]}
+    return had, skin.grow_spouts(sps, d)
+
+
+def _outer_or_scan(latex):
+    """_outer for a look at the model: a mesh too broken for a skin yet is
+    shown and scored as it is (a build says what's wrong instead)."""
+    try:
+        return _outer(latex)
+    except RuntimeError:
+        return latex, _spouts(latex)
+
+
+def _skin_info(latex):
+    """The skin for the screen: the choice, its surface to look at, how big it
+    is, and where it closes a gap."""
+    c = _skin(latex)
+    data = _advisor_data()
+    size = max(latex.dimensions)
+    out = dict(c, materials=advisor.skins(size, data), clearance_default=skin.CLEARANCE_MM)
+    if c["model"] != skin.ORIGINAL:
+        given = ((_read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}).get("given") or {}).get("methods") or []
+        out["suggest"] = next((m.get("id") for m in given if m.get("id") in advisor.BRUSHED), advisor.BRUSHED[0])
+        return out
+    try:
+        obj, _ = _outer(latex)
+    except RuntimeError as e:
+        return dict(out, error=str(e))
+    made = STATE["skin_made"]
+    co, tris = ms._world_tris(obj)
+    if "bridges" not in made:
+        made["bridges"], over = skin.find_bridges(latex, obj, skin.grown(c), made["hollows"])
+        ms._write_stl(os.path.join(PREVIEW_DIR, "SKIN.stl"), co, tris)
+        ms._write_stl(os.path.join(PREVIEW_DIR, "BRIDGE.stl"), co, np.asarray(tris)[over])
+        made["over"] = int(over.sum())
+        STATE["skin_rev"] = STATE.get("skin_rev", 0) + 1
+    return dict(out, url=f"/api/preview/SKIN.stl?rev={STATE['skin_rev']}", bridges=made["bridges"],
+                bridge_url=f"/api/preview/BRIDGE.stl?rev={STATE['skin_rev']}" if made["over"] else None,
+                dims=[round(float(x), 1) for x in np.ptp(co, axis=0)])
+
+
 def _apply_matrix(latex, mat):
     latex.data.transform(mat)
     latex.data.update()
@@ -1371,6 +1484,7 @@ def _scan_info(latex):
         "size": [round(float(x), 3) for x in latex.dimensions],
         "loaded_dims": (_read_json(os.path.join(STATE["folder"], "prep.json"), {}) or {}).get("loaded_dims"),
         "stl_url": f"/api/preview/LATEX.stl?rev={STATE['latex_rev']}",
+        "skin": _skin_info(latex),
     }
 
 
@@ -1486,10 +1600,10 @@ SCAN_STEPS = 15  # how many scan changes Ctrl+Z can take back
 
 
 def _scan_snap(latex):
-    """The scan's mesh and spouts as plain arrays, so a later Ctrl+Z can put
+    """The scan's mesh, spouts and planned skin as plain data, so a later Ctrl+Z can put
     them back (Blender's own data is wiped when a scan is reloaded)."""
     co, tris = ms._world_tris(latex)
-    return (co.copy(), tris.copy(), latex.get("spouts", "[]"))
+    return (co.copy(), tris.copy(), latex.get("spouts", "[]"), _skin(latex))
 
 
 def _scan_hist(op):
@@ -1505,7 +1619,7 @@ def _scan_hist(op):
 
 def _scan_put(latex, snap):
     """Put a snapshot from _scan_snap back on the scan. Returns (co, tris)."""
-    co, tris, spouts = snap
+    co, tris, spouts, plan = snap
     me = bpy.data.meshes.new("LATEX")
     me.from_pydata(co.tolist(), [], tris.tolist())
     me.update()
@@ -1518,6 +1632,8 @@ def _scan_put(latex, snap):
         _set_spouts(latex, json.loads(spouts or "[]"))
     except (TypeError, ValueError):
         _set_spouts(latex, [])
+    if plan != _skin(latex):
+        _set_skin(latex, plan)
     return co, tris
 
 
@@ -1532,6 +1648,15 @@ def job_prep(op, value=None):
         return _scan_hist(op)
     latex = _latex()
     snap = _scan_snap(latex)
+    if op == "skin":  # what the model is: the mesh itself stays as it is
+        _set_skin(latex, skin.check(value))
+        try:
+            info = _skin_info(latex)
+        except Exception:
+            _set_skin(latex, snap[3])
+            raise
+        _scan_push(snap)
+        return {"skin": info}
     if op == "rotate":
         axis, deg = value["axis"], float(value["deg"])
         co, _ = ms._world_tris(latex)
@@ -1717,14 +1842,14 @@ def layouts_op(data):
 def job_suggest(max_tilt):
     latex = _latex()
     progress("Finding the best cut")
-    res = ms.suggest_cut(latex, max_tilt_deg=float(max_tilt), verbose=False)
+    res = ms.suggest_cut(_outer_or_scan(latex)[0], max_tilt_deg=float(max_tilt), verbose=False)
     return {"point": list(res["point"]), "normal": list(res["normal"]), "overhang_pct": round(res["overhang_pct"], 2)}
 
 
 def job_autosplit(pieces, next_id, frame, settings):
     latex = _latex()
     progress("Looking for more cuts")
-    return ms.suggest_more_cuts(latex, pieces, next_id, max_pieces=int(settings.get("auto_max_pieces", 6)),
+    return ms.suggest_more_cuts(_outer_or_scan(latex)[0], pieces, next_id, max_pieces=int(settings.get("auto_max_pieces", 6)),
                                 draft_deg=float(settings.get("draft_deg", 2.0)), frame=frame)
 
 
@@ -1971,7 +2096,7 @@ def job_advise(inputs=None, peek=False):
         return {"methods": []}
     inp = advisor.check_inputs(data, inputs or kept.get("inputs"))
     m = kept["measures"] if same else measure.measure(latex, s, lim, progress)
-    out = advisor.advise(m, inp, data)
+    out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL)
     if not peek:
         _write_json(path, {"key": key, "measures": m, "inputs": inp, "given": moldlog.snapshot(out, data)})
     try:
@@ -2144,8 +2269,8 @@ def job_cut_check(cuts):
     """Before a build: the cuts that only just touch a bit of the scan (a flat
     bit or the tip of a bump), which can leave a piece that isn't closed, and
     how far to move each one to be clear of it."""
-    latex = _latex()
-    co, tris = ms._world_tris(latex)
+    outer, spouts = _outer_or_scan(_latex())
+    co, tris = ms._world_tris(outer)
     tris = np.asarray(tris)
     risky = {}
     for c in cuts or []:
@@ -2155,7 +2280,7 @@ def job_cut_check(cuts):
         got = sp.graze_check(co, tris, c["point"], c["normal"], c.get("scope") or [])
         if got:
             risky[key] = dict(got, id=key, normal=[float(x) for x in c["normal"]])
-    return {"risky": list(risky.values()), "spouts": pour.cut_through_spouts(cuts, _spouts(latex))}
+    return {"risky": list(risky.values()), "spouts": pour.cut_through_spouts(cuts, spouts)}
 
 
 SPLIT_PARTS = "split parts"  # the last Split and save parts, kept for Send parts to printers
@@ -2249,7 +2374,7 @@ def _part_plates(folder, name, items, vol):
 
 
 def job_pour(extend_mm, flare_deg):
-    latex = _latex()
+    latex, _ = _outer_or_scan(_latex())  # the collar carries on from the outside of the skin
     path = os.path.join(PREVIEW_DIR, "POUR.stl")
     if float(extend_mm) <= 0:
         return {"url": None}
@@ -2308,13 +2433,13 @@ def job_snapshot(path):
     latex = _latex()
     co, tris = ms._world_tris(latex)
     ms._write_stl(path, co, tris)
-    return _spouts(latex)
+    return _spouts(latex), _skin(latex)
 
 
 def build_enqueue(args, snap):
     """Queue a build of the scan open now. A build of the same scan that hasn't
     started yet is brought up to date instead of queued twice. snap(path) saves
-    the scan as it is now and gives back its spouts."""
+    the scan as it is now and gives back its spouts and planned skin."""
     name, folder = STATE.get("name"), STATE.get("folder")
     if not STATE.get("latex") or not folder:
         raise RuntimeError("Load a scan first.")
@@ -2329,13 +2454,13 @@ def build_enqueue(args, snap):
         bid = same["id"] if same else BUILDS["next"]
         pdir = os.path.join(PREVIEW_DIR, f"build-{bid}")
         os.makedirs(pdir, exist_ok=True)
-        spouts = snap(os.path.join(pdir, "scan.stl"))
+        spouts, plan = snap(os.path.join(pdir, "scan.stl"))
         if same:
-            same.update(args=args, spouts=spouts, slices_only=bool(args.get("slices_only") or send), queued_at=time.time())
+            same.update(args=args, spouts=spouts, skin=plan, slices_only=bool(args.get("slices_only") or send), queued_at=time.time())
             j = same
         else:
             j = {"id": bid, "name": name, "folder": folder, "state": "queued", "progress": "Waiting its turn",
-                 "args": args, "spouts": spouts, "slices_only": bool(args.get("slices_only") or send), "send": send, "queued_at": time.time(),
+                 "args": args, "spouts": spouts, "skin": plan, "slices_only": bool(args.get("slices_only") or send), "send": send, "queued_at": time.time(),
                  "started_at": None, "error": None, "result": None, "proc": None}
             BUILDS["next"] += 1
             BUILDS["jobs"].append(j)
@@ -2382,7 +2507,7 @@ def _run_build(j):
     if isinstance(args.get("settings"), dict):  # the worker reads the GnomeWork token from settings.json, not a temp file
         args["settings"] = {k: v for k, v in args["settings"].items() if k != "gnomework_token"}
     _write_json(job_path, {"name": j["name"], "preview_dir": pdir, "url_dir": f"build-{j['id']}", "args": args,
-                           "scan": os.path.join(pdir, "scan.stl"), "spouts": j.get("spouts") or []})
+                           "scan": os.path.join(pdir, "scan.stl"), "spouts": j.get("spouts") or [], "skin": j.get("skin") or {}})
     flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
     proc = subprocess.Popen(_worker_cmd(job_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, creationflags=flags, text=True, encoding="utf-8", errors="replace")
@@ -2448,6 +2573,7 @@ def worker_main(job_path):
         STATE.update(latex=latex.name, name=job["name"], folder=os.path.join(OUT_ROOT, job["name"]))
         if job.get("spouts"):
             latex["spouts"] = json.dumps(job["spouts"])
+        latex["skin"] = json.dumps(job.get("skin") or {})
         if a.get("send") == "shell":
             res = job_send_shell(a["settings"])
         elif a.get("send") == "parts":

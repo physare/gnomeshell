@@ -60,6 +60,7 @@
       <summary><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Show<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
       <div class="show-list">
       <label for="tOver"><input id="tOver" type="checkbox" checked> Overhangs in red<kbd>X</kbd></label>
+      <label for="tSkin" id="tSkinRow" hidden><input id="tSkin" type="checkbox" checked> Planned skin</label>
       <label for="tPlanes"><input id="tPlanes" type="checkbox" checked> Cut planes</label>
       <label for="tPieces"><input id="tPieces" type="checkbox" checked> Piece colors</label>
       <label for="tPour"><input id="tPour" type="checkbox" checked> Pour collar</label>
@@ -246,6 +247,25 @@
               <div class="btn-grid">
                 <button type="button" class="btn" id="sizeApply" disabled>Apply size</button>
                 <button type="button" class="btn" id="sizeCancel" disabled>Cancel</button>
+              </div>
+            </div>
+          </details>
+          <details class="group pnl" data-in="scan" data-pnl="skin">
+            <summary><span>Loaded model</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Finished skin: a scan of the rubber skin itself, so the shell is carved to it. Original: the piece the skin will be brushed over. The skin is added in the view (blue) and the shell, its cuts, the overhang, the test slices and the printer fit all use the outside of it. Concrete, air vents, the insert, seam cards and gap webs stay on the original. The base stays open and level, and so does the end of a spout. A seam card's flap isn't part of the skin shown.">?</span><span class="sum-meta mono" id="skinSum"></span></summary>
+            <div class="group-body">
+              <div class="pills" role="group" aria-label="What the loaded model is" id="skinModel">
+                <button type="button" data-model="finished" aria-pressed="true">Finished skin</button>
+                <button type="button" data-model="original" aria-pressed="false">Original</button>
+              </div>
+              <div id="skinBody" class="skin-body" hidden>
+                <div class="row-label">Skin to brush on</div>
+                <div class="pills" role="group" aria-label="Skin material" id="skinMat"></div>
+                <div class="fields">
+                  <label for="skin_t_mm">Skin thickness (mm)<input id="skin_t_mm" type="number" step="0.1" min="0.5" max="30"></label>
+                  <label for="skin_c_mm">Extra clearance (mm)<span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A skin brushed by hand varies in thickness. This is extra room in the shell for the thick spots. The 0.5 mm it starts at is our judgment, not a measured value: use more for a first skin or a rough brush. Too much lets the skin sag away from the shell. The test slices are the check on the fit.">?</span><input id="skin_c_mm" type="number" step="0.1" min="0" max="10"></label>
+                </div>
+                <dl class="kv"><dt>Shell to original</dt><dd id="skinTotal"></dd></dl>
+                <div id="skinGaps" class="small skin-gaps"></div>
               </div>
             </div>
           </details>
