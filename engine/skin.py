@@ -114,13 +114,14 @@ def _drop_hollows(obj):
     return out
 
 
-def make(original, d, spouts=(), name=NAME):
+def make(original, d, spouts=(), name=NAME, grid=None):
     """The outside of the skin: the original grown by d mm, open and level at
-    the base and at the end of every spout. Returns (object, info)."""
+    the base and at the end of every spout. Returns (object, info). grid: a
+    coarser one than usual, for something only looked at."""
     co, tris = ms._world_tris(original)
     tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
     span, z0 = float(np.ptp(co, axis=0).max()), float(co[:, 2].min())
-    grid = grid_size(span, d)
+    grid = max(grid or 0.0, grid_size(span, d))
     obj = ms._offset_solid(original, d, grid, name, merge=0.02)
     hollows = _drop_hollows(obj)
     _snap(obj, tree, d, grid)
