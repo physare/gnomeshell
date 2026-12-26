@@ -86,6 +86,12 @@ UPDATES
   version. If there is one, a card at the bottom says what's new: Update
   downloads it, puts it in this folder and restarts GnomeShell (your scans
   and settings are kept); Ignore skips that version until the next one.
+  You can press Update while something is running. It downloads straight
+  away, and installs and restarts once the job on screen, queued builds and
+  phone scans are done, and any mold result you're typing is saved or
+  canceled. Keep working meanwhile; the window reloads by itself.
+  If another program is using GnomeShell's port, GnomeShell uses the next
+  free one.
 
 USE
   1. Drop a latex scan onto the window (or pick a recent one). Later, File
