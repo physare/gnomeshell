@@ -153,7 +153,7 @@ class _Sheet:
 
     def facts(self):
         m, x, c = self.m, self.x, self.c
-        out = [self.row("Size", " × ".join(f"{v:g}" for v in m["dims"]) + " mm"), self.row("Method", x["name"]),
+        out = [self.row("Size", " × ".join(f"{v:g}" for v in m["dims"]) + " mm", dims=[float(v) for v in m["dims"]]), self.row("Method", x["name"]),
                self.row("Seam plan", "Two-piece skin, printed flange" if self.two() else x["seam"]["name"])]
         if self.mother:
             cuts = c.get("pieces")
