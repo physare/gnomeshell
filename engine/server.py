@@ -629,9 +629,7 @@ def _insert_parts(spec, report, folder, bed_mm, latex, skin_mm=0.0, outer=None):
     A_h = _m4(t=(0, 0, -loc[:, 2].min())) @ np.linalg.inv(F)
     parts.append({"name": "HOLDER", "co": co_w, "tris": tris, "A": A_h, "pull": [0, 0, -1], "kind": "holder"})
     # the cup stands beside the shell, on the same face; it prints as made
-    x0, y0, z0, x1, y1, z1 = box
-    half = max(spec["w"], spec["d"]) / 2 + spec["hub_lip"] + spec["cup_fit"] + spec["collar_w"]
-    Wc = F @ _m4(t=(x1 + 30 + half, (y0 + y1) / 2, z0))
+    Wc = F @ np.array(ins.cup_place(spec, box))
     co_c, tris_c = ins.mesh_local(cup)
     parts.append({"name": "CUP", "co": _xf(Wc, co_c), "tris": tris_c, "A": np.linalg.inv(Wc), "pull": [0, 0, 0], "kind": "cup"})
     # the silicone: hanging on the holder, and still in the cup as poured
@@ -936,6 +934,27 @@ def job_insert_only(spec_in, cuts, settings, frame=None, two=None):
             "holder_url": f"/api/preview/HOLDER.stl?t={int(time.time())}"}
 
 
+def _shell_kw(settings, spouts, two, insert):
+    """The settings as build_shell takes them. A build and the preview of its pieces both use this."""
+    return dict(
+        shell_style="CONTOUR" if str(settings.get("shell_style", "BOX")).upper() == "CONTOUR" else "BOX", spouts=spouts,
+        contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
+        strip_t_mm=float(settings["strip_t_mm"]), notch_gap_mm=float(settings["notch_gap_mm"]),
+        foot_mm=float(settings["foot_mm"]), bump_r_mm=float(settings["bump_r_mm"]),
+        stand_h_mm=float(settings.get("stand_h_mm", ms.DEFAULTS["stand_h_mm"])),
+        stand_wall_mm=float(settings.get("stand_wall_mm", ms.DEFAULTS["stand_wall_mm"])),
+        stand_lift_mm=float(settings.get("stand_lift_mm", ms.DEFAULTS["stand_lift_mm"])),
+        wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"],
+        holes_per_corner=int(settings["holes_per_corner"]), hole_edge_mm=settings["hole_edge_mm"],
+        channel_pairs=bool(settings.get("channel_pairs")), pair_gap_mm=float(settings.get("pair_gap_mm", 10)),
+        test_slice_mm=settings["test_slice_mm"], test_slice_style=settings["test_slice_style"],
+        test_slice_at=settings["test_slice_at"], bottom_trim_mm=settings["bottom_trim_mm"],
+        test_slice_band=float(settings.get("test_slice_band", 3.0)),
+        test_slice_whole=bool(settings.get("test_slice_whole", True)),
+        pour_extend_mm=0.0 if two else settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"],
+        insert=ins.spec_from(insert) if insert else None)
+
+
 def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=None, seam_cards=None, two_piece=None):
     """Build the shell and its test slices, or with slices_only, just the slices."""
     piece_specs = [dict(x) for x in (pieces or [])]
@@ -997,23 +1016,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     t0 = time.time()
     try:
         progress("Shaping the shell round the latex, with its strips and cord notches" if contour and not slices_only else "Building the box")
-        kw = dict(
-            shell_style="CONTOUR" if contour else "BOX", spouts=spouts,
-            contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
-            strip_t_mm=float(settings["strip_t_mm"]), notch_gap_mm=float(settings["notch_gap_mm"]),
-            foot_mm=float(settings["foot_mm"]), bump_r_mm=float(settings["bump_r_mm"]),
-            stand_h_mm=float(settings.get("stand_h_mm", ms.DEFAULTS["stand_h_mm"])),
-            stand_wall_mm=float(settings.get("stand_wall_mm", ms.DEFAULTS["stand_wall_mm"])),
-            stand_lift_mm=float(settings.get("stand_lift_mm", ms.DEFAULTS["stand_lift_mm"])),
-            wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"],
-            holes_per_corner=int(settings["holes_per_corner"]), hole_edge_mm=settings["hole_edge_mm"],
-            channel_pairs=bool(settings.get("channel_pairs")), pair_gap_mm=float(settings.get("pair_gap_mm", 10)),
-            test_slice_mm=settings["test_slice_mm"], test_slice_style=settings["test_slice_style"],
-            test_slice_at=settings["test_slice_at"], bottom_trim_mm=settings["bottom_trim_mm"],
-            test_slice_band=float(settings.get("test_slice_band", 3.0)),
-            test_slice_whole=bool(settings.get("test_slice_whole", True)),
-            pour_extend_mm=0.0 if two else settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"],
-            insert=ins.spec_from(insert) if insert and not slices_only else None)
+        kw = _shell_kw(settings, spouts, bool(two), None if slices_only else insert)
         if slices_only:
             pieces, report = ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame, **kw)
             if not pieces:
