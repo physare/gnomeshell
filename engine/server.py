@@ -57,7 +57,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.20.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.20.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -661,19 +661,13 @@ def _seam_parts(cards, folder):
     return parts, files
 
 
-def job_insert_only(spec_in, cuts, settings, frame=None):
-    """Just the holder and the cup, without building the shell."""
-    latex = _latex()
-    check_settings(settings)
-    spec = ins.spec_from(spec_in)
-    ins.check(spec)
-    t0 = time.time()
-    progress("Measuring the box")
+def _measure_box(latex, cuts, settings, frame=None, insert=None):
+    """The box and its channels as the build will make them, without building."""
     p = dict(ms.DEFAULTS)
     p.update(wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"], holes_per_corner=int(settings["holes_per_corner"]),
              hole_edge_mm=settings["hole_edge_mm"], channel_pairs=bool(settings.get("channel_pairs")),
              pair_gap_mm=float(settings.get("pair_gap_mm", 10)), bottom_trim_mm=settings["bottom_trim_mm"],
-             pour_extend_mm=settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"], insert=spec)
+             pour_extend_mm=settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"], insert=insert)
     planes = [(Vector(c["point"]), Vector(c["normal"]).normalized(), None) for c in cuts]
     report = {"skipped_channels": 0}
     outer, _ = _outer(latex)
@@ -685,6 +679,27 @@ def job_insert_only(spec_in, cuts, settings, frame=None):
         ms._remove(ctx["work"])
     report["box_frame"] = list(ctx["box"])
     report["frame_R"] = [list(r) for r in ctx["R"]]
+    return report
+
+
+def job_box(cuts, settings, frame=None):
+    """How much bigger the box gets so its bungee channels stay clear of the
+    latex, for the view, the printer fit and the insert before a build. tight:
+    a corner lacks the room, so moving a cut can change the answer."""
+    check_settings(settings)
+    report = _measure_box(_latex(), cuts, settings, frame)
+    return {"grown_mm": report.get("box_grown_mm", 0), "tight": bool(report.get("corners_tight"))}
+
+
+def job_insert_only(spec_in, cuts, settings, frame=None):
+    """Just the holder and the cup, without building the shell."""
+    latex = _latex()
+    check_settings(settings)
+    spec = ins.spec_from(spec_in)
+    ins.check(spec)
+    t0 = time.time()
+    progress("Measuring the box")
+    report = _measure_box(latex, cuts, settings, frame, spec)
     folder = STATE["folder"]
     for f in ("holder.stl", "holder.3mf", "insert_cup.stl", "insert_cup.3mf"):
         if os.path.isfile(os.path.join(folder, f)):
@@ -935,6 +950,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         "name": STATE["name"], "folder": folder, "seconds": seconds,
         "pieces": len(pieces), "channels": report.get("channels", 0),
         "skipped_channels": report.get("skipped_channels", 0),
+        "moved_channels": report.get("moved_channels", 0), "channel_moved_mm": report.get("channel_moved_mm", 0),
+        "box_grown_mm": report.get("box_grown_mm", 0),
         "loose_bits_removed": report.get("loose_bits_removed", 0),
         "bits_joined": report.get("bits_joined", 0), "bits_own_piece": report.get("bits_own_piece", 0),
         "shell_style": "CONTOUR" if contour else "BOX",
@@ -2872,6 +2889,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"path": path})
             if p == "/api/pour":
                 return self._send(200, self._busy(job_pour, data.get("extend", 0), data.get("flare", 0)))
+            if p == "/api/box":
+                settings = load_settings()
+                settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})
+                # asked for in the background, so it waits its turn instead of turning away what the person presses next
+                return self._send(200, run_job(job_box, data.get("cuts") or [], settings, data.get("frame")))
             if p == "/api/build":
                 settings = load_settings()
                 settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})

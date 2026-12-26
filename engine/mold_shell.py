@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 20, 0),
+    "version": (0, 20, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -91,6 +91,8 @@ DEFAULTS = dict(
 CUT_PREFIX = "CUT"
 PIECE_PREFIX = "SHELL_"
 COLLECTION = "Mold Shell"
+CHANNEL_EDGE_MIN_MM = 3.0  # judgment: a channel moved out keeps at least this much plastic to the box's corner edge.
+# The cord pulls toward the cavity, so that is the side that keeps the full wall.
 
 
 # ----------------------------------------------------------------- helpers
@@ -1853,6 +1855,69 @@ def _add_bumps(pieces, bumps, r, clear, mm):
     return used
 
 
+def _channel_room(u, v, D, floor):
+    """How far in from the box's corner edge a channel's middle can sit and
+    still be D from the cavity along its whole length. u, v: the ends of the
+    cavity's edges, n x 2, as seen looking along the channel: u in from the
+    corner edge, v up from the channel's middle. floor: the shell's open face,
+    on v; what's below it isn't in the shell. inf when nothing is near.
+
+    Seen that way the channel is a dot, and the cavity comes closest at the
+    edge of its outline, so checking the edges covers every point. Beyond the
+    channel's ends the box's own wall already keeps the distance."""
+    lo = max(-D, floor)
+    flip = v[:, 0] > v[:, 1]
+    u, v = np.where(flip[:, None], u[:, ::-1], u), np.where(flip[:, None], v[:, ::-1], v)
+    near = (v[:, 1] > lo) & (v[:, 0] < D)
+    if lo >= D or not near.any():
+        return math.inf
+    (u0, u1), (v0, v1) = u[near].T, v[near].T
+    dv = v1 - v0
+    m = np.divide(u1 - u0, dv, out=np.zeros_like(dv), where=dv > 1e-12)
+    a, b = np.maximum(v0, lo), np.minimum(v1, D)
+    at = lambda w: u0 + m * (w - v0) - np.sqrt(np.maximum(D * D - w * w, 0.0))
+    touch = np.clip(-m * D / np.sqrt(1 + m * m), a, b)  # where a circle D round the channel first meets the edge
+    level = np.minimum(u0, u1) - np.sqrt(np.maximum(D * D - v0 * v0, 0.0))
+    return float(np.where(dv > 1e-12, np.minimum(np.minimum(at(a), at(b)), at(touch)), level).min())
+
+
+def _place_channels(local, tris, box, zs, r, edge, wall, mm, skip):
+    """Where each bungee channel goes: [(sx, sy, z, a)], a being how far its
+    middle sits in from the box's corner edge; how far every side of the box
+    has to move out for them; and whether any corner lacks the room, a cut
+    through the channel there or not. A channel sits where the settings put it
+    unless that leaves less than the wall to the cavity somewhere along it;
+    then it moves out, toward the corner. When the corner has no room for that
+    (a model that fills its box right into the corners), the box grows by what
+    is missing: a smaller hole wouldn't take the cord, and leaving the channels
+    out would leave nothing to strap the shell with. All four sides grow
+    alike, so the middle of the box, which the insert's holder turns about,
+    stays put. skip(sx, sy, z, a, grow) says a cut runs through a channel; one
+    of those isn't made, so it doesn't move anything."""
+    x0, y0, z0, x1, y1, z1 = box
+    want, least, D = edge + r, min(edge, CHANNEL_EDGE_MIN_MM * mm) + r, r + wall
+    rooms, grow, tight = {}, 0.0, False
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            u = ((x1 - local[:, 0] if sx > 0 else local[:, 0] - x0) + (y1 - local[:, 1] if sy > 0 else local[:, 1] - y0)) / math.sqrt(2)
+            t = tris[u[tris].min(axis=1) < want + D]  # the rest is too far in to matter
+            e = np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+            for z in zs:
+                room = _channel_room(u[e], local[e, 2] - z, D, z0 - z) if len(e) else math.inf
+                rooms[sx, sy, z] = room
+                tight |= room < least
+                if room < least and not skip(sx, sy, z, least, (least - room) / math.sqrt(2)):
+                    grow = max(grow, (least - room) / math.sqrt(2))
+    if grow:
+        grow = math.ceil(grow / mm * 10 - 1e-6) / 10 * mm
+    out = []
+    for (sx, sy, z), room in rooms.items():
+        room += grow * math.sqrt(2)
+        a = want if room > want - 0.01 * mm else max(room, least)
+        out.append((sx, sy, z, a))
+    return out, grow, tight
+
+
 def _shell_setup(latex_obj, p, planes, cuts, frame, report):
     """The box, its axes and the bungee channels, before anything is carved.
     build_shell and build_test_slices both start here, so a slice printed on
@@ -1884,51 +1949,69 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
     frame4 = R.to_4x4()
 
     # --- 45 degree bungee channels at the 4 vertical corners
-    c = math.sqrt(2) * (edge + r)      # centreline offset along each face from the corner edge
-    extra = 3 * r
-    length = c * math.sqrt(2) + 2 * extra
     n_h = int(p["holes_per_corner"])
     zs = [z0 + (z1 - z0) * (i + 0.5) / n_h for i in range(n_h)]
     if p.get("channel_pairs"):
         g = p.get("pair_gap_mm", 10.0) * mm / 2
         zs = [z + s for z in zs for s in (-g, g)]
-    bm = bmesh.new()
-    hole_count = 0
     world_planes = [(Vector(pt), Vector(nn)) for pt, nn, _ in planes]
     scopes = [[(Vector(sp), Vector(sn).normalized()) for sp, sn in (c[2] or [])] for c in cuts] if cuts is not None \
         else [[] for _ in planes]
     contour = str(p.get("shell_style", "BOX")).upper() == "CONTOUR"
-    for cx, sx in (() if contour else ((x0, -1), (x1, 1))):
-        for cy, sy in ((y0, -1), (y1, 1)):
-            for z in zs:
-                centre_l = Vector((cx - sx * c / 2, cy - sy * c / 2, z))
-                dir_l = Vector((sx, -sy, 0)).normalized()
-                centre_w = R @ centre_l
-                dir_w = R @ dir_l
-                # skip a channel that a cut would slice through
-                half = length / 2
-                clash = False
-                for (pt, nn), scope in zip(world_planes, scopes):
-                    da = (centre_w - dir_w * half - pt).dot(nn)
-                    db = (centre_w + dir_w * half - pt).dot(nn)
-                    if da * db < 0 or min(abs(da), abs(db), abs((centre_w - pt).dot(nn))) < r + mm:
-                        # a cut that only splits one piece matters only inside that piece
-                        x = centre_w - dir_w * half + dir_w * (2 * half) * (da / (da - db)) if da * db < 0 else centre_w
-                        if all((x - sp).dot(sn) >= -(r + mm) for sp, sn in scope):
-                            clash = True
-                if clash:
-                    report["skipped_channels"] += 1
-                    continue
-                _cylinder(bm, centre_l, dir_l, r, length)
-                hole_count += 1
+
+    def channel(sx, sy, z, a, grow=0.0):
+        """Middle, direction and length of a channel whose middle is a from the corner edge."""
+        c = math.sqrt(2) * a           # centreline offset along each face from the corner edge
+        cx, cy = x1 + grow if sx > 0 else x0 - grow, y1 + grow if sy > 0 else y0 - grow
+        return Vector((cx - sx * c / 2, cy - sy * c / 2, z)), Vector((sx, -sy, 0)).normalized(), c * math.sqrt(2) + 6 * r
+
+    def cut_through(*at):
+        """Would a cut slice through this channel?"""
+        centre_l, dir_l, length = channel(*at)
+        centre_w, dir_w, half = R @ centre_l, R @ dir_l, length / 2
+        for (pt, nn), scope in zip(world_planes, scopes):
+            da = (centre_w - dir_w * half - pt).dot(nn)
+            db = (centre_w + dir_w * half - pt).dot(nn)
+            if da * db < 0 or min(abs(da), abs(db), abs((centre_w - pt).dot(nn))) < r + mm:
+                # a cut that only splits one piece matters only inside that piece
+                x = centre_w - dir_w * half + dir_w * (2 * half) * (da / (da - db)) if da * db < 0 else centre_w
+                if all((x - sp).dot(sn) >= -(r + mm) for sp, sn in scope):
+                    return True
+        return False
+
+    placed, grow, tight = ([], 0.0, False) if contour or not zs else \
+        _place_channels(local, np.asarray(tris), (x0, y0, z0, x1, y1, z1), zs, r, edge, wall, mm, cut_through)
+    x0, y0, x1, y1 = x0 - grow, y0 - grow, x1 + grow, y1 + grow
+    report["corners_tight"] = tight
+    if grow:
+        report["box_grown_mm"] = round(grow / mm, 1)  # every side
+    bm = bmesh.new()
+    hole_count, moved, rims = 0, [], []
+    for sx, sy, z, a in placed:
+        if cut_through(sx, sy, z, a):
+            report["skipped_channels"] += 1
+            continue
+        centre_l, dir_l, length = channel(sx, sy, z, a)
+        _cylinder(bm, centre_l, dir_l, r, length)
+        hole_count += 1
+        if a < edge + r:
+            moved.append(edge + r - a)
+        # points all round the channel, every 2 mm or so along the part inside the box
+        side = dir_l.cross(Vector((0, 0, 1)))
+        n = max(2, int(2 * a / (2 * mm)))
+        rims += [centre_l + dir_l * (a * (2 * i / n - 1)) + (side * math.cos(w) + Vector((0, 0, math.sin(w)))) * r
+                 for i in range(n + 1) for w in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
     holes = _new_obj("ms_tmp_holes", bm, matrix=frame4) if hole_count else None
     report["channels"] = hole_count
+    if moved:
+        report["moved_channels"] = len(moved)
+        report["channel_moved_mm"] = round(max(moved) / mm, 1)
+        report["channel_edge_mm"] = round((edge - max(moved)) / mm, 1)
 
-    # clearance check: channels vs latex
+    # clearance check: the whole length of every channel, against the cavity
     if holes is not None:
-        bvh = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
-        hmw = holes.matrix_world
-        worst = min(bvh.find_nearest(hmw @ v.co)[3] for v in holes.data.vertices)
+        bvh = BVHTree.FromPolygons(co.tolist(), tris.tolist())
+        worst = min(bvh.find_nearest(R @ q)[3] for q in rims)
         report["channel_clearance_mm"] = round(worst / mm, 2)
     report["box_mm"] = [round(float(v) / mm, 1) for v in (x1 - x0, y1 - y0, z1 - z0)]
     outer, bumps = None, []

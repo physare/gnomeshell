@@ -440,6 +440,11 @@ USE
          Anything you change is saved as your default for every scan. Each
          one has a range, and a number outside it is refused with a note.
          "Reset to the defaults" puts them back.
+       - A bungee channel always keeps the full Wall to the latex along
+         its whole length. Where the latex comes close to a corner of the
+         box, the channel moves out toward the corner edge. If there's no
+         room for that, as on a square plinth, the box gets bigger on
+         every side; the note above Build shell says by how much.
        - Shell style (Settings tab, Shell): Box is the solid box with
          bungee channels. Contour Shell makes a shell that follows the
          latex instead, Thickness thick (4 mm by default), with a raised
