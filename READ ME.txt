@@ -74,7 +74,7 @@ PHONE SCANS (the GnomeShell Scan app)
   programs that do the work (COLMAP and OpenMVS, about 150 MB, kept in
   %LOCALAPPDATA%\GnomeShell\photoscan-tools).
 
-  Tips: shiny, see-through or plain single-colour objects scan badly (dull
+  Tips: shiny, see-through or plain single-color objects scan badly (dull
   them with a light dusting of talc or dry shampoo). Don't move the object
   or the sheet during a scan. Fill the picture with the object and sheet.
 
@@ -374,7 +374,7 @@ USE
          (or a scale %), then press Apply or Enter. With Keep proportions on,
          one number sets the other two; turn it off to set each one. The
          cuts move with the scan. The usual way to get the fit right: press
-         Test slices only, print them, see how they fit on the latex, nudge
+         Build test slices, print them, see how they fit on the latex, nudge
          the size, cut them again. The size you set is kept for that scan, and
          Reset scan goes back to the scan as it was loaded.
          You can also size it by dragging: on the Scan tab the latex has a
@@ -397,7 +397,7 @@ USE
          saves the model as it is now as "<name> - model.stl" in
          the scan's folder and opens that folder; Show saved model in folder
          opens it again later. Reset scan takes the base off again.
-       - Fit your printer (Scan tab): pick your printer on the Settings tab
+       - Printer fit (Scan tab): pick your printer on the Settings tab
          (Bambu A2L, H2S, H2D, X1/P1/P2S/A1, A1 mini, Prusa, Creality,
          Elegoo, or Custom with width, depth and height). Its space shows as
          a box round the model, red when the model is too big. Suggest cuts
@@ -454,14 +454,14 @@ USE
          out of the mold. Pick Concrete, Plaster, Resin or Wax. Only what is
          cast counts: not the rubber, the mother mold, the pour spouts and
          vents, or a silicone insert. A finished skin has its thickness taken
-         off all round first (3.2 mm for latex, 1.6 mm on a small piece, or
+         off all around first (3.2 mm for latex, 1.6 mm on a small piece, or
          type your own). An original is weighed as it is. The volume is beside
          it in liters, cm³, US gallons, US quarts, cubic inches or cubic feet.
          Webs in a gap count, but weigh next to nothing.
        - Pour spout (Scan tab): set the Diameter and Height (the same two
          numbers as Pour spout diameter and height further down, so changing
          either changes both), pick Straight up
-         or Out from the surface, then Place by clicking (click the model
+         or Out from the surface, then Place on model (click the model
          where it goes) or At the top. It shows in green; Add spout joins it
          onto the model. The shell is left open where the spout comes out,
          so you can pour through it. Reset scan takes it off.
@@ -485,7 +485,7 @@ USE
        - Seam card (Scan tab): a thin card (0.56 mm) that stands straight
          out from the model, its inner edge shaped to sit against it, from
          the bottom up. Latex over it to get a flap that opens so the skin
-         comes off. Place by clicking, then click the model where the card's
+         comes off. Place on model, then click the model where the card's
          top should be (click again for another card), or Suggest a spot:
          it checks whether the skin has to stretch over something bigger
          round than the narrowest part below it, and if so puts a card up
@@ -542,7 +542,7 @@ USE
          The overhang number in the bottom right of the view updates as you
          go, and shows what your last change did (for example 2.3 lower). The target button
          beside each slider finds the setting with the least overhang;
-         "Optimize all three" tries them together. "Cut through the whole
+         "Optimize cut" tries them together. "Cut through the whole
          shell" adds a cut that splits every piece it crosses.
        - Draw a cut: pick the pencil in the tool rail (or press D) and drag
          a line across the model. The cut goes through that line straight
@@ -552,15 +552,15 @@ USE
          Hold Shift to keep the line level, upright or at 45 degrees. Then
          slide or turn it with its handle like any other cut. P goes back
          to picking.
-       - Slice it for me: lays out every cut in one go. It tries cut 1 with
+       - Slice automatically: lays out every cut in one go. It tries cut 1 with
          the piece that has the most red split again and again, and thin
          layers (side to side, front to back, level, and each half of
          cut 1 in layers), each layer kept whole or split its own way, then
          keeps the one with the least overhang for the fewest pieces. One
          more piece has to save about 0.4% of overhang to be worth it. No
-         piece is smaller than Smallest piece (7% of the shell unless you
+         piece is smaller than Minimum piece (7% of the shell unless you
          change it under Settings, Printer & cutting), and there are never
-         more than Suggest up to. "Other layouts" below the button lists
+         more than Maximum pieces. "Other layouts" below the button lists
          the best layout for each number of pieces, so you can pick fewer
          or more pieces in one click. Your old cuts are replaced; Ctrl+Z
          brings them back.
@@ -591,10 +591,10 @@ USE
        - Saved layouts (at the bottom of the Cuts tab): name the cuts you have and Save. Load one from the
          list any time (Ctrl+Z goes back). The layout you're working on is
          also kept as you go and comes back when you open the scan again.
-       - Suggest more cuts keeps your cuts and keeps splitting whichever
+       - Suggest cuts keeps your cuts and keeps splitting whichever
          piece has the most red, while a cut saves enough overhang, up to
          the number of pieces set under Printer & cutting and never below
-         Smallest piece. What it adds are normal cuts you can move or delete.
+         Minimum piece. What it adds are normal cuts you can move or delete.
        - Pour collar: carries the base opening down so you have room to pour.
        - Test slice: one slice through the whole mold, 0.56 mm thick (two
          0.28 mm layers). It's always a band round the latex shaped like the
@@ -615,7 +615,7 @@ USE
          with a cavity. Pick round, oval, square or rectangle, and set its
          size, height, silicone wall (3 mm) and the least concrete you want
          round it (20 mm). Ticking it centers the insert on the opening and
-         sizes it to the latex, and with "Keep it sized to the latex" ticked
+         sizes it to the latex, and with "Match latex size" ticked
          it sizes itself again whenever you change the wall, concrete, shape
          or center. If the opening is too narrow for your least concrete, it
          keeps your wall and fits with the most concrete the opening allows
@@ -663,7 +663,7 @@ USE
          for two side by side at each level), test slice, build plate.
          Anything you change is saved as your default for every scan. Each
          one has a range, and a number outside it is refused with a note.
-         "Reset to the defaults" puts them back.
+         "Reset to defaults" puts them back.
        - A bungee channel always keeps the full Wall to the latex along
          its whole length. Where the latex comes close to a corner of the
          box, the channel moves out toward the corner edge. If there's no
@@ -716,7 +716,7 @@ USE
      Stop (or Take it out, while it's waiting). A build uses the scan and
      cuts as they were when you pressed Build, so changing them after
      doesn't change that build.
-  2b. Send test slices to a printer (Prepare & cut, over the build
+  2b. Send test slices (Prepare & cut, over the build
      buttons): makes the test slice in two sizes, the scan as it is and
      Second size (2 mm by default) wider across the cut-out, with each
      one's size in mm cut into its top layer (say "84" and "86"). GnomeShell
@@ -735,7 +735,7 @@ USE
        - Bambu Studio program: leave empty to find it where it installs.
        - Filament: the start of a Bambu Studio filament profile's name
          (Bambu PLA Basic).
-  3. Test slices only cuts just the slices, in a fraction of the time, so
+  3. Build test slices cuts just the slices, in a fraction of the time, so
      you can check the fit before printing the shell. They're exactly the
      slices the full build makes. It clears the scan's folder first, so an
      old shell that no longer matches isn't left lying there.
@@ -775,8 +775,8 @@ USE
      (the paler dot, or type it in Bottom at) just above the bench or table.
      Drag a ring in the middle of the box to turn it round or tilt it to
      match a sloping bench (Shift: 15 degree steps); the bottom of a tilted
-     box ends up level. Square it up turns it back.
-     What's outside the box shows in red. Keep what's in the box cuts the
+     box ends up level. Square to scan turns it back.
+     What's outside the box shows in red. Keep box contents cuts the
      rest away and closes the cut flat; a thin slice of bench left under the
      bottom is taken off too. Esc cancels; Ctrl+Z puts the scan back.
      Paint mask (Mask tab, or press 5): a thin cover that fits over the
@@ -795,7 +795,7 @@ USE
      and the edge lands exactly on the line you drew, however coarse the
      scan. Show raised detail shades the model by its shape (ridges
      lighter, grooves darker) so a shallow eye rim is easy to trace, and
-     Colours picks the model and area colours. Where you paint, the mask adds finer detail near the edge (and
+     Colors picks the model and area colors. Where you paint, the mask adds finer detail near the edge (and
      round the openings), so a small brush follows the line closely; the
      brush goes from 0.2 mm to 40 mm. The Brush touches up by hand. With no tool picked, dragging
      turns the view; with one picked, Shift+drag or the middle mouse button
@@ -808,7 +808,7 @@ USE
      line, and Smooth the surface keeps a low-detail scan's flat facets out
      of it. Tape lip (on by default) stands a wall straight up round the
      outside edge to tape onto: Lip height 6 mm and Lip thickness 1.6 mm.
-     To change a built mask, press Edit the mask (or just pick a tool): the
+     To change a built mask, press Edit mask (or just pick a tool): the
      built mask hides, the painted area is still there, and Build paint
      mask makes it again. Tape it
      on to spray. If the scan is of the latex mold rather

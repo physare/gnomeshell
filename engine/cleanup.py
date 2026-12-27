@@ -402,7 +402,7 @@ def keep_box(obj, lo, hi, frame=None):
     inside = np.all((co >= lo) & (co <= hi), axis=1)
     if not inside.any():
         bm.free()
-        raise RuntimeError("Nothing of the scan is inside the box. Drag its sides out round the mold.")
+        raise RuntimeError("Nothing of the scan is inside the box. Drag its sides out around the mold.")
     planes = []
     for ax in range(3):
         for side, val in ((-1, lo[ax]), (1, hi[ax])):

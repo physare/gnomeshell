@@ -1,4 +1,4 @@
 {
-  "version": "0.32.1",
-  "notes": "- Many faults fixed. A scan with a dot in its name (gnome v1.5) opens again from Recent, building a shell no longer deletes a saved paint mask, and a change that fails leaves the model as it was.\n- Suggested cuts leave room for the pegs, so every part fits the printer with its pegs on.\n- The insert's thinnest concrete is right on tall models.\n- Phone scans: a dropped connection no longer keeps half a photo or holds up updates, and an old code on one phone no longer locks out the others."
+  "version": "0.33.0",
+  "notes": "- The tools have more room: most of a tab now shows without scrolling, and the scene list folds away.\n- GnomeShell now fits a phone or a narrow window, with the model on top and the tools under it.\n- Every scan can be found again: Recent scans has a search box and shows all of them, not only the newest 8.\n- After a build, press a file to open it.\n- Lists, check boxes and sliders have GnomeShell's own look, and long lists can be searched."
 }
