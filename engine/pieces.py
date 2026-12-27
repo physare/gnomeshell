@@ -3,13 +3,13 @@
 Every shape here comes from the tools that build it: the skin from skin.py,
 its two halves and the flange from flange.py, the printed mother mold from
 mold_shell.py, a mold box from moldbox.py, the insert from insert.py and the
-slit from seam.py. This file only decides which of them a method has, makes
+slit from seam.py, a plaster piece mold from plaster.py. This file only decides which of them a method has, makes
 them from a lighter copy of the model so it is quick, and works out how they
 come apart. It runs in a Blender of its own (server.py, piece previews), and
 nothing it makes is ever a file to print.
 
-Some pieces the app doesn't build yet: plaster piece molds, mother molds laid
-up by hand and skins in more than two pieces. Those come from the same cuts
+Some pieces the app doesn't build yet: mother molds laid up by hand and skins
+in more than two pieces. Those come from the same cuts
 with the thickness known for the material, and carry `approx`, which says so."""
 import contextlib
 import math
@@ -25,6 +25,7 @@ import flap
 import insert as ins
 import mold_shell as ms
 import moldbox
+import plaster
 import seam
 import skin
 
@@ -448,66 +449,38 @@ def _poured(J, latex, say):
     return out, [n for n in rep["notes"]], P["kind"]
 
 
-def _plaster(J, latex, say):
-    """A rigid plaster mold: a block parted along the cuts. Approximate."""
-    t = float(J["data"]["limits"]["plaster_wall_mm"]["value"])
-    known = _known(J["data"]["materials"]["plaster_piece"]["facts"])
-    t = known if known is not None else t
-    why = "GnomeShell does not build plaster piece molds yet. The shape is a block parted along the cuts, without keys. " + \
-        (f"Drawn {t:g} mm thick at its thinnest, from the data sheet." if known is not None else f"No thickness is published for it. Drawn with a {t:g} mm wall, the one set under Limits.")
-    say("Shaping the plaster")
-    co = ms._world_tris(latex)[0]
-    lo, hi = co.min(0).astype(float), co.max(0).astype(float)
-    back = J.get("back")  # a relief stands open at its flat back, whichever way that looks
-    turn = None
-    if back is not None and J["seam"] == "one_piece" and max(abs(x) for x in back) < 0.999:  # a back that leans: laid flat to shape, then stood as it was
-        turn = Vector(back).rotation_difference(Vector((0, 0, -1))).to_matrix().to_4x4()
-        latex, back = moldbox._copy(latex, "ms_look_laid", turn), (0.0, 0.0, -1.0)
-        co = ms._world_tris(latex)[0]
-        lo, hi = co.min(0).astype(float), co.max(0).astype(float)
-    lo2, hi2, ax, sg = lo - t, hi + t, 2, -1.0
-    if back is not None:
-        ax = int(np.argmax(np.abs(back)))
-        sg = float(np.sign(back[ax]))
-    (lo2 if sg < 0 else hi2)[ax] = (lo if sg < 0 else hi)[ax]
-    # corners taken off, as a cast block has
-    k, u, v = 0.35 * t, *[a for a in range(3) if a != ax]
-    prof = [(lo2[u] + k, lo2[v]), (hi2[u] - k, lo2[v]), (hi2[u], lo2[v] + k), (hi2[u], hi2[v] - k), (hi2[u] - k, hi2[v]), (lo2[u] + k, hi2[v]), (lo2[u], hi2[v] - k), (lo2[u], lo2[v] + k)]
-    block = moldbox._prism(prof, lo2[ax], hi2[ax], "ms_tmp_block")
-    for w in block.data.vertices:
-        p = w.co.copy()
-        w.co[u], w.co[v], w.co[ax] = p.x, p.y, p.z
-    if ax == 1:
-        block.data.flip_normals()
-    block.data.update()
-    face = (lo if sg < 0 else hi)[ax]
-    low = _copy(latex, "ms_tmp_sunk")
-    for w in low.data.vertices:
-        if abs(w.co[ax] - face) < 0.02:
-            w.co[ax] += sg * 0.05
-    low.data.update()
-    _less(block, low)
-    ms._remove(low)
-    out = []
-    if J["seam"] == "one_piece":
-        o = moldbox._main(block)
-        pull = [0.0, 0.0, 0.0]
-        pull[ax] = -sg
-        out.append(_piece(o, "PLASTER_1", "Plaster mold", "plaster", "block", pull, approx=why))
-    else:
-        for o, spec in _split(block, J["pieces"], "PLASTER"):
-            out.append(_piece(o, o.name, f"Plaster mold {o.name.split('_')[-1]}", "plaster", "shell", _pull(spec), spec.get("order", 0), approx=why))
-        if not out:
-            raise Trouble("The cuts leave no mold pieces. Check them on the Cuts tab.")
-    if turn is not None:
-        stand = turn.inverted()
-        for q in out:
-            q["obj"].data.transform(stand)
-            q["obj"].data.update()
-            q["pull"] = [float(x) for x in stand @ Vector(q["pull"])]
-        latex.data.transform(stand)
-        latex.data.update()
-    return out + _inner(latex, _copy(latex, "ms_look_cast")), []
+def _plaster(J, latex, full, say):
+    """A rigid plaster mold in its pieces, and the printed box and dams they are
+    poured with. What it consists of is settled on the model itself (full), as
+    a build does it, so only the surface is lighter here."""
+    P = J.get("plaster_plan")
+    if P is None:
+        spec = dict(J.get("box") or {}, pieces=[] if J["seam"] == "one_piece" else J["pieces"], relief=J.get("back") is not None)
+        try:
+            P = J["plaster_plan"] = plaster.plan(full, spec, J["data"], J["settings"], J.get("spouts") or [], say)
+        except plaster.Trouble as e:
+            raise Trouble(str(e))
+    parts, looks, rep = plaster.build(latex, P, True, say)
+    one, out = len(P["pieces"]) == 1, []
+    names = {}
+    for q in looks:
+        if q["kind"] == "plaster":
+            names.setdefault(q["piece"], []).append(q["name"])
+            out.append(_piece(q["obj"], q["name"], q["label"], "plaster", "block" if one else "shell", q["pull"], q["order"]))
+        elif q["kind"] == "original":
+            q["obj"].name = "ms_look_original"
+            cast = _inner(q["obj"], _copy(q["obj"], "ms_look_cast"))
+        elif q["kind"] == "catch":
+            out.append(_piece(q["obj"], q["name"], q["label"], "catch", "mark", about="Here the plaster faces the wrong way for the pull, so the piece locks. Pull the pieces apart to see it."))
+    for q in parts:
+        if q["kind"] == "dam":
+            its = names[q["side"]]
+            out.append(_piece(q["obj"], q["name"], q["label"], "printed", "dam", q["pull"], P["pieces"][q["side"]]["order"], shown=False, swap=its,
+                              about=f"Stands in the place of plaster piece {' and '.join(n.split('_')[1] for n in its)} while the pieces before it are poured. It is not part of the finished mold."))
+        else:
+            out.append(_piece(q["obj"], q["name"], q["label"], "printed", "form", q["pull"], q["order"], shown=False, about="Part of the box the plaster is poured in. It is not part of the finished mold."))
+    bad = plaster.faults(P, rep)
+    return out + cast, rep["notes"], bad + [plaster.fix(P)] * bool(bad)
 
 
 # ------------------------------------------------------------ coming apart
@@ -532,13 +505,13 @@ def apart(out, lo, hi):
     aside = {}  # pieces that leave sideways while something lifts off after them: {name: how far each needs}
     for q in out:
         r, pull = q["role"], np.array(q["pull"], float)
-        if r in ("cast", "flange", "cup", "card") or not pull.any():
+        if r in ("cast", "flange", "cup", "card", "mark") or not pull.any():
             q["moves"] = []
             continue
         # off sideways far enough that nothing of it is left over what it was round
         pts = ms._world_tris(q["obj"])[0]
         clear = max(float((core @ pull).max()) - float((pts @ pull).min()), 0.0) + 0.05 * size
-        start = 0.26 * (q["order"] - first) / span if last > first and r in ("shell", "wall", "base", "vent") else 0.0
+        start = 0.26 * (q["order"] - first) / span if last > first and r in ("shell", "dam", "wall", "base", "vent") else 0.0
         far, end = step, start + 0.32
         if r in ("shell", "wall", "base"):
             if lifts:
@@ -566,6 +539,8 @@ def apart(out, lo, hi):
             start, end, far = 0.1, 0.8, 0.62 * size
         elif r == "insert":
             start, end, far = 0.25, 0.9, 0.36 * size
+        elif r == "form":  # the box a plaster mold is poured in: out of the way before any of the pieces
+            start, end, far = 0.0, 0.3, 1.6 * step
         elif r == "bed":
             start, end, far = 0.1, 0.9, 0.5 * size
         elif r == "vent":
@@ -592,14 +567,15 @@ def make(latex, J, most=FINE, progress=None):
     clearance_mm, seam (its id), cards, placed (the seam cards on the model),
     two, skin_pieces, cuts, pieces, frame, box, insert, back, settings, data,
     spouts, printer, measured, and the build's own: shell_kw, cards_made,
-    with_flaps and catches. Returns {"pieces", "notes"}."""
+    with_flaps and catches. Returns {"pieces", "notes", "stop"}; stop: why this
+    mold can't be used as it is."""
     say = progress or (lambda t: None)
     if ms._open_edges(latex.data):
         raise Trouble("The model has holes in its surface. Press Repair mesh on the Scan tab.")
     say("Making a light copy of the model")
     o = lighter(latex, most)
     size = float(max(o.dimensions))
-    kind = None
+    kind, stop = None, []
     with quick(size / (150.0 if most <= ROUGH else 330.0)):
         if J["method"] in advisor.BRUSHED:
             out, notes = _brushed(J, o, say, size / (150.0 if most <= ROUGH else 330.0))
@@ -609,7 +585,7 @@ def make(latex, J, most=FINE, progress=None):
             except moldbox.Unsuited as e:
                 raise Trouble(str(e))
         else:
-            out, notes = _plaster(J, o, say)
+            out, notes, stop = _plaster(J, o, latex, say)
     co = ms._world_tris(latex)[0]
     apart(out, co.min(0), co.max(0))
-    return {"pieces": out, "notes": notes, "kind": kind, "size": size}
+    return {"pieces": out, "notes": notes, "stop": stop, "kind": kind, "size": size}

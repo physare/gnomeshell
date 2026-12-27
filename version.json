@@ -1,4 +1,4 @@
 {
-  "version": "0.35.0",
-  "notes": "- Mold results can have photos: add several, view them large and remove them. JPEG, PNG, WebP and iPhone (HEIC) files work. They stay on this computer.\n- A result records the product used, from the list or typed in, and the advice counts them: \"Brush-On 50: 3 of 4 molds worked on similar models\".\n- The planned skin thickness is recorded with a result.\n- Results measured in an older way are marked. Measure again measures their scans once more and shows the old and new numbers side by side.\n- The list of results shows the newest first, with Show all for the rest."
+  "version": "0.36.0",
+  "notes": "- Plaster piece molds: Mold box now has Plaster next to urethane and silicone. It parts the mold along your cuts, sets keys between the pieces, and builds one printed box with dams to pour each piece against. The plaster wall is yours to set.\n- Plaster does not give, so every piece is followed along its pull first. One that catches is named and shown in red, and such a mold is not built.\n- The preview shows the real plaster pieces, no longer approximate, and the build sheet lists the same pieces, dams, plaster, water and order of work.\n- No plaster mold has been printed and poured this way yet, so try it on something small first. The estimated cost of this method is unchanged."
 }
