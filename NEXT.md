@@ -48,6 +48,8 @@ Done in 0.35.0: more from the results: photos (`mold result photos` in Documents
 
 Done in 0.36.0: plaster piece molds (`engine/plaster.py`): pieces along the cuts with a set wall and keys, one printed box with dams for the pieces not poured yet, a check of every piece along its pull, and the same pieces in the preview, the panel, the build and the build sheet. A mold with a piece that catches is not built.
 
+Done in 0.36.1: the cost of a plaster piece mold goes by the plaster of its own pieces and by the printed box and dams, once they were shown or built. Before that it is a first guess from the surface. Approved by Nick on December 27, 2026.
+
 In order:
 
 1. **Two-piece skins, checked at the bench.** Print a flange, brush both halves and pour a cast. Set the squeeze on the rubber edges, the key size and the gap to the model from results instead of judgment, and correct the order of work. Then: a parting line that steps or leans to follow the shape, more than one seam for skins that need three pieces, and the overhang on the Cuts tab counting the rubber edges too (now only the build says when a piece catches on them).
