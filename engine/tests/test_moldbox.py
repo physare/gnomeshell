@@ -3,7 +3,7 @@ the amount to pour, joints with room in them, and parts that pull straight off.
 
     blender -b --factory-startup --python engine/tests/test_moldbox.py
 or, with the bpy package installed:
-    python engine/tests/test_moldbox.py [Face|Block|Halves|Limbs|Printer|Choices|Engine ...]
+    python engine/tests/test_moldbox.py [Face|Block|Halves|Overhangs|Limbs|Printer|Choices|Engine ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -76,6 +76,24 @@ def egg():         # touches the bench at a point: no way in through its base
 
 def lamp(up=22):   # a post with a wide plate and a block hanging from it: air stays in the block
     return solid_of("lamp", ("c", 0, 0, 0, up + 20, 14, 14), ("c", 0, 0, up + 18, up + 30, 40, 40), ("b", 22, -6, up, 34, 6, up + 25))
+
+
+def ledges():      # a post with a ledge out over the parting plane on one side and one under it on the other
+    return solid_of("ledges", ("b", -20, -15, 0, 20, 15, 70), ("b", 19, 5, 20, 45, 13, 55), ("b", -45, -13, 20, -19, -5, 55))
+
+
+def roof(shut=False):  # a wide plate over the first side, on a post: the bed has to stand up under it. shut: with a foot below that the plate hangs over
+    more = [("b", -45, -12, 0, 45, -4, 70)] if shut else []
+    return solid_of("roof", ("b", -15, -15, 0, 15, 30, 70), ("b", -45, 20, 0, 45, 30, 70), *more)
+
+
+def twist():       # round parts out over the parting plane on one side and under it on the other
+    return solid_of("twist", ("c", 0, 0, 0, 90, 20, 20), ("o", 22, 10, 60, 10), ("o", 37, 15, 58, 12), ("o", -22, -10, 45, 10), ("o", -37, -15, 43, 13))
+
+
+def hook(shut):    # air stays in the end of the hook over the first side; the way to it runs under a rail, all along (shut) or part of it
+    return solid_of("hook", ("b", -20, -15, 0, 20, 15, 70), ("b", 19, 5, 40, 45, 16, 55), ("b", 34, 5, 12, 44, 13, 50), ("b", 19, 14, 0, 45, 17, 12.5 if shut else 5),
+                    ("b", -55, -13, 20, -19, -5, 65))
 
 
 # ------------------------------------------------------------ measuring
@@ -411,6 +429,75 @@ class Halves(Box):
             self.pulls_off(k, ["ORIGINAL"])
 
 
+class Overhangs(Halves):
+    """Parts that hang over the parting plane: the bed fills in under them."""
+
+    test_two_pours_fill_the_box = test_it_all_comes_apart = test_keys = test_bed_clearance = test_a_pour_plug_on_the_parting_line = None
+    CUT = {"parting": {"point": [0, 0, 30], "normal": [0, 1, 0]}}
+
+    def full(self, P):
+        """Both pours and the original fill the box, with nothing twice and nothing left out."""
+        c = P["cav"]
+        inside = ms._volume(self.obj("ORIGINAL"))
+        got = sum(self.rep["pours_mm3"]) + inside
+        self.assertAlmostEqual(got / ((c[3] - c[0]) * (c[4] - c[1]) * (c[5] - c[2])), 1, delta=0.004)
+
+    def under(self, most):
+        """The bed reaches the underside that hangs over it: how far short it stays, measured straight down from there."""
+        F = self.P["frame"]
+        co, t = ms._world_tris(self.obj("ORIGINAL"))
+        cen, nrm, _ = ms._tri_data(co, t)
+        pts, nr = spread(self.obj("ORIGINAL"), 6000)
+        z = (pts - np.array(F.translation)) @ self.n
+        orig, bed = tree(self.obj("ORIGINAL")), tree(self.obj("BOX_BED"))
+        d = -Vector(self.n)
+        look = [Vector(p) for p, q, h in zip(pts, nr, z) if q @ self.n < -0.9 and h > 2 and orig.ray_cast(Vector(p) + d * 0.05, d)[0] is None]
+        self.assertGreater(len(look), 100)
+        gaps = np.array([bed.ray_cast(p + d * 0.01, d)[3] for p in look])
+        self.assertGreater(gaps.min(), 0.2)  # it never touches
+        self.assertGreater(np.mean(gaps < most), 0.85)  # all but the very edge
+
+    def test_the_bed_fills_in_and_lifts_off(self):
+        for make in (ledges, roof):
+            P = self.halves(make, **self.CUT)
+            self.assertEqual(P["overhang_pct"], 0)
+            self.check()
+            self.full(P)
+            for r in ("RUBBER_1", "RUBBER_2"):  # nothing under a ledge but a lip narrower than half a millimeter along its edge: the ledge itself is 910 mm²
+                self.apart(r, "ORIGINAL", tuple(np.array(self.looks[r]["pull"]) * 1.0), most=45.0)
+            self.pulls_off("RUBBER_1", ["RUBBER_2"])
+        P = self.halves(ledges, **self.CUT)
+        self.under(1.6)
+        self.assertGreater(self.rep["filled_cm2"], 5)
+
+    def test_round_parts(self):
+        P = self.halves(twist, **self.CUT)
+        self.assertGreater(P["catch_pct"], 3)
+        self.assertLess(P["overhang_pct"], 0.5)
+        self.check()
+        self.full(P)
+        self.assertGreater(self.rep["filled_cm2"], 3)
+        for r in ("RUBBER_1", "RUBBER_2"):
+            self.apart(r, "ORIGINAL", tuple(np.array(self.looks[r]["pull"]) * 3.0), most=60.0)
+
+    def test_nothing_is_filled_that_could_not_come_out(self):
+        P = self.halves(lambda: roof(True), **self.CUT)
+        self.check()
+        self.assertGreater(P["overhang_pct"], 5)  # the plate over the foot still catches, and the screen says so
+        self.assertTrue(any("still catches" in t for t in self.rep["notes"]))
+
+    def test_a_vent_rod_under_an_overhang(self):
+        for shut in (False, True):
+            P = self.halves(lambda: hook(shut), **self.CUT)
+            rods = [r for r in P["rods"] if r["kind"] == "vent"]
+            self.assertEqual([r["late"] for r in rods], [shut])  # all of it where the bed stands: it goes in for the second pour
+            self.check()
+            self.full(P)
+            if not shut:
+                self.apart("BOX_VENT_1", "BOX_BED")
+            self.pulls_off("BOX_VENT_1", ["ORIGINAL", "BOX_END_1", "RUBBER_1", "RUBBER_2"], far=100)
+
+
 class Limbs(Halves):
     """Arms, a hat brim and a hand well under the parting plane."""
 
@@ -636,7 +723,7 @@ class Engine(unittest.TestCase):
         self.assertTrue(all("mold box" in t for t in queued) and queued)
 
 
-GROUPS = ("Face", "Block", "Halves", "Limbs", "Printer", "Choices", "Engine")
+GROUPS = ("Face", "Block", "Halves", "Overhangs", "Limbs", "Printer", "Choices", "Engine")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or None
     ok = unittest.main(argv=[sys.argv[0]] + (names or []), exit=False, verbosity=1).result.wasSuccessful()

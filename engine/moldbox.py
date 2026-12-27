@@ -5,8 +5,9 @@ Three kinds:
   block   the original is held to the base, rubber all round. Turned over, the
           hole the base (or a printed pour plug) leaves is where casts are poured.
   halves  the parting plane lies level. A printed bed fills the space of the
-          second half and holds the original up to the parting plane while the
-          first half is poured; the box is turned over, the bed comes off, and
+          second half, the room under the first half's overhangs included, and
+          holds the original up to the parting plane while the first half is
+          poured; the box is turned over, the bed comes off, and
           the second half is poured against the first.
 
 Every box is a base and four flat sides. The two end sides (A) carry grooves
@@ -52,6 +53,7 @@ SCREW_IN = 8.0        # least plastic-free room round a screw in the original's 
 BED_CLEAR = 0.4       # room between the original and the printed bed
 KEY_ROOM = 2.5        # least rubber round a key
 GUIDE_D, GUIDE_W = 1.5, 5.0   # the raised line that shows where to cut a block
+FIN = 3.0             # the bed fills in under an overhang where the filling is at least this thick
 
 
 # ------------------------------------------------------------ the choices
@@ -268,6 +270,19 @@ def _parting(latex, spec):
             had.name = "CUT_auto"
 
 
+def _blocked(tree, cen, up, n):
+    """Which triangles catch on the rubber however the bed is shaped: the half
+    that touches them, the first (pulled along n) for those that look up and the
+    second for those that look down, has another part of the model in its way.
+    up: how far each one looks along n, -1 to 1."""
+    tol = math.sin(math.radians(2.0))
+    out = np.zeros(len(cen), bool)
+    for k in np.nonzero(np.abs(up) > tol)[0]:
+        d = n if up[k] > 0 else -n
+        out[k] = tree.ray_cast(Vector(cen[k]) + d * 0.05, d)[0] is not None
+    return out
+
+
 def _spots(co, tris, z, most=4):
     """Where screws can go up into the original: well inside its base, spread out."""
     info = sp.section_info(co, tris, (0, 0, z), (0, 0, 1))
@@ -387,15 +402,18 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
         cen, nrm, area = ms._tri_data(co, tris)
         d = P["point"].dot(n)
         # The bed opens straight up from the lowest point of whatever is under the
-        # parting plane, so the first half reaches down round it. What still
-        # catches is what the upper side has facing down: pour the better side first.
+        # parting plane, so the first half reaches down round it, and it stands up
+        # under what hangs over it above the plane, so the second half reaches up
+        # there. What still catches is what has another part of the model in the way
+        # (_blocked). The side with less facing down goes first: less for the bed to fill.
         s_, up_ = cen @ np.array(n) - d, nrm @ np.array(n)
         tol = math.sin(math.radians(2.0))
         a, b = float(area[(s_ > 0) & (up_ < -tol)].sum()), float(area[(s_ < 0) & (up_ > tol)].sum())
         if b < a:
             n, d, a = -n, -d, b
             P["normal"] = n
-        P["overhang_pct"] = round(100 * a / float(area.sum()), 1)
+        P["catch_pct"] = round(100 * a / float(area.sum()), 1)  # at a plain parting plane, without the bed's help
+        P["overhang_pct"] = round(100 * float(area[_blocked(tree, cen, nrm @ np.array(n), n)].sum()) / float(area.sum()), 1)
         side = (co @ np.array(n)) - d
         if side.max() < 2 or side.min() > -2:
             raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
@@ -613,7 +631,8 @@ def _spread(g, n):
 def _shadow(xs, ys, low, top=3.0):
     """The space the lower half sweeps when the bed is drawn off it: each
     column from its lowest point up past the parting plane. Goes into a grown
-    solid with the half itself, which rounds off the grid's steps."""
+    solid with the half itself, which rounds off the grid's steps. top: one
+    height, or one for each point."""
     got = ~np.isnan(low)
     q = got[:-1, :-1] & got[1:, :-1] & got[:-1, 1:] & got[1:, 1:]
     if not q.any():
@@ -638,13 +657,85 @@ def _shadow(xs, ys, low, top=3.0):
     return np.vstack([bot, tp])[used], inv.reshape(-1, 3)
 
 
-def _keys(P, xs, ys, low, above, cell):
+def _low_near(h, n):
+    """The lowest value within n cells of each cell, in a round neighborhood."""
+    out = h.copy()
+    for i in range(-n, n + 1):
+        for j in range(-n, n + 1):
+            if (i or j) and i * i + j * j <= (n + 0.5) ** 2:
+                a, b = max(0, i), max(0, j)
+                c, d = h.shape[0] + min(0, i), h.shape[1] + min(0, j)
+                out[a:c, b:d] = np.minimum(out[a:c, b:d], h[a - i:c - i, b - j:d - j])
+    return out
+
+
+def _into(tree, x, y, z):
+    """How far to go on up into the original from its underside at (x, y, z), never near its far side."""
+    k = tree.ray_cast(Vector((x, y, float(z) + 0.02)), Vector((0, 0, 1)))
+    return min(2.0, 0.5 * k[3]) if k[0] is not None else 0.0
+
+
+def _filling(xs, ys, low, inside, above, slots, tree, cell, clear):
+    """What stands on the bed under the overhangs of the upper side. Only where
+    nothing of the original is below, so it comes away with the bed. Returns
+    (the bed's height there, the second rubber's height there), nan elsewhere,
+    both still to be grown by `clear` all round, which rounds off the grid's
+    steps: the bed then ends `clear` short of the original, the rubber goes
+    right up to it. None when there's nothing to fill. slots: cells a vent rod
+    runs through."""
+    free = np.isnan(low) & np.isfinite(above) & (above > clear + 0.5) & ~slots
+    core = sp._depth(free, cell) > max(FIN / 2, 1.5 * cell)
+    if not core.any():
+        return None
+    wide = _spread(core, int(math.ceil(FIN / 2 / cell)) + 1) & free
+    n = int(math.ceil(clear / cell))
+    solid = inside | ~np.isnan(low)
+    # the edge that shows from below goes in by what it is grown again
+    rim = lambda m: sp._depth(np.pad(m, 1), cell)[1:-1, 1:-1] > clear  # noqa: E731
+    # the bed: short of the lowest bit of the overhang near each cell, and of the original beside it
+    h = np.where(solid, 0.0, above)
+    h = _low_near(h, 2 * n + 1) - 2 * clear
+    bed = np.where(rim(wide) & (h > 0.3), h, np.nan)
+    if np.isnan(bed).all():
+        return None
+    # the rubber: a little way into the original, but never out through its far side
+    full = np.full(low.shape, np.nan)
+    for i, j in np.argwhere(wide):
+        full[i, j] = above[i, j] - clear + _into(tree, xs[i], ys[j], above[i, j])
+    # and into the original's side where that comes up through the parting plane
+    edge = _spread(wide, n + 2) & inside & ~wide
+    if edge.any():
+        side = -_low_near(np.where(np.isnan(full), np.inf, -full), n + 2)
+        full = np.where(edge, np.minimum(side, above - clear - 0.1), full)
+    full = np.where(rim(wide | edge) & np.isfinite(full) & (full > 0.2), full, np.nan)
+    return bed, full
+
+
+def _columns(xs, ys, top, grow, cell, box, name):
+    """Columns from under the parting plane up to top (heights on the grid, nan
+    where there are none), grown by `grow` and kept inside box."""
+    co, t = _shadow(xs, ys, np.where(np.isnan(top), np.nan, -2.0), np.where(np.isnan(top), 0.0, top))
+    if not len(t):
+        return None
+    me = bpy.data.meshes.new("ms_tmp_fill")
+    me.from_pydata(co.tolist(), [], t.tolist())
+    me.update()
+    raw = ms._new_obj("ms_tmp_fill", me)
+    o = ms._offset_solid(raw, grow, max(0.35, cell * 0.9), name, merge=0.05)
+    ms._remove(raw)
+    room = _cube(*box)
+    ms._fast_bool(o, room, "INTERSECT")
+    ms._remove(room)
+    return o
+
+
+def _keys(P, xs, ys, low, above, filled, cell):
     """Where the round keys go on the parting face: in plain rubber, well away
     from the original and the edges, spread as far apart as they'll go."""
     x0, y0, _, x1, y1, _ = P["cav"]
     X, Y = np.meshgrid(xs, ys, indexing="ij")
     want = P["L"]["box_key_mm"] / 2
-    free = np.isnan(low) & (above > want + 3)
+    free = np.isnan(low) & (above > want + 3) & ~filled
     free[[0, -1], :] = free[:, [0, -1]] = False
     dep = np.minimum(sp._depth(free, cell), np.minimum(np.minimum(X - x0, x1 - X), np.minimum(Y - y0, y1 - Y)))
     best = ([], 0)
@@ -673,6 +764,17 @@ def _key(p, r, sink=0.0, grow=0.0):
     h = 0.8 * r
     s = 0.4 * r / h
     return _cone((p[0], p[1], -sink), (0, 0, 1), r + sink * s + grow, 0.6 * r + grow, h + sink + grow, 40)
+
+
+def _shut_in(tree, tip, down, long):
+    """Whether a rod lies all the way under an overhang the bed fills."""
+    if tip.z <= 0:
+        return False
+    for f in np.linspace(0.02, 0.98, 25):
+        p = tip + down * (long * float(f))
+        if tree.ray_cast(p, Vector((0, 0, 1)))[0] is None or tree.ray_cast(p, Vector((0, 0, -1)))[0] is not None:
+            return False
+    return True
 
 
 def _sink(tree, tip, up, rad):
@@ -708,7 +810,7 @@ def build(latex, P, preview=False, progress=None):
         rad = r["d"] / 2
         sink = 0.0 if r.get("own") else _sink(mtree, tip, -down, rad)
         solo = r["kind"] == "vent" and not r.get("own") and (halves or long > STUB)
-        r["late"] = bool(solo and halves and tip.z < -(rad + 0.5))  # under the parting plane: goes in for the second pour
+        r["late"] = bool(solo and halves and (tip.z < -(rad + 0.5) or _shut_in(mtree, tip, down, long)))  # where the second pour goes: goes in for that one
         more = 0.0 if r.get("own") or r["kind"] == "vent" else long * math.tan(math.radians(PLUG_DEG))
         root = tip + down * (long + (thick_face - 0.3 if solo else 2.0))
         full = long + (thick_face - 0.3 if solo else 2.0) + sink
@@ -811,8 +913,26 @@ def build(latex, P, preview=False, progress=None):
         ms._fast_bool(bed, sweep, "DIFFERENCE")
         ms._remove(sweep)
         bed = _main(bed)
-        spots, kr = _keys(P, xs[:: max(1, int(0.8 / cell))], ys[:: max(1, int(0.8 / cell))], low[:: max(1, int(0.8 / cell)), :: max(1, int(0.8 / cell))],
-                          above[:: max(1, int(0.8 / cell)), :: max(1, int(0.8 / cell))], cell * max(1, int(0.8 / cell)))
+        # under what hangs over it above the parting plane, the bed stands up to it
+        slots = np.zeros(low.shape, bool)
+        for _, r in loose:
+            tip = at(r, r["z"])
+            if not r["late"]:
+                slots |= (xs[:, None] <= tip.x + clear + 1) & (np.abs(ys[None, :] - tip.y) <= r["d"] / 2 + clear + 1)
+        fill, filled = None, np.zeros(low.shape, bool)
+        tops = _filling(xs, ys, low, inside, above, slots, _tree(*ms._world_tris(first)), cell, clear)
+        if tops:
+            up_ = z1 - z0
+            prop = _columns(xs, ys, tops[0], clear, cell, ((x0 + g, y0, -1.9), (x1 - g, y1, up_)), "ms_tmp_prop")
+            fill = _columns(xs, ys, tops[1], clear, cell, ((x0, y0, -1.0), (x1, y1, up_)), "ms_tmp_fillup")
+            if prop is not None:
+                ms._fast_bool(bed, prop, "UNION")
+                bed = _main(bed)
+                ms._remove(prop)
+            filled = _spread(~np.isnan(tops[1]), 2)
+            rep["filled_cm2"] = round(float((~np.isnan(tops[0])).sum()) * cell * cell / 100, 1)
+        k = max(1, int(0.8 / cell))
+        spots, kr = _keys(P, xs[::k], ys[::k], low[::k, ::k], above[::k, ::k], filled[::k, ::k], cell * k)
         if len(spots) < 2:
             rep["notes"].append("There is no room for keys on the parting face. Make the rubber wall wider.")
         for p in spots:
@@ -828,7 +948,11 @@ def build(latex, P, preview=False, progress=None):
         core = sp._depth(open_, cell) > max(1.0, 1.5 * cell)
         if core.any():
             wide = _spread(core, int(math.ceil(1.5 / cell)) + 1) & open_
-            sco, st = _shadow(xs, ys, np.where(wide, low, np.nan))
+            # from a little way inside the lower part, so no film of the first half is left under it
+            ftree, start = _tree(*ms._world_tris(first)), np.full(low.shape, np.nan)
+            for i, j in np.argwhere(wide):
+                start[i, j] = low[i, j] + clear + _into(ftree, xs[i], ys[j], low[i, j])
+            sco, st = _shadow(xs, ys, start)
             if len(st):
                 me = bpy.data.meshes.new("ms_tmp_dip")
                 me.from_pydata(sco.tolist(), [], st.tolist())
@@ -861,10 +985,13 @@ def build(latex, P, preview=False, progress=None):
                 ms._remove(c)
             if dip is not None:
                 ms._fast_bool(o, dip, "UNION" if k == 1 else "DIFFERENCE")
+            if fill is not None:
+                ms._fast_bool(o, fill, "DIFFERENCE" if k == 1 else "UNION")
             ms._fast_bool(o, solid, "DIFFERENCE")
             looks.append(_part(_main(o), f"RUBBER_{k}", "Rubber, first half" if k == 1 else "Rubber, second half", "rubber", (0, 0, 1 if k == 1 else -1), 5, None))
-        if dip is not None:
-            ms._remove(dip)
+        for o in (dip, fill):
+            if o is not None:
+                ms._remove(o)
     else:
         o = _cube((x0, y0, z0), (x1, y1, z1), "RUBBER_1")
         ms._fast_bool(o, solid, "DIFFERENCE")
