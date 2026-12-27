@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.37.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.37.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -4140,7 +4140,7 @@ function boxRenderPlaster(r) {
   press("boxPour", BOX.pour); $("#boxKv").innerHTML = boxNumbers(r); $("#boxBuild").disabled = !r.ready;
   $("#boxNotes").innerHTML = [...r.notes, ...boxTooBig(r)].map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
 }
-const boxTooBig = (r) => (!r.too_big?.length ? [] : [S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. The parts of a wall overlap. Glue every joint over its whole surface so it does not leak.`
+const boxTooBig = (r) => (!r.too_big?.length ? [] : [S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Sides and ends overlap at their joints, and a base gets a strip over each. Glue every joint over its whole surface so it does not leak.`
   : `${r.too_big.join(", ")} will not fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`]);
 // ---- the pour opening, placed by clicking the model
 const spotAsked = () => !isPlaster(S.box?.method || "") && (S.box?.kind === "auto" ? BOX.r?.kind : S.box?.kind) !== "face" && BOX.r?.pour?.by !== "spouts";
@@ -4261,8 +4261,13 @@ async function showBoxBuild(res) {
   $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} did not come out closed, so do not print ${bad.length === 1 ? "it" : "them"}. Change the ${b.kind === "pieces" ? "plaster" : "rubber"} wall a little and build again.` : "";
   $("#doneKv").innerHTML = (b.kind === "pieces" ? `<dt>Plaster</dt><dd>${b.spec.wall_mm} mm wall, at its thinnest</dd>` : `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>`) + boxNumbers(b) +
     `<dt>Fits your printer</dt><dd class="${res.fits_plate ? "good" : "bad"}">${res.fits_plate ? "yes" : "no"}</dd><dt>Plates</dt><dd>${res.plates.length}</dd>` +
-    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.lap_mm ? `overlapping ${+s.lap_mm} mm` : s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. ${res.split_pieces.some((s) => s.lap_mm) ? "Lay the parts with the overlap on the outside down first, and spread glue over the whole overlap" : "Glue the joints"} so they do not leak.${air.length ? ` Print ${air.map(maskEsc).join(", ")} with supports.` : ""}</dd>` : "");
-  $("#doneOrder").innerHTML = `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
+    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.lap_mm ? `overlapping ${+s.lap_mm} mm` : s.strips ? `joined by ${advPlural(s.strips, "strip")}` : s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}.</dd>` : "");
+  const has = (k) => res.split_pieces.some((s) => s[k]), glue = [ // the split parts come first
+    has("lap_mm") && "Sides and ends: lay the parts with the overlap on the outside down first, and spread glue over the whole overlap.",
+    has("strips") && "Bases: glue the parts edge to edge on a flat table, inner face up. Then glue the strips into the channels over the joints.",
+    res.split_pieces.some((s) => !s.lap_mm && !s.strips) && "Glue the other joints over their whole surface, so nothing leaks.",
+    air.length && `Print ${air.join(", ")} with supports.`].filter(Boolean);
+  $("#doneOrder").innerHTML = (glue.length ? `<h2>Glue the split parts</h2><ul class="adv-list">${glue.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>` : "") + `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
     (b.notes.length ? `<h2>Watch for</h2><ul class="adv-list">${b.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>` : "");
   showFolder(res.folder);
   renderOutliner();

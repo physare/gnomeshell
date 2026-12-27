@@ -9,7 +9,12 @@ turn two corners.
 The parts of a wall lie like a checkerboard. Every other one has its overlap in
 the outer layer on all its joints and prints outside down; those between have it
 in the inner layer and print inside down. So no overlap ever hangs in the air on
-the printer, and the wall goes together with the outer ones laid down first."""
+the printer, and the wall goes together with the outer ones laid down first.
+
+A base is thicker, and wider below than above, so an overlap would hang in the
+air either way up. Its parts meet edge to edge instead, all in one plane on the
+table, and a strip glued into a channel in their inner face reaches over each
+joint (split_base). Every part and every strip prints flat."""
 import math
 
 import bmesh
@@ -25,6 +30,7 @@ OUTER = 0.4     # the outer layer's share of the wall: the inner one has the gro
 ROOM = 0.1      # for the glue, between the two layers
 EDGE = 2.0      # kept free on the printer's bed
 AIR = 400.0     # mm² of level surface in the air that is worth a word about supports
+STRIP_MIN = 2.0  # the least that has to be left of a strip where the original sinks into the base
 AWAY = 3.0      # kept between a joint and a hole, where there is a choice
 
 
@@ -67,21 +73,23 @@ def _voids(co, tris, zs, lo, hi):
     return out / len(zs)
 
 
-def _lines(n, e, most, lap, empty):
+def _lines(n, e, most, lap, empty, reach=None, least=None):
     """Where n parts meet along a side e long: near even, moved off the holes
-    where the parts still fit. empty: how much is missing at each mm."""
+    where the parts still fit. empty: how much is missing at each mm. reach: how
+    far from the middle the joint goes (half the overlap). least: the smallest part, at an end and between two joints."""
     if n < 2:
         return []
     half, out, prev = lap / 2, [], 0.0
+    reach, (end, inner) = half if reach is None else reach, least or (lap + 1, lap + 1)
     run = np.concatenate([[0.0], np.cumsum(empty)])
     for k in range(1, n):
         room = lambda parts: most - half if parts == 1 else (most - half) + (parts - 1) * (most - lap)  # noqa: E731  (an end part overlaps on one side only)
-        hi = min(prev + (most - half if k == 1 else most - lap), e - (n - k) * (lap + 1))
-        lo = max(prev + lap + 1, e - room(n - k))
+        hi = min(prev + (most - half if k == 1 else most - lap), e - end - (n - k - 1) * inner)
+        lo = max(prev + (end if k == 1 else inner), e - room(n - k))
         mid = min(max(e * k / n, lo), hi)
         best = None
         for x in np.append(np.arange(lo, hi + 1e-6, 1.0), mid):
-            a, b = (int(np.clip(v, 0, len(empty))) for v in (x - half - AWAY, x + half + AWAY))
+            a, b = (int(np.clip(v, 0, len(empty))) for v in (x - reach - AWAY, x + reach + AWAY))
             cost = (run[b] - run[a]) + 0.02 * abs(x - mid)
             if best is None or cost < best[0]:
                 best = (cost, float(x))
@@ -204,5 +212,111 @@ def split(obj, down, T, vol, clear, name="ms_part"):
             b.name = b.data.name = name
             out.append((b, down if flat_ else tuple(-float(v) for v in down), a > AIR))
         return out, round(lap, 1)
+    finally:
+        ms._remove(flat)
+
+
+def _strip_ends(a, b, cross, most, reach, empty):
+    """Where a strip from a to b is cut to fit the printer: never over a joint
+    that crosses it (cross), and off the holes. empty: as in _lines, from a."""
+    out, prev = [], a
+    while b - prev > most:
+        n = math.ceil((b - prev) / most)  # as even as it goes, with no scrap left at the end
+        ok = [x for x in np.arange(max(prev + reach, b - (n - 1) * most), min(prev + most, b - reach) + 1e-6, 1.0) if all(abs(x - c) >= reach + 5.0 for c in cross)] or \
+            [x for x in np.arange(prev + reach, min(prev + most, b - 10.0) + 1e-6, 1.0) if all(abs(x - c) >= reach + 5.0 for c in cross)]
+        if not ok:
+            return None
+        want = prev + (b - prev) / n
+        gone = lambda x: float(empty[int(max(0, x - a - 5)):int(x - a + 6)].sum())  # noqa: E731
+        prev = float(min(ok, key=lambda x: gone(x) + 0.05 * abs(x - want)))
+        out.append(prev)
+    return out
+
+
+def _made(solid, name, back):
+    """The one body a cut leaves, put back where the base stands."""
+    bits = ms._split_loose(solid)
+    whole = max(bits, key=ms._volume)
+    for b in bits:
+        if b is not whole:
+            ms._remove(b)
+    whole.data.transform(back)
+    whole.data.update()
+    whole.name = whole.data.name = name
+    return whole
+
+
+def split_base(obj, T, plate, top, vol, clear):
+    """Cut a base into parts that meet edge to edge, with a strip in a channel
+    over each joint. T: 3x3, lays it outside down. plate: how thick the plate
+    under the channel is; top: how high the inner face lies, without a pour plug.
+    Returns (parts, strips, how far a strip reaches past the joint, in mm), or
+    None if this base cannot be split like that. obj stays as it is."""
+    A = Matrix(np.asarray(T).tolist()).to_4x4()
+    me = obj.data.copy()
+    me.transform(A @ obj.matrix_world)
+    flat = ms._new_obj("ms_tmp_lapflat", me)
+    made = []
+    try:
+        co, tris = ms._world_tris(flat)
+        co, tris = np.asarray(co, float), np.asarray(tris)
+        lo, hi = co.min(0), co.max(0)
+        z0, size = float(lo[2]), hi - lo
+        # the thinnest a strip would be: where the original sinks in
+        cen, nrm, area = ms._tri_data(co, tris)
+        floor = (nrm[:, 2] > 0.999) & (cen[:, 2] > z0 + 0.1) & (np.abs(cen[:, 2] - z0 - plate) > 0.02)
+        z, w = cen[floor, 2] - z0, area[floor]
+        if float(z[w > 0.01].min(initial=top)) < plate + STRIP_MIN:
+            return None
+        reach = float(overlap(plate))
+        got = _grid(size[0], size[1], size[2], vol, 0.0)
+        if got is None or got[0] * got[1] < 2:
+            return None
+        nx, ny, lx, ly = got
+        least = (reach + 10.0, 2 * reach + 10.0)  # something left beside the strip, or between two
+        if any(n > 1 and e < 2 * least[0] + (n - 2) * least[1] for n, e in ((nx, size[0]), (ny, size[1]))):
+            return None
+        empty = _voids(co, tris, [z0 + 0.5, z0 + 0.5 * plate, z0 + 0.5 * (plate + top)], lo[:2], hi[:2])
+        stands = 1 - _voids(co, tris, [z0 + top + 0.6], lo[:2], hi[:2]) if size[2] > top + 1.0 else 0 * empty
+        empty += 3 * stands  # a joint through a pour plug is worse than one through a hole
+        xs = [float(lo[0]) + v for v in _lines(nx, float(size[0]), lx, 0.0, empty.sum(0), reach, least)]
+        ys = [float(lo[1]) + v for v in _lines(ny, float(size[1]), ly, 0.0, empty.sum(1), reach, least)]
+        far, g, most = float(size.max()) + 100, clear / 2, max(vol[0], vol[1]) - EDGE
+        back, mid, zlo, zhi = A.inverted(), z0 + plate, z0 - far, float(hi[2]) + far
+        band = lambda m, c, o: m[int(max(0, c - reach - o)):int(c + reach - o) + 1]  # noqa: E731
+        box = lambda x0, x1, y0, y1, a, b: _slab([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], a, b)  # noqa: E731
+        if any(band(stands.T, x, float(lo[0])).any() for x in xs) or any(band(stands, y, float(lo[1])).any() for y in ys):
+            return None  # no way round the plug: a strip would take a slice of it
+        # the strips: along x's joints from edge to edge, those along y's between them
+        spans, w0, w1 = [], lo[:2] - 1.0, hi[:2] + 1.0
+        for x in xs:
+            cuts = _strip_ends(float(lo[1]), float(hi[1]), ys, most, reach, band(empty.T, x, float(lo[0])).sum(0))
+            if cuts is None:
+                return None
+            at = [float(w0[1])] + cuts + [float(w1[1])]
+            spans += [(x - reach + g, x + reach - g, a + (ROOM / 2 if k else 0), b - (ROOM / 2 if k < len(cuts) else 0)) for k, (a, b) in enumerate(zip(at, at[1:]))]
+        for y in ys:
+            at = [float(w0[0])] + xs + [float(w1[0])]
+            for k, (a, b) in enumerate(zip(at, at[1:])):
+                spans.append((a + (reach + g if k else 0), b - (reach + g if k < len(xs) else 0), y - reach + g, y + reach - g))
+        ex, ey = [float(lo[0]) - far] + xs + [float(hi[0]) + far], [float(lo[1]) - far] + ys + [float(hi[1]) + far]
+        channels = [box(x - reach - g, x + reach + g, float(lo[1]) - far, float(hi[1]) + far, mid - ROOM, zhi) for x in xs] + \
+            [box(float(lo[0]) - far, float(hi[0]) + far, y - reach - g, y + reach + g, mid - ROOM, zhi) for y in ys]
+        try:
+            for j in range(ny):
+                for i in range(nx):
+                    o = box(ex[i] + ROOM / 2, ex[i + 1] - ROOM / 2, ey[j] + ROOM / 2, ey[j + 1] - ROOM / 2, zlo, zhi)
+                    ms._fast_bool(o, flat, "INTERSECT")
+                    for c in channels:
+                        ms._fast_bool(o, c, "DIFFERENCE")
+                    made.append(_made(o, "ms_part", back))
+            for s in spans:
+                o = box(*s, mid, zhi)
+                ms._fast_bool(o, flat, "INTERSECT")
+                made.append(_made(o, "ms_strip", back))
+        finally:
+            for c in channels:
+                ms._remove(c)
+        return made[:nx * ny], made[nx * ny:], round(reach, 1)
     finally:
         ms._remove(flat)
