@@ -315,6 +315,15 @@ def _edges(card, P, o, n, t, a0, a1, s0, s1, z0):
     return {"face": face, "cell_mm2": round(step * step, 2), "rim": rim}
 
 
+def faces(latex_obj, card, info):
+    """What _edges gives for a leaning card, for an upright one from card_solid."""
+    out, n = _frame(info["out"])
+    P, co = Vector(info["point"]), ms._world_tris(card)[0]
+    a = (co - np.array(P)) @ np.array(out)
+    z0 = float(ms._world_tris(latex_obj)[0][:, 2].min())
+    return dict(_edges(card, P, out, n, EZ, float(a.min()), float(a.max()), info["bottom"] - P.z, info["top"] - P.z, z0), normal=[float(x) for x in n])
+
+
 def solid(latex_obj, c, **kw):
     """A card from what the screen keeps of it: one that leans has "along"."""
     if c.get("along"):

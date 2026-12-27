@@ -133,7 +133,7 @@ USE
          for the thick spots. The 0.5 mm it starts at is our judgment, not a
          measured value. Print a test slice and try it over the real skin
          before you print the shell. A seam card's flap isn't part of the skin
-         GnomeShell shows. The edges of a two-piece skin are: see Two-piece
+         GnomeShell shows, but the shell leaves room for it. The edges of a two-piece skin are: see Two-piece
          skin below.
          The choice is kept with the scan, and Ctrl+Z takes a change back. On
          the Mold tab, Design from the original on a brushed-skin method fills
@@ -397,7 +397,10 @@ USE
          add a cut. An upright cut can go through the whole model or just
          one level (the picker under it); Suggest cuts only cuts the level
          that's too wide, where the cut is solid, so you don't get thin
-         slivers. A part thinner than 20 mm is flagged in the list. Split
+         slivers. The cuts go along when you turn or resize the model, and
+         Ctrl+Z puts them back; one that can't go along exactly says what
+         changed, and parts that no longer fit are named.
+         A part thinner than 20 mm is flagged in the list. Split
          and save parts
          saves "<name> - part 1.stl" and so on in the scan's folder, with
          one peg on the part below each cut and a matching hole in the part
@@ -478,8 +481,17 @@ USE
          of the mother mold would catch on a leaning card as it comes off,
          the card says so and Build shell asks before it builds. A card that
          can't open the skin along its whole line isn't made, and says why:
-         cut that opening by hand. The shell itself leaves no room for a
-         card's flap. Cards stay in place when you turn or resize the model.
+         cut that opening by hand. Cards stay in place when you turn or
+         resize the model.
+         The flap needs room in the shell. With Loaded model set to Original,
+         the shell and the test slices go round it: the card with your
+         planned skin and clearance on both sides, and a little more in the
+         corner where it leaves the skin (the last number is under Limits on
+         the Mold tab, and is our judgment). The walls stay as thick, so the
+         box gets bigger where a flap stands out. A smaller Sticks out makes
+         it smaller. The pieces have to come off past the flap: a card where
+         two pieces part is best, and the card says so if one would catch. A
+         scan of a finished skin is fitted as it is, flap or no flap.
          Sticks out (50 mm),
          Thickness, Gap to model (0 fits exactly) and a Stiff edge along the
          outer edge are settings. Save seam card STL saves each card laid
@@ -492,6 +504,7 @@ USE
          Find gaps looks for them; Click a gap, then click it in the view,
          fills it at the angle that covers the most of the gap. Each web has
          Turn and Tilt sliders; Thickness (1 mm) is shared. It shows in blue;
+         Webs you haven't added yet go along when you turn or resize the model.
          Add webs joins them onto the model and Ctrl+Z takes them off. A gap
          has to be see-through from some angle to be found.
          The web bends where it has to so it meets the model all round,
