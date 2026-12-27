@@ -44,6 +44,11 @@ def _cuts(latex_obj, pieces, draft_deg):
     cuts, parts = {2: [first]}, {2: [{"hs": halves[0]["hs"], "pull": n}, {"hs": halves[1]["hs"], "pull": [-x for x in n]}]}
     if pieces > 2 and curve[0][1] > 0.2:
         more = ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2)
+        # the same two pieces can leave less when each comes off at its own best angle, which is what the Cuts tab counts
+        if more["before_pct"] < curve[0][1]:
+            curve[0][1] = more["before_pct"]
+            if not more["cuts"]:
+                parts[2] = [{"hs": q["hs"], "pull": more["pulls"][q["id"]]} for q in halves]
         k = 2 + len(more["cuts"])
         if k > 2:
             curve.append([k, min(curve[0][1], more["after_pct"])])
