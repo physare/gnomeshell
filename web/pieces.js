@@ -244,7 +244,7 @@ export class Mold {
     const cast = air && this.items.find((x) => x.q.name === "CAST");
     if (cast) { // where air stays, on the cast itself
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(air.at), 3)); g.computeVertexNormals();
-      cast.air = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: AIR, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })); cast.mesh.add(cast.air);
+      cast.air = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: AIR, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })); cast.mesh.add(cast.air);
     }
     this.st.apply();
   }
