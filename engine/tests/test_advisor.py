@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,6 +74,16 @@ class Measuring(unittest.TestCase):
         self.assertFalse(model("bust")["detail_seen"])
         self.assertIn("too coarse", " ".join(advisor.advise(model("bust"))["unknown"]))
         self.assertGreater(model("intricate")["detail_pct"], 20)
+
+
+class TwoPieces(unittest.TestCase):
+    def test_two_pieces_count_their_best_pull(self):
+        two = {"point": (0.0, 0.0, 0.0), "normal": (1.0, 0.0, 0.0), "overhang_pct": 23.16}
+        more = {"cuts": [], "before_pct": 17.73, "after_pct": 17.73, "pulls": {"1p": [1.0, 0.0, 0.2], "1n": [-1.0, 0.0, 0.2]}}
+        with mock.patch.object(measure.ms, "suggest_cut", return_value=two), mock.patch.object(measure.ms, "suggest_more_cuts", return_value=more):
+            curve, _, parts = measure._cuts(None, 6, 2.0)
+        self.assertEqual(curve, [[2, 17.73]])
+        self.assertEqual([q["pull"] for q in parts[2]], [more["pulls"]["1p"], more["pulls"]["1n"]])
 
 
 class Ranking(unittest.TestCase):

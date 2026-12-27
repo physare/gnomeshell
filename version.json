@@ -1,4 +1,4 @@
 {
-  "version": "0.32.1",
-  "notes": "- Many faults fixed. A scan with a dot in its name (gnome v1.5) opens again from Recent, building a shell no longer deletes a saved paint mask, and a change that fails leaves the model as it was.\n- Suggested cuts leave room for the pegs, so every part fits the printer with its pegs on.\n- The insert's thinnest concrete is right on tall models.\n- Phone scans: a dropped connection no longer keeps half a photo or holds up updates, and an old code on one phone no longer locks out the others."
+  "version": "0.32.2",
+  "notes": "- The Mold advisor no longer overstates how much surface still catches with two pieces: it now counts each piece coming off at its best angle, as the Cuts tab does."
 }
