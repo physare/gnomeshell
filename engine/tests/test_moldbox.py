@@ -3,7 +3,7 @@ the amount to pour, joints with room in them, and parts that pull straight off.
 
     blender -b --factory-startup --python engine/tests/test_moldbox.py
 or, with the bpy package installed:
-    python engine/tests/test_moldbox.py [Face|Block|Halves|Limbs|Printer|Choices|Engine ...]
+    python engine/tests/test_moldbox.py [Face|Block|Halves|Overhangs|Hand|Limbs|Printer|Choices|Engine ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -74,8 +74,39 @@ def egg():         # touches the bench at a point: no way in through its base
     return solid_of("egg", ("o", 0, 0, 30, 30))
 
 
+def egg_z(at):
+    return 30 - math.sqrt(900 - at[0] ** 2 - at[1] ** 2)
+
+
 def lamp(up=22):   # a post with a wide plate and a block hanging from it: air stays in the block
     return solid_of("lamp", ("c", 0, 0, 0, up + 20, 14, 14), ("c", 0, 0, up + 18, up + 30, 40, 40), ("b", 22, -6, up, 34, 6, up + 25))
+
+
+def ledges():      # a post with a ledge out over the parting plane on one side and one under it on the other
+    return solid_of("ledges", ("b", -20, -15, 0, 20, 15, 70), ("b", 19, 5, 20, 45, 13, 55), ("b", -45, -13, 20, -19, -5, 55))
+
+
+def roof(shut=False):  # a wide plate over the first side, on a post: the bed has to stand up under it. shut: with a foot below that the plate hangs over
+    more = [("b", -45, -12, 0, 45, -4, 70)] if shut else []
+    return solid_of("roof", ("b", -15, -15, 0, 15, 30, 70), ("b", -45, 20, 0, 45, 30, 70), *more)
+
+
+def twist():       # round parts out over the parting plane on one side and under it on the other
+    return solid_of("twist", ("c", 0, 0, 0, 90, 20, 20), ("o", 22, 10, 60, 10), ("o", 37, 15, 58, 12), ("o", -22, -10, 45, 10), ("o", -37, -15, 43, 13))
+
+
+def hook(shut):    # air stays in the end of the hook over the first side; the way to it runs under a rail, all along (shut) or part of it
+    return solid_of("hook", ("b", -20, -15, 0, 20, 15, 70), ("b", 19, 5, 40, 45, 16, 55), ("b", 34, 5, 12, 44, 13, 50), ("b", 19, 14, 0, 45, 17, 12.5 if shut else 5),
+                    ("b", -55, -13, 20, -19, -5, 65))
+
+
+def legs(wide=0):  # two feet: a way in through one leaves the other's air behind
+    return solid_of("legs", ("b", -40 - wide, -15, 50, 40 + wide, 15, 90), ("b", -40 - wide, -15, 0, -14 - wide, 15, 51), ("b", 14 + wide, -15, 0, 40 + wide, 15, 51))
+
+
+def tee(foot=False):  # a post with an arm out each way, and a foot under one of them
+    more = [("b", 14, -15, 0, 50, 15, 8)] if foot else []
+    return solid_of("tee", ("b", -15, -15, 0, 15, 15, 60), ("b", -50, -15, 40, 50, 15, 60), *more)
 
 
 # ------------------------------------------------------------ measuring
@@ -411,6 +442,176 @@ class Halves(Box):
             self.pulls_off(k, ["ORIGINAL"])
 
 
+class Overhangs(Halves):
+    """Parts that hang over the parting plane: the bed fills in under them."""
+
+    test_two_pours_fill_the_box = test_it_all_comes_apart = test_keys = test_bed_clearance = test_a_pour_plug_on_the_parting_line = None
+    CUT = {"parting": {"point": [0, 0, 30], "normal": [0, 1, 0]}}
+
+    def full(self, P):
+        """Both pours and the original fill the box, with nothing twice and nothing left out."""
+        c = P["cav"]
+        inside = ms._volume(self.obj("ORIGINAL"))
+        got = sum(self.rep["pours_mm3"]) + inside
+        self.assertAlmostEqual(got / ((c[3] - c[0]) * (c[4] - c[1]) * (c[5] - c[2])), 1, delta=0.004)
+
+    def under(self, most):
+        """The bed reaches the underside that hangs over it: how far short it stays, measured straight down from there."""
+        F = self.P["frame"]
+        co, t = ms._world_tris(self.obj("ORIGINAL"))
+        cen, nrm, _ = ms._tri_data(co, t)
+        pts, nr = spread(self.obj("ORIGINAL"), 6000)
+        z = (pts - np.array(F.translation)) @ self.n
+        orig, bed = tree(self.obj("ORIGINAL")), tree(self.obj("BOX_BED"))
+        d = -Vector(self.n)
+        look = [Vector(p) for p, q, h in zip(pts, nr, z) if q @ self.n < -0.9 and h > 2 and orig.ray_cast(Vector(p) + d * 0.05, d)[0] is None]
+        self.assertGreater(len(look), 100)
+        gaps = np.array([bed.ray_cast(p + d * 0.01, d)[3] for p in look])
+        self.assertGreater(gaps.min(), 0.2)  # it never touches
+        self.assertGreater(np.mean(gaps < most), 0.85)  # all but the very edge
+
+    def test_the_bed_fills_in_and_lifts_off(self):
+        for make in (ledges, roof):
+            P = self.halves(make, **self.CUT)
+            self.assertEqual(P["overhang_pct"], 0)
+            self.check()
+            self.full(P)
+            for r in ("RUBBER_1", "RUBBER_2"):  # nothing under a ledge but a lip narrower than half a millimeter along its edge: the ledge itself is 910 mm²
+                self.apart(r, "ORIGINAL", tuple(np.array(self.looks[r]["pull"]) * 1.0), most=45.0)
+            self.pulls_off("RUBBER_1", ["RUBBER_2"])
+        P = self.halves(ledges, **self.CUT)
+        self.under(1.6)
+        self.assertGreater(self.rep["filled_cm2"], 5)
+
+    def test_round_parts(self):
+        P = self.halves(twist, **self.CUT)
+        self.assertGreater(P["catch_pct"], 3)
+        self.assertLess(P["overhang_pct"], 0.5)
+        self.check()
+        self.full(P)
+        self.assertGreater(self.rep["filled_cm2"], 3)
+        for r in ("RUBBER_1", "RUBBER_2"):
+            self.apart(r, "ORIGINAL", tuple(np.array(self.looks[r]["pull"]) * 3.0), most=60.0)
+
+    def test_nothing_is_filled_that_could_not_come_out(self):
+        P = self.halves(lambda: roof(True), **self.CUT)
+        self.check()
+        self.assertGreater(P["overhang_pct"], 5)  # the plate over the foot still catches, and the screen says so
+        self.assertTrue(any("still catches" in t for t in self.rep["notes"]))
+
+    def test_a_vent_rod_under_an_overhang(self):
+        for shut in (False, True):
+            P = self.halves(lambda: hook(shut), **self.CUT)
+            rods = [r for r in P["rods"] if r["kind"] == "vent"]
+            self.assertEqual([r["late"] for r in rods], [shut])  # all of it where the bed stands: it goes in for the second pour
+            self.check()
+            self.full(P)
+            if not shut:
+                self.apart("BOX_VENT_1", "BOX_BED")
+            self.pulls_off("BOX_VENT_1", ["ORIGINAL", "BOX_END_1", "RUBBER_1", "RUBBER_2"], far=100)
+
+
+class Hand(Box):
+    """The pour opening placed by hand."""
+
+    ACROSS = {"parting": {"point": [0, 0, 0], "normal": [0, 1, 0]}}
+
+    def sprue(self):
+        """The plug alone: what of the part it is printed on stands in the rubber's room."""
+        c, host = self.P["cav"], self.obj("BOX_END_1" if self.P["kind"] == "halves" else "BOX_BASE")
+        room = mb._cube([c[0] + 0.01, c[1] + 1, c[2] + 1], [c[3], c[4] - 1, c[5]])
+        if self.P["kind"] == "block":
+            room.data.transform(Matrix.Translation((0, 0, 0.01)))
+        room.data.transform(self.P["frame"])
+        ms._fast_bool(room, host, "INTERSECT")
+        return room
+
+    def no(self, make, at, words, **spec):
+        shapes.clear()
+        with self.assertRaises(mb.Unsuited) as e:
+            mb.plan(make(), dict({"kind": "halves", "pour_at": at}, **spec), DATA, SET)
+        self.assertIn(words, str(e.exception))
+        self.assertTrue(e.exception.plan["pour"]["bad"])
+
+    def test_it_goes_where_it_was_put(self):
+        for make, kind, at in ((egg, "block", [8, -4, 2.0]), (tee, "halves", [33, 6, 40])):
+            z = egg_z(at) if make is egg else at[2]
+            P = self.make(make, kind, pour_at=[at[0], at[1], z], **(self.ACROSS if kind == "halves" else {}))
+            self.assertEqual([[round(v, 2) for v in r["at"]] for r in P["rods"] if r["kind"] == "pour"], [at[:2]])
+            self.assertEqual(P["pour"]["by"], "hand")
+            up = np.array([0, 0, 1.0])
+            holes = [n for n in self.looks if n.startswith("RUBBER")]
+            for dx, dy in ((0, 0), (8, 0), (0, 8), (-8, 0), (0, -8)):  # open from outside, right up to the model
+                for n in holes:
+                    h = tree(self.rubber(n)).ray_cast(Vector((at[0] + dx, at[1] + dy, -T - 5)), Vector(up))[0]
+                    self.assertTrue(h is None or h.z > z - 0.1, (n, h))
+            self.assertEqual(len([s for s in P["screws"] if [round(v, 2) for v in s[:2]] == at[:2]]), 1)
+            # rubber under all the rest of the base
+            self.assertAlmostEqual(P["face"], -T)
+
+    def test_the_sprue_comes_out_of_both_halves(self):
+        for y in (0, 9, -9):
+            P = self.make(tee, "halves", pour_at=[35, y, 40], **self.ACROSS)
+            self.assertFalse(any("sprue" in t for t in P["notes"]))
+            plug = self.sprue()
+            for r in ("RUBBER_1", "RUBBER_2"):
+                self.pulls_off(r, ["ORIGINAL"])
+                for d in (0.0, 1.0):
+                    self.assertLess(shared(self.obj(r), plug, tuple(np.array(self.looks[r]["pull"]) * d)), 260.0 if y else 40.0, (y, r, d))  # off the parting line, lips up to 1 mm thick: under the plug alone that would be 1000
+            self.pulls_off("BOX_END_1", ["RUBBER_1", "RUBBER_2", "ORIGINAL", "BOX_SIDE_1", "BOX_SIDE_2"])
+            self.apart("BOX_BED", "BOX_END_1")
+            for d in (1.0, 5.0, 40.0):
+                self.apart("BOX_BED", "BOX_END_1", tuple(np.array(self.parts["BOX_BED"]["pull"]) * d))
+        # parted the other way, the post stands between the sprue and the way out
+        P = self.make(tee, "halves", pour_at=[35, 0, 40], parting={"point": [0, 0, 0], "normal": [1, 0, 0]})
+        self.assertTrue(any("sprue is caught" in t for t in P["notes"]))
+
+    def test_a_closed_base_needs_a_cut(self):
+        P = self.make(peg, "block", pour_at=[5, 2, 0])
+        self.assertEqual(P["guide"]["top"], 70)
+        self.assertIn("cut down one side", P["fit"]["block"]["why"])
+        self.assertTrue(any("across the base to the pour opening" in t for t in mb.steps(P, self.rep)))
+        self.pulls_off("BOX_BASE", ["RUBBER_1", "ORIGINAL"])
+        with_hand = self.rep["pours_mm3"][0]
+        P = self.make(peg, "block")
+        self.assertEqual((P["pour"]["by"], P["guide"]), ("base", None))
+        self.assertGreater(with_hand, self.rep["pours_mm3"][0] * 1.1)  # the rubber under the base
+        P = mb.plan(self.o, {"kind": "block", "pour_at": [5, 2, 0], "cut": "none"}, DATA, SET)
+        self.assertTrue(any("Without a cut" in t for t in P["notes"]))
+
+    def test_trapped_air_is_told(self):
+        P = self.make(legs, "block", pour_at=[-27, 0, 0], vents=False)
+        note = next(t for t in P["notes"] if "traps air" in t)
+        self.assertIn("39 cm³", note)  # the other leg, 26 x 30 x 50
+        self.assertIn("leaves none", note)
+        P = self.make(legs, "block", pour_at=[-27, 0, 0])  # a vent lets it out
+        self.assertFalse(any("traps air" in t for t in P["notes"]))
+        self.assertEqual([r["kind"] for r in P["rods"]], ["pour", "vent"])
+
+    def test_places_that_will_not_do(self):
+        self.no(tee, [0, 0, 60], "faces away from the base")
+        self.no(tee, [15, 0, 30], "faces away from the base")
+        self.no(lambda: tee(True), [35, 0, 40], "Another part of the model is between")
+        self.no(legs, [0, 0, 50], "run into another part")
+        self.no(lambda: lamp(60), [-33, 0, 78], "side of the box", kind="block")
+        self.no(lambda: solid_of("pin", ("c", 0, 0, 0, 30, 4, 4), ("c", 0, 0, 29, 60, 30, 30)), [0, 0, 0], "too narrow")
+        P = self.make(peg, "block", pour_at=[17, 0, 0])
+        self.assertTrue(any("meets the model here" in t for t in P["notes"]))
+
+    def test_the_choice_is_kept_only_when_there_is_one(self):
+        self.assertNotIn("pour_at", mb.check({}, DATA))
+        self.assertNotIn("pour_at", mb.check({"pour_at": None}, DATA))
+        self.assertEqual(mb.check({"pour_at": [1.23456, 2, 3]}, DATA)["pour_at"], [1.23, 2.0, 3.0])
+        for bad in ([1, 2], "here", [1, 2, float("nan")]):
+            with self.assertRaises(RuntimeError):
+                mb.check({"pour_at": bad}, DATA)
+
+    def test_spouts_of_the_model_come_first(self):
+        P = mb.plan(peg(), {"kind": "block", "pour_at": [0, 0, 0]}, DATA, SET, [{"kind": "pour", "top": [0, 0, 0], "dir": [0, 0, -1], "d": 20, "h": 0}])
+        self.assertEqual(P["pour"]["by"], "spouts")
+        self.assertTrue(any("own spouts" in t for t in P["notes"]))
+
+
 class Limbs(Halves):
     """Arms, a hat brim and a hand well under the parting plane."""
 
@@ -427,6 +628,10 @@ class Limbs(Halves):
         cav = P["cav"]
         room = (cav[3] - cav[0]) * (cav[4] - cav[1]) * (cav[5] - cav[2])
         self.assertAlmostEqual((sum(self.rep["pours_mm3"]) + ms._volume(self.obj("ORIGINAL"))) / room, 1, delta=0.01)
+
+
+def _bead(at, r=3.0):
+    return solid_of("bead", ("o", *at, r))
 
 
 class Printer(Box):
@@ -446,6 +651,77 @@ class Printer(Box):
             got[base] = got.get(base, 0) + ms._volume(q["obj"])
         for k, v in was.items():
             self.assertAlmostEqual(got[k] / v, 1, delta=0.02)  # only the pegs' clearance is gone
+
+    def lapped(self, vol, walls=("BOX_END", "BOX_SIDE")):
+        """Split the walls and check every joint. Returns the parts by the wall they come from."""
+        was = {q["label"]: q for q in self.parts.values() if q["name"].startswith(walls)}
+        parts, told = mb.split_big([dict(q, obj=mb._copy(q["obj"], q["name"])) for q in was.values()], vol, SET)
+        told = {t["piece"]: t for t in told}
+        import split as sp
+        out = {}
+        for q in parts:
+            out.setdefault(next(k for k in was if q["label"].startswith(k)), []).append(q)
+        for k, bits in out.items():
+            if len(bits) == 1:
+                continue
+            self.assertEqual(told[k]["parts"], len(bits))
+            lap = told[k]["lap_mm"]
+            self.assertGreaterEqual(lap, 4 * L["box_wall_mm"])
+            whole = was[k]["obj"]
+            self.assertAlmostEqual(sum(ms._volume(q["obj"]) for q in bits) / ms._volume(whole), 1, delta=0.02)
+            for i, q in enumerate(bits):
+                co = ms._world_tris(q["obj"])[0] @ q["R"].T
+                self.assertTrue(sp.fits((*sp._footprint(co, vol=vol), float(np.ptp(co[:, 2]))), vol)[0], q["label"])
+                self.assertEqual(ms._welded_open_edges(q["obj"].data), 0, q["label"])
+                self.assertEqual(len(ms._pieces_by_area(self.bm(q["obj"]))), 1, q["label"])
+                self.assertLess(shared(whole, q["obj"]) / ms._volume(q["obj"]) - 1, 0.001)
+                self.assertGreater(shared(whole, q["obj"]) / ms._volume(q["obj"]), 0.999)  # nothing outside the wall it was
+                for r in bits[i + 1:]:
+                    self.assertLess(shared(q["obj"], r["obj"]), 0.5, (q["label"], r["label"]))
+        return was, out, told
+
+    def test_the_parts_of_a_wall_overlap(self):
+        import lap
+        self.make(shapes.relief, "face")
+        was, out, told = self.lapped((180.0, 180.0, 180.0))
+        for k, bits in out.items():
+            a, b = bits
+            pull = Vector(was[k]["pull"])
+            over = told[k]["lap_mm"]
+            # through the wall in the middle of the overlap there are two layers, one from each part, with only room for glue between them
+            ca, cb = (ms._world_tris(q["obj"])[0] for q in bits)
+            axis = int(np.argmax(np.abs(cb.mean(0) - ca.mean(0))))
+            lo, hi = max(ca[:, axis].min(), cb[:, axis].min()), min(ca[:, axis].max(), cb[:, axis].max())
+            self.assertAlmostEqual(hi - lo, over - SET["peg_clear_mm"], delta=0.05)
+            glued = shared(mb._copy(a["obj"], "t_a"), b["obj"], tuple(pull * (lap.ROOM + 0.05))) + shared(a["obj"], b["obj"], tuple(-pull * (lap.ROOM + 0.05)))
+            tall = float(np.ptp(ca[:, 2]))
+            self.assertGreater(glued / 0.05 / tall, 3.0 * L["box_wall_mm"])  # mm of glue across the joint, where a plain cut has the wall's thickness
+            # one prints outside down and the other inside down, so neither overlap hangs in the air
+            self.assertLess(Vector(a["down"]).dot(Vector(b["down"])), -0.99)
+            for q in bits:
+                self.assertLess(lap._hang(q["obj"], q["down"]), lap.AIR, q["label"])  # the groove for the base at most; an overlap is 900
+            self.assertEqual(told[k]["supports"], [])
+
+    def test_a_wall_too_big_both_ways(self):
+        self.make(shapes.mushroom, "block")
+        was, out, told = self.lapped((120.0, 120.0, 120.0))
+        self.assertTrue(all(len(v) >= 4 for v in out.values()))
+        self.assertTrue(all(not t["supports"] for t in told.values()))
+        # no joint runs through a hole for a rod: each one is whole in one part
+        for k in ("End 1", "End 2"):
+            pull = Vector(was[k]["pull"])
+            whole = tree(was[k]["obj"])
+            co = ms._world_tris(was[k]["obj"])[0]
+            self.assertGreater(len(out[k]), 4)
+            self.assertIsNotNone(whole.find_nearest(Vector(co[0]))[0])
+            self.assertGreater(abs(pull.x) + abs(pull.y), 0.9)
+
+    def test_a_joint_keeps_clear_of_the_pour_plug(self):
+        self.make(egg, "halves")
+        was, out, told = self.lapped((100.0, 100.0, 100.0))
+        c = Vector((0, 0, -T / 2))
+        self.assertEqual(sum(tree(q["obj"]).ray_cast(Vector((9, 0, -5.0)), Vector((-1, 0, 0)))[0] is not None and
+                             ms._volume(q["obj"]) > 0 and shared(q["obj"], _bead(c)) > 1 for q in out["Pour end"]), 1)
 
     def test_parts_that_fit_stay_whole_and_lie_flat(self):
         self.make(plaque, "face")
@@ -569,6 +845,32 @@ class Engine(unittest.TestCase):
         self.assertIn("flat relief", no["unsuited"])
         self.assertNotIn("previews", no)
 
+    def test_the_pour_opening_goes_along_with_the_model(self):
+        """The screen keeps the place on the scan as loaded and puts it through the engine's "frame"."""
+        sv = self.sv
+        info = sv.job_load(self.stl["vase"], "Spot.stl")
+        at = Vector((6.0, 3.0, 0.0))
+        spec = lambda i: {"kind": "halves", "pour_at": list(Matrix(i["frame"]) @ at)}  # noqa: E731
+        near = lambda i, want: self.assertLess((Matrix(i["frame"]) @ at - Vector(want)).length, 0.02)  # noqa: E731
+        near(info, (6, 3, 0))
+        old = sv.job_box_preview(spec(info))
+        self.assertEqual(old["pour"]["by"], "hand")
+        turned = sv.job_prep("rotate", {"axis": "z", "deg": 90})
+        near(turned, (-3, 6, 0))
+        sized = sv.job_prep("scale", [1.5, 1.5, 1.5])
+        near(sized, (-4.5, 9, 0))
+        self.assertEqual([round(v, 1) for v in sv.job_box_preview(spec(sized))["pour"]["at"][:2]], [-4.5, 9.0])
+        near(sv.job_prep("undo"), (-3, 6, 0))
+        near(sv.job_prep("redo"), (-4.5, 9, 0))
+        near(sv.job_load_recent("Spot"), (-4.5, 9, 0))  # opened again, as it was left
+        over = sv.job_prep("rotate", {"axis": "x", "deg": 180})  # stood on its head: the place faces away from the base now, and that is said
+        no = sv.job_box_preview(spec(over))
+        self.assertIn("faces away", no["unsuited"])
+        self.assertTrue(no["pour"]["bad"])
+        near(sv.job_prep("reset"), (6, 3, 0))
+        with self.assertRaises(RuntimeError):
+            sv.job_box_build({"kind": "face", "pour_at": ["x", 1, 2]}, sv.load_settings())
+
     def test_a_planned_skin_is_not_used(self):
         sv = self.sv
         sv.job_load(self.stl["plaque"], "Skin.stl")
@@ -636,7 +938,7 @@ class Engine(unittest.TestCase):
         self.assertTrue(all("mold box" in t for t in queued) and queued)
 
 
-GROUPS = ("Face", "Block", "Halves", "Limbs", "Printer", "Choices", "Engine")
+GROUPS = ("Face", "Block", "Halves", "Overhangs", "Hand", "Limbs", "Printer", "Choices", "Engine")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or None
     ok = unittest.main(argv=[sys.argv[0]] + (names or []), exit=False, verbosity=1).result.wasSuccessful()

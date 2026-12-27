@@ -281,7 +281,9 @@ USE
            Two halves: a printed bed holds the original up to an upright cut
              while the first half is poured, so no clay is needed. Turn the
              box over, take the bed off, and pour the second half against the
-             first. Cones on the bed leave keys that line the halves up. Best
+             first. Where a part hangs over the bed, the bed stands up under
+             it, so the first pour cannot run beneath. Cones on the bed leave
+             keys that line the halves up. Best
              upright cut picks the cut; Cut 1, Cut 2 and so on are your own
              from the Cuts tab, and have to stand straight up.
          If a kind doesn't suit the model, it says why. Rubber wall and Rubber
@@ -290,10 +292,18 @@ USE
          keep it from floating; Glue leaves the holes out. Air vents run from
          each spot where air would stay in the cast to the pour opening. A
          long vent is a rod you push in from outside and pull out first.
+         Pour opening: Suggested place is through the base where it is wide
+         enough, or a printed plug. For your own place, press Place on model
+         and click a spot that faces the base. The base is then closed around
+         the opening, so it takes more rubber, and one block has to be cut to
+         open. It says so when a place cannot work, traps air or catches. The
+         place stays on the model when you turn or size it.
          Build mold box saves "mold box.3mf" (every plate), a 3MF for each
          plate, an STL for each part and "mold box - assembled.3mf" to look
-         at. Parts lie flat to print. Ones too big for the printer are split:
-         glue those joints so they don't leak. Send mold box to printers works
+         at. Parts lie flat to print. Ones too big for the printer are split.
+         The parts of a side or an end overlap: lay down first the ones with
+         the overlap on the outside, spread glue over the whole overlap and
+         clamp it. Glue the other joints too, so nothing leaks. Send mold box to printers works
          as it does for a shell. After a build, Order of work lists what to do
          step by step.
          The four sides fit together with tongues and grooves. Clamp the two
