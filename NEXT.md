@@ -56,6 +56,7 @@ Done in 0.37.1: the base of a mold box that is split for the printer lies edge t
 
 Done in 0.37.2: collapsed totals that leave out release agent and sealer say so. U.S. Composites states that its resin prices include the hardener (`polyesters.html` and `prices.html`, read 2026-12-27), so fiberglass totals have it. The two-part rubbers and the troweled plastic are priced by the unit, one price for the weight of both parts.
 
+Done in 0.37.3: mother mold material, weight and printed parts are figured on the outside of the rubber (the planned skin, or the thickness advised for that method; nothing for a scan declared a finished skin). The area is grown as a box of the model's size does (`over_rubber` in `engine/advisor.py`). Against the real offset surface of seven scans and five test shapes it was within 3% for most at 3 mm, and within 15% on all but a noisy scan (+20%); the bare model ran up to 25% low. How the mother molds rank is unchanged.
 
 In order:
 

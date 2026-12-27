@@ -10,6 +10,7 @@ except ImportError:
 import copy
 import datetime
 import json
+import math
 import os
 import sys
 import tempfile
@@ -162,11 +163,43 @@ class Cost(unittest.TestCase):
         c, F = x["estimate"]["cost"], DATA["mothers"]["fiberglass"]["facts"]
         mat, resin = c["lines"][1:3]
         self.assertEqual((mat["key"], resin["key"], c["complete"]), ("fiberglass_mat", "fiberglass_resin", True))
-        kg = m["skin_mm2"] * DATA["limits"]["fiberglass_layers"]["value"] * F["layer_mm"]["value"] / 1e6 * F["density_g_cc"]["value"] * 1.15
+        kg = advisor.over_rubber(m, x["amount"]["thickness_mm"])["skin_mm2"] * DATA["limits"]["fiberglass_layers"]["value"] * F["layer_mm"]["value"] / 1e6 * F["density_g_cc"]["value"] * 1.15
         self.assertAlmostEqual(mat["kg"] + resin["kg"], kg, places=6)
         self.assertTrue(0.3 <= mat["kg"] / kg <= 0.36)
         self.assertEqual([r["key"] for r in c["extras"]], ["release_agent", "sealer"])  # the hardener comes with the resin
         self.assertTrue(all("hardener" in r["size"] for r in E.load_prices()["fiberglass_resin"]))
+
+    def test_the_mother_mold_lies_on_the_rubber(self):
+        # By hand: a half ball of radius 100 mm under 10 mm of rubber is a half ball of 110 mm.
+        ball = {"dims": [200, 200, 100], "skin_mm2": 2 * math.pi * 100 ** 2}
+        self.assertAlmostEqual(advisor.over_rubber(ball, 10)["skin_mm2"], 2 * math.pi * 110 ** 2)
+        # A block 100 x 60 x 40 mm: 18800 mm2 of top and sides. 5 mm out, 110 x 70 x 45 has 23900.
+        block = {"dims": [100, 60, 40], "skin_mm2": 18800}
+        self.assertAlmostEqual(advisor.over_rubber(block, 5)["skin_mm2"], 23900)
+        self.assertIs(advisor.over_rubber(block, 0), block)
+        self.assertEqual(advisor.rubber_over(None, "latex", 3), (3.0, 0.5))
+        planned = {"model": "original", "material": "latex", "thickness_mm": 4.5, "clearance_mm": 1}
+        self.assertEqual(advisor.rubber_over(planned, "latex", 3), (4.5, 1.0))  # the planned skin
+        self.assertEqual(advisor.rubber_over(planned, "urethane_brush", 9.5), (9.5, 1.0))  # planned for another rubber
+        self.assertEqual(advisor.rubber_over({"model": "finished"}, "latex", 3), (0.0, 0.0))  # the scan has it already
+
+    def test_every_mother_mold_over_a_skin_counts_the_rubber(self):
+        m, S2 = shape(), dict(S)
+        def all_costs(planned):
+            a = advisor.advise(m, None, DATA, planned=planned)
+            return a, {x["id"]: x for x in E.add_to(a, DATA, ALL, S2)["methods"]}
+        a, over = all_costs(None)
+        _, bare = all_costs({"model": "finished"})
+        x = over["latex"]
+        for mo in x["mothers"]:
+            old = next(q for q in bare["latex"]["mothers"] if q["id"] == mo["id"])
+            self.assertEqual((mo["points"], mo["verdict"]), (old["points"], old["verdict"]))  # how they rank stays
+            new_c = E.cost(x, mo, m, a["inputs"], DATA, ALL, S2)
+            old_c = E.cost(bare["latex"], old, m, a["inputs"], DATA, ALL, S2)
+            more = [n["kg"] > o["kg"] for n, o in zip(new_c["lines"][1:], old_c["lines"][1:]) if n["kg"] is not None]
+            self.assertTrue(all(more), mo["id"])
+            self.assertEqual(new_c["lines"][0], old_c["lines"][0])  # the rubber itself is as before
+        self.assertEqual(over["urethane_pour"]["estimate"]["cost"], bare["urethane_pour"]["estimate"]["cost"])
 
     def test_each_product_has_its_own_price(self):
         real, got = E.load_prices(), advisor.advise(shape(), None, DATA)
@@ -369,7 +402,7 @@ def estimate_for(sv, x):
     """The cost with the printed mother mold, whichever is recommended."""
     mo = next(m for m in x["mothers"] if m["id"] == "printed")
     latex, s, data = sv._latex(), sv.load_settings(), sv._advisor_data()
-    return E.cost(x, mo, sv._measured(latex), advisor.DEFAULTS, data, {}, s, False, sv._printed_now(latex, s, data).get(x["id"]))
+    return E.cost(x, mo, sv._measured(latex), advisor.DEFAULTS, data, {}, s, sv._printed_now(latex, s, data).get(x["id"]))
 
 
 if __name__ == "__main__":

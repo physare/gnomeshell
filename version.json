@@ -1,4 +1,4 @@
 {
-  "version": "0.37.2",
-  "notes": "- Totals that leave out release agent and sealer now say so.\n- Fiberglass resin prices now say the hardener is included, as the seller states."
+  "version": "0.37.3",
+  "notes": "- The estimated cost now figures a mother mold on the outside of the rubber instead of on the bare model, so mother mold weights and costs come out higher than before."
 }
