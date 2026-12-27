@@ -394,7 +394,9 @@ USE
          the defaults, the 50 mm flange, the 4 mm shim, its gap to the skin,
          the keys, the bolt holes and their spacing are our judgment, under
          Limits. No mother mold has been made with these shims yet, so try it
-         on something small first. The shims are not in the estimated cost.
+         on something small first. The estimated cost counts the shell with
+         its flanges and the printed shims once you have shown or saved them.
+         Before that it goes by the model's surface alone.
        - Build sheet (Mold tab, on every method): the method as a page for the
          bench, on US Letter. It opens in its own window with Print and Save as
          PDF, which saves "<scan> - build sheet - <method>.pdf" in the scan's

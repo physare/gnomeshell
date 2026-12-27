@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import advisor  # noqa: E402
+import estimate  # noqa: E402
 import handlaid as hl  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import moldbox  # noqa: E402
@@ -389,6 +390,27 @@ class Save(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Not ready"):
             server.job_hand_save(dict(self.hand, pieces=capped(60, True)))
         self.assertFalse([f for f in os.listdir(self.dir) if server.SHIM_FILES in f])
+
+    def test_the_cost_goes_by_the_shell_and_its_shims(self):
+        def latex():
+            a = server.job_advise({"casting": "concrete", "casts": 10, "original": "unknown"})
+            x = next(m for m in a["methods"] if m["id"] == "latex")
+            return x, a, {k: v["used"] for k, v in x["estimate"]["mothers"].items()}
+        before = latex()[2]
+        i = server.job_hand_preview(self.hand)
+        x, a, after = latex()
+        self.assertEqual({k for k in after if after[k] != before[k]}, {"paste"})  # only the one that was worked out
+        data, s = server._advisor_data(), server.load_settings()
+        L, mo = {k: float(v["value"]) for k, v in data["limits"].items()}, next(m for m in x["mothers"] if m["id"] == "paste")
+        size = dict(i["printed"], shell_mm3=i["shell_mm3"])
+        lines = {q["what"]: q for q in estimate.cost(x, mo, a["measures"], a["inputs"], data, estimate.load_prices(), s, True, {"hand": {"paste": size}})["lines"]}
+        waste = 1 + L["waste_pct"] / 100
+        self.assertAlmostEqual(lines["Mother mold"]["kg"], i["shell_mm3"] / 1e6 * waste, places=6)  # Plasti-Paste II: 1.0 g/cc
+        self.assertAlmostEqual(lines["Printed shims"]["kg"], estimate.filament_kg(size["mm3"], size["mm2"], float(s["shell_infill_pct"]), 1.24) * waste, places=6)
+        self.assertNotIn("Printed shims", {q["what"] for q in estimate.cost(x, mo, a["measures"], a["inputs"], data, estimate.load_prices(), s, True)["lines"]})
+        # back to the first guess when the skin changes
+        server._latex()["skin"] = json.dumps(dict(SKIN, thickness_mm=4.0))
+        self.assertEqual(latex()[2]["paste"], before["paste"])
 
     def test_the_sheet_counts_the_same(self):
         r = server.job_hand_save(self.hand)

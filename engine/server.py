@@ -70,7 +70,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.39.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.39.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2952,6 +2952,17 @@ def _printed_now(latex, s, data):
     if info:
         kg = sum(p["kg"] for p in _box_pours(info["spec"], info["pours_mm3"], data))
         out.setdefault(plaster.METHOD, {})["plaster"] = {"kg": kg, "mm3": size["mm3"], "mm2": size["mm2"]}
+    # a mother mold laid up by hand goes by its own pieces and shims in the same way: as last shown, else as saved
+    laid, b = dict(STATE.get("hand_seen") or {}), built.get("hand")
+    if b and b.get("hand") and b["hand"]["mother"] not in laid:
+        laid[b["hand"]["mother"]] = {"inputs": b["inputs"], "info": b["hand"]}
+    for mo, q in laid.items():
+        was, size = q["inputs"], q["info"].get("printed")
+        now = _hand_inputs(latex, {"mother": mo, "pieces": was["cuts"], "two_piece": was["two_piece"], "seam_cards": was["seam_cards"]}, s)
+        if q["info"]["ready"] and size and sheet.same(was, now):
+            for k in advisor.BRUSHED:
+                if not sheet.other_skin(was.get("skin"), k, data):
+                    out.setdefault(k, {}).setdefault("hand", {})[mo] = dict(size, shell_mm3=q["info"]["shell_mm3"])
     return out
 
 

@@ -197,17 +197,21 @@ def _life(x, mat, casting):
     return LIFE.get((mat["rubber"], casting))
 
 
-def _mother_kg(mo, m, waste):
+def _mother_kg(mo, m, waste, mm3=None):
+    """What a shell laid up by hand takes, waste included. mm3: the shell itself, once it was worked out; without it the model's surface times the thickness."""
     w, F = mo["weight_kg"], mo["facts"]
-    if w is None:
+    if mm3:
+        rho = advisor._mid((F.get("density_g_cc") or {}).get("value"))
+        w = None if rho is None else mm3 / 1e6 * rho
+    elif w is None:
         t, rho = advisor._mid((F.get("thickness_mm") or {}).get("value")), advisor._mid((F.get("density_g_cc") or {}).get("value"))
         w = None if t is None or rho is None else m["skin_mm2"] * t / 1e6 * rho
     return None if w is None else w * waste
 
 
-def laminate(mo, m, waste):
+def laminate(mo, m, waste, mm3=None):
     """What a fiberglass shell takes: (mat kg, resin kg, resin L), waste included."""
-    kg, F = _mother_kg(mo, m, waste), mo["facts"]
+    kg, F = _mother_kg(mo, m, waste, mm3), mo["facts"]
     glass, resin = (advisor._mid((F.get(k) or {}).get("value")) for k in ("glass_pct", "resin_g_cc"))
     if None in (kg, glass, resin):
         return None, None, None
@@ -216,6 +220,7 @@ def laminate(mo, m, waste):
 
 def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, insert_l=None):
     """What one mold costs in materials. built: {"shell" | "box": {"mm3", "mm2"}} for printed parts that are still right.
+    "hand": {mother mold: {"shell_mm3", "mm3", "mm2"}}: a shell laid up by hand and its printed shims, once they were shown or saved.
     insert_l: the silicone for the insert, when one is chosen (it goes in the printed mother mold only)."""
     mat, a, built = data["materials"][x["id"]], x["amount"], built or {}
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
@@ -226,6 +231,8 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
     def printed(what, shape, made):
         kg = None if shape is None or not rho else filament_kg(shape[0], shape[1], float(settings["shell_infill_pct"]), rho) * waste
         lines.append({"what": what, "key": "filament", "kg": kg, "l": None, "note": "As built" if made else "Estimated from the size, before it is built"})
+    laid = (built.get("hand") or {}).get(mo["id"]) if mo else None
+    shell, by = laid and laid["shell_mm3"], "From the shell's pieces, flanges included" if laid else None
     if mo and mo["id"] == "printed":
         b = built.get("shell")
         two = x["seam"]["id"] in ("two_piece", "multi_piece")
@@ -236,13 +243,13 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
         if insert_l:
             lines.append({"what": "Insert", "key": "insert_silicone", "name": "Silicone", "kg": None, "l": insert_l, "note": None})
     elif mo and mo["id"] == "fiberglass":
-        mat_kg, res_kg, res_l = laminate(mo, m, waste)
-        lines.append({"what": "Mother mold", "key": "fiberglass_mat", "kg": mat_kg, "l": None, "note": None})
-        lines.append({"what": "Mother mold", "key": "fiberglass_resin", "kg": res_kg, "l": res_l, "note": None})
+        mat_kg, res_kg, res_l = laminate(mo, m, waste, shell)
+        lines.append({"what": "Mother mold", "key": "fiberglass_mat", "kg": mat_kg, "l": None, "note": by})
+        lines.append({"what": "Mother mold", "key": "fiberglass_resin", "kg": res_kg, "l": res_l, "note": by})
         if x["seam"]["id"] in ("two_piece", "multi_piece"):
             printed("Flange", flange_shape(m, settings), None)
     elif mo:
-        lines.append({"what": "Mother mold", "key": mo["id"], "kg": _mother_kg(mo, m, waste), "l": None, "note": None})
+        lines.append({"what": "Mother mold", "key": mo["id"], "kg": _mother_kg(mo, m, waste, shell), "l": None, "note": by})
         if mo["id"] == "plaster":  # plaster with fiber: how much fiber isn't known
             lines.append({"what": "Reinforcement", "key": "fiber", "kg": None, "l": None, "note": None})
         if x["seam"]["id"] in ("two_piece", "multi_piece"):
@@ -252,6 +259,10 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
         printed("Mold box", (b["mm3"], b["mm2"]) if b else mold_box_shape(m, x, L), b)
     elif real:
         printed("Printed box and dams", (real["mm3"], real["mm2"]), built.get("box"))
+
+    if laid and laid["mm3"]:
+        kg = filament_kg(laid["mm3"], laid["mm2"], float(settings["shell_infill_pct"]), rho) * waste if rho else None
+        lines.append({"what": "Printed shims", "key": "filament", "kg": kg, "l": None, "note": "From the shims themselves"})
 
     def total(molds=1):
         """Each material bought once for everything it's used in."""
