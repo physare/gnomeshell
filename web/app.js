@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.36.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.36.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3566,7 +3566,7 @@ function advCard(x) {
   const a = x.amount, reasons = x.reasons.map((r, i) => `<li class="${r.points <= -100 ? "stop" : r.good ? "good" : "less"}"><span>${advReason(x, r, i)}${r.source ? ` ${advSource(r.source)}` : ""}</span>${advPlace(x.id + "|" + i)}</li>`).join("");
   const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.${m.id === "plaster" ? " Glass fiber: amount unknown." : ""}</p></div>`).join("");
   const kv = [...(x.products.length ? [] : [["Example", maskEsc(x.example)]]), [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
-    ["Build-up", maskEsc(a.coats)], ...(isPlaster(x.id) ? [["Plaster in the cost", `<span title="Estimate: the model's surface times the wall, with extra for waste.">${advKg(a.kg)}</span>`], ["To mix", "See Mold box, from the pieces"]] : [["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${advL(a.l)} · ${advKg(a.kg)}</span>`]])];
+    ["Build-up", maskEsc(a.coats)], ...(isPlaster(x.id) ? plasterRows(x) : [["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${advL(a.l)} · ${advKg(a.kg)}</span>`]])];
   const body = `<button type="button" class="btn adv-look" data-pieces="${x.id}">${svgI(EYE)}Preview the pieces</button><div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
     ${ADV.sel?.key === x.id + "|seam" ? advPlace(x.id + "|seam") : ""}
     ${advSimilar(x.id)}
@@ -3628,6 +3628,9 @@ const markSize = () => Math.max(...(S.scan?.size || S.scan?.dims || [200]).map(N
 const showOf = (key) => { const [id, k] = key.split("|"), x = ADV.r?.methods.find((m) => m.id === id); return x && (k === "seam" ? x.seam_show : x.reasons[+k]?.show); };
 const advReason = (x, r, i) => (canShow(ADV.r.places, r.show) ? `<button type="button" class="adv-show" data-advshow="${x.id}|${i}" aria-pressed="${ADV.sel?.key === x.id + "|" + i}"><span>${advText(r.text)}</span>${svgI(EYE)}</button>` : advText(r.text));
 const advPill = (x) => (canShow(ADV.r.places, x.seam_show) ? `<button type="button" class="chip plain adv-pill" data-advshow="${x.id}|seam" aria-pressed="${ADV.sel?.key === x.id + "|seam"}">${maskEsc(x.seam.name)}${svgI(EYE)}</button>` : `<span class="chip plain">${maskEsc(x.seam.name)}</span>`);
+// the dry plaster the cost goes by: the pieces' own once they were shown or built, before that a guess from the surface
+const plasterRows = (x) => { const q = x.estimate.cost.lines[0]; return q.note ? [["To mix", `<span title="From the plaster pieces, with extra for waste. Dry plaster, without the water.">${advKg(q.kg)}</span>`]] :
+  [["To mix, first guess", `<span title="Estimate: the model's surface times the wall, with extra for waste. Show the plaster pieces under Mold box for the real amount.">${advKg(q.kg)}</span>`]]; };
 const isPour = (id) => id.endsWith("_pour"), isPlaster = (id) => id === "plaster_piece";
 function carryTo(key) { // the tool a finding goes on to, or null
   const id = key.split("|")[0], s = showOf(key); if (!s) return null;
@@ -4023,6 +4026,7 @@ async function boxAsk() {
     $("#tBoxRow").hidden = !r.previews;
     boxRender(); boxPlace(); renderOutliner(); refresh({ keepHandle: true });
     if (r.previews && (first || kind !== r.kind)) boxFrame(r);
+    if (r.kind === "pieces" && ADV.r) { const a = await api("/api/advise", { peek: true, insert: insSpec() }); if (a.methods.length) advShow(a); } // its cost goes by these pieces now
   }, true);
 }
 function boxFrame(r) { // two halves: from the side the first one is poured on, over the bed

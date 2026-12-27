@@ -365,8 +365,9 @@ USE
          The amounts are the advisor's. For a poured mold they come from the
          mold box once it's shown or built, along with its own order of work.
          For a plaster mold they always come from the pieces themselves, piece
-         by piece, with the water. The estimated cost still goes by the
-         model's surface.
+         by piece, with the water. The estimated cost goes by those pieces
+         and their printed box and dams once you have shown or built them.
+         Before that it is a first guess from the model's surface.
          The insert, seam cards, gap webs, spouts, planned skin and two-piece
          skin you chose are on it. With the insert on, the concrete is what
          goes around it. For a brushed skin, Mother mold at the top picks another

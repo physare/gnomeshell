@@ -383,15 +383,24 @@ class Sheets(_Engine):
         self.assertTrue(s["steps"][-1]["text"].startswith("Stop: this mold is not ready"))
         self.assertTrue(s["risks"][0]["stop"] and s["risks"][0]["text"].startswith("Not ready. "))
 
-    def test_costs_are_as_they_were(self):
-        """The cost still goes by the model's surface; the pieces' own plaster waits for a yes."""
+    def test_the_cost_goes_by_the_pieces(self):
+        """Until they are shown, by the model's surface; after that by their own plaster, with the printed parts."""
         sv = self.sv
         sv.job_load(self.stl["mushroom"], "Cost.stl")
         x = lambda: next(m for m in sv.job_advise({})["methods"] if m["id"] == "plaster_piece")  # noqa: E731
         a = x()["estimate"]["cost"]
-        sv.job_box_preview(self.spec)
-        self.assertEqual(x()["estimate"]["cost"], a)
         self.assertEqual([q["key"] for q in a["lines"]], ["plaster_piece"])
+        r = sv.job_box_preview(self.spec)
+        b = x()["estimate"]["cost"]
+        self.assertEqual([q["key"] for q in b["lines"]], ["plaster_piece", "filament"])
+        self.assertAlmostEqual(b["lines"][0]["kg"], sum(p["kg"] for p in r["pours"]), places=3)
+        self.assertGreater(b["used"], a["used"])
+        sv.job_box_build(self.spec, sv.load_settings())
+        c = x()["estimate"]["cost"]
+        self.assertAlmostEqual(c["lines"][0]["kg"], b["lines"][0]["kg"], places=3)
+        self.assertEqual(c["lines"][1]["note"], "As built")
+        sv.job_box_preview({"method": "plaster_piece"})  # one piece would lock: a mold that can't be made has no cost of its own
+        print("COST", a["used"], a["buy"], "->", c["used"], c["buy"])
 
 
 GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Choices", "Engine", "Sheets")
