@@ -172,17 +172,20 @@ def _seam_block(m, L):
     return "glove", "One-piece block", "The model slides out of the base without a cut.", None
 
 
-def cast_kg(volume_mm3, casting, data):
-    """What it takes to fill a mold this big, kg (None when the material's
-    density isn't known). The one place a volume becomes a weight."""
-    rho = _mid(data["castings"][casting]["density_g_cc"]["value"])
+def cast_kg(volume_mm3, casting, data, wet=False):
+    """What a cast this big weighs, kg (None when the material's density isn't
+    known), or with wet what goes into the mold, water included. The one place
+    a volume becomes a weight."""
+    c = data["castings"][casting]
+    rho = _mid(((c.get("wet_density_g_cc") if wet else None) or c["density_g_cc"])["value"])
     return None if rho is None or volume_mm3 is None else volume_mm3 / 1e6 * rho
 
 
 def _weights(m, data, inp, insert_mm3=0.0):
     """What a cast weighs, kg (None when the density or the volume isn't known).
     insert_mm3: what a silicone insert takes up of it."""
-    return cast_kg(max(0.0, m["volume_mm3"] - insert_mm3), inp["casting"], data) if m["closed"] else None
+    v = m.get("cast_mm3")  # without the rubber of a scanned skin, and the spouts
+    return cast_kg(max(0.0, (m["volume_mm3"] if v is None else v) - insert_mm3), inp["casting"], data) if m["closed"] else None
 
 
 def _common(sc, mat, inp, data):
@@ -529,7 +532,7 @@ def not_judged(m, inp, data, original=False):
     out += ["Parts hidden behind other parts. Overhang is checked for a straight pull.",
             "How strong, porous or sticky the original's surface is."]
     if not original:
-        out.append("Whether the scan is of the piece or of a skin already on it. Sizes and amounts are for the shape as loaded.")
+        out.append("Whether the scan is of the piece or of a skin already on it. Rubber amounts are for the shape as loaded. The cast's weight has the skin's thickness taken off.")
     if inp["original"] == "unknown":
         out.append("What the original is made of. Test the rubber on a hidden spot before coating it.")
     return out

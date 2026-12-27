@@ -220,12 +220,13 @@ class Engine(unittest.TestCase):
         sv = self.sv
         info = sv.job_load(self.stl[0][1], "Toad.stl")
         m = sv.job_advise({"casts": 12})
-        self.assertAlmostEqual(info["concrete_kg"], m["cast_kg"], delta=0.02)  # one calculation, both places
+        concrete = next(x for x in info["cast"]["materials"] if x["id"] == "concrete")
+        self.assertAlmostEqual(concrete["kg"], m["cast_kg"], delta=0.02)  # one calculation, both places
         self.assertAlmostEqual(info["volume_mm3"], m["measures"]["volume_mm3"], delta=1)
         self.assertGreater(m["measures"]["stretch"], 1.5)
         got = sv.results_op({"op": "save", "scan": "Toad", "fields": fields(product="HX-974")}, self.direct)
         r = got["results"][0]
-        self.assertEqual((r["scan"], r["measures"], r["advice"]["inputs"]["casts"]), ("Toad", m["measures"], 12))
+        self.assertEqual((r["scan"], r["measures"], r["advice"]["inputs"]["casts"]), ("Toad", {k: v for k, v in m["measures"].items() if k not in ("cast_mm3", "fill_mm3")}, 12))
         self.assertEqual(got["proposals"][0]["limit"], "glove_latex")
         self.assertEqual(sv._advisor_data()["limits"]["glove_latex"]["value"], 1.5)  # nothing changes by itself
         with self.assertRaises(RuntimeError):
