@@ -9,6 +9,7 @@ import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
 import { moveWeb, moveSplit, still } from "./follow.js";
 import { askFirst, longList, dayText } from "./ui.js";
+import { readPhoto, viewPhotos, PHOTO_TYPES } from "./photos.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
@@ -3540,11 +3541,12 @@ function advProducts(x) {
     if (f?.value == null || f.note?.includes("not ")) return null;
     return [...new Set([].concat(f.value))].map((v) => v.toLocaleString("en-US") + (u === "%" ? "" : u)).join(" to ") + (u === "%" ? "%" : "");
   };
+  const did = (p) => { const n = ADV.r.by_product?.[x.id]?.find((q) => q.key === p.id); return n ? `<span class="prod-use">Your results: ${resWorked(n)} on similar models</span>` : ""; };
   const rows = x.products.map((p) => {
     const F = p.facts, facts = [say(F.hardness_shore_a, "") && `Shore A ${say(F.hardness_shore_a, "")}`, say(F.elongation_pct, "%") && `Stretches ${say(F.elongation_pct, "%")}`, x.mothers.length && `${say(F.thickness_mm, " mm")} thick`].filter(Boolean);
     return `<button type="button" class="prod" role="radio" aria-checked="${p.id === x.product}" data-prod="${p.id}" data-for="${x.id}"><span class="prod-name">${maskEsc(p.name)}${p.best && x.id !== "latex" ? '<span class="chip">Best match</span>' : ""}</span>
       <span class="prod-cost">${p.cost.rubber ? `${usd(p.cost.buy)}${p.cost.complete ? "" : ", incomplete"}` : '<span class="faint">No price</span>'}</span>
-      <span class="prod-facts">${facts.join(" · ")}</span><span class="prod-use">${maskEsc(p.use)}</span></button>`;
+      <span class="prod-facts">${facts.join(" · ")}</span><span class="prod-use">${maskEsc(p.use)}</span>${did(p)}</button>`;
   }).join("");
   const now = x.products.find((p) => p.id === x.product);
   return advGroup(x.id + ":products", `<span>Product<span class="est-facts"><span>${maskEsc(now.name)}</span></span></span>`, `
@@ -4340,7 +4342,8 @@ function twoHides(u) {
 }
 
 // ---- mold results: what really happened, kept by the engine in Documents
-var RES = { d: null, show: 30, form: null, drafts: {}, bad: null }; // form: { id, scan, v }; var: showScan may run before this line
+const RES_FEW = 8;
+var RES = { d: null, all: false, form: null, drafts: {}, bad: null }; // form: { id, scan, v }; var: showScan may run before this line
 const RES_CHIP = { clean: "", hard: " warn" };
 const RES_UNITS = { g: "g", kg: "kg", oz: "oz", lb: "lb", ml: "ml", l: "L", floz: "fl oz", gal: "gal" };
 const resChip = (o) => `<span class="chip${RES_CHIP[o] ?? " bad"}">${maskEsc(RES.d.names.outcomes[o] || o)}</span>`;
@@ -4351,19 +4354,29 @@ function resSub(r, method = true) {
   const v = r.result, n = RES.d.names;
   return [method ? n.methods[v.method] : null, v.product || null, n.seams[v.seam], v.coats ? advPlural(v.coats, "coat") : null, v.casts != null ? advPlural(v.casts, "cast") : null, method ? resDate(r.created) : null].filter(Boolean).join(", ");
 }
-const resRow = (r, method) => `<button type="button" class="res-row" data-res="${r.id}"><span class="nm" data-raw>${maskEsc(r.scan)}</span>${resChip(r.result.outcome)}<span class="sub" data-raw>${maskEsc(resSub(r, method))}</span></button>`;
+const RES_OLD = { older: "Older measurement", missing: "Older measurement, scan missing", changed: "Older measurement, scan changed since" };
+const resPhoto = (r, p, small) => `/api/results/photo/${r.id}/${p.id}${small ? "?small" : ""}`;
+const resRow = (r, method) => `<button type="button" class="res-row${r.photos?.length ? " pic" : ""}" data-res="${r.id}">${r.photos?.length ? `<img class="res-pic" src="${resPhoto(r, r.photos[0], true)}" alt="" loading="lazy">` : ""}<span class="nm" data-raw>${maskEsc(r.scan)}</span>${resChip(r.result.outcome)}<span class="sub"><span data-raw>${maskEsc(resSub(r, method))}</span>${r.photos?.length > 1 ? `, ${r.photos.length} photos` : ""}${RES_OLD[r.standing] ? `<span class="res-old">${RES_OLD[r.standing]}</span>` : ""}</span></button>`;
+// how the products did on models like this one: "Brush-On 50: 3 of 4 molds worked on similar models"
+const resWorked = (p) => `${p.worked} of ${advPlural(p.total, "mold")} worked`;
+const resProduct = (p) => `<li><span><span class="res-title" data-raw>${maskEsc(p.name || "Product not noted")}</span>: ${resWorked(p)} on similar models${p.hard ? `, ${p.hard} hard to remove` : ""}${p.older ? `. ${p.older === p.total ? "Compared" : `${p.older} compared`} by an older measurement` : ""}</span></li>`;
+function advProductCounts(method) {
+  const ps = ADV.r.by_product?.[method] || [];
+  if (!ps.length) return "";
+  return `<ul class="adv-list">${ps.slice(0, 4).map(resProduct).join("")}</ul>${ps.length > 4 ? advGroup(method + ":counts", `<span>${advPlural(ps.length - 4, "more product")}</span>`, `<ul class="adv-list">${ps.slice(4).map(resProduct).join("")}</ul>`) : ""}`;
+}
 // results from models like this one, in the card of the material they used
 function advSimilar(method) {
   const list = (ADV.r.similar || []).filter((x) => x.method === method && resBy(x.id));
   if (!list.length) return "";
   const one = (x) => `<div class="res-like">${resRow(resBy(x.id), false)}<ul class="adv-list">${x.why.map((w) => `<li><span>${maskEsc(resCap(w))}</span></li>`).join("")}</ul></div>`;
-  return `<div class="row-label">Your results with similar models</div><div>${list.slice(0, 2).map(one).join("")}</div>${list.length > 2 ? advGroup(method + ":like", `<span>${list.length - 2} more similar</span>`, `<div>${list.slice(2).map(one).join("")}</div>`) : ""}`;
+  return `<div class="row-label with-help">Your results with similar models<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A mold worked when it came off clean. Similar means close in size, stretch and overhang, with the same kind of gaps, thin parts and detail. A result measured in an older way is marked, because its numbers can differ from the ones used now.">?</span></div>${advProductCounts(method)}<div>${list.slice(0, 2).map(one).join("")}</div>${list.length > 2 ? advGroup(method + ":like", `<span>${list.length - 2} more similar</span>`, `<div>${list.slice(2).map(one).join("")}</div>`) : ""}`;
 }
 const resVal = (v, u) => (u === "kg" ? advKg(v) : u === "l" ? advL(v) : `${+(+v).toFixed(2)}${u === "×" || u === "%" ? u : u ? " " + u : ""}`);
 // changes to limits the results call for: shown with what's behind them, made only when accepted
 function resProps() {
   const ps = RES.d?.proposals || [];
-  const ev = (p, x, cls) => { const r = resBy(x.id); return r ? `<li class="${cls}"><span><span data-raw>${maskEsc(r.scan)}</span>: ${maskEsc(!x.held && r.result.failed.length ? RES.d.names.failures[r.result.failed[0]].toLowerCase() : RES.d.names.outcomes[r.result.outcome].toLowerCase())} at ${resVal(x.value, p.unit)}</span></li>` : ""; };
+  const ev = (p, x, cls) => { const r = resBy(x.id); return r ? `<li class="${cls}"><span><span data-raw>${maskEsc(r.scan)}</span>: ${maskEsc(!x.held && r.result.failed.length ? RES.d.names.failures[r.result.failed[0]].toLowerCase() : RES.d.names.outcomes[r.result.outcome].toLowerCase())} at ${resVal(x.value, p.unit)}${x.older ? ", older measurement" : ""}</span></li>` : ""; };
   const few = (a) => (a.length > 8 ? a.slice(0, 8) : a), rest = (a) => (a.length > 8 ? `<li><span>and ${a.length - 8} more</span></li>` : "");
   $("#resProps").innerHTML = !ps.length ? "" : `<h2>${ps.length === 1 ? "Suggested limit change" : "Suggested limit changes"}</h2>` + ps.map((p) => `<div class="res-prop">
     <div class="adv-pills"><span class="res-title">${maskEsc(p.label)}</span></div>
@@ -4378,13 +4391,45 @@ function resText(r) { // everything a search looks through
 }
 function resListRender() {
   const all = RES.d?.results || [], words = $("#resFind").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = words.length ? all.filter((r) => words.every((w) => resText(r).includes(w))) : all;
+  const hit = words.length ? all.filter((r) => words.every((w) => resText(r).includes(w))) : all, open = RES.all || hit.length <= RES_FEW + 1;
   $("#resFind").hidden = all.length < 2;
   $("#resCount").textContent = RES.bad || (!all.length ? "" : words.length ? `${hit.length} of ${advPlural(all.length, "result")}` : advPlural(all.length, "result"));
-  $("#resList").innerHTML = hit.slice(0, RES.show).map((r) => resRow(r, true)).join("");
-  $("#resMore").hidden = hit.length <= RES.show;
+  $("#resList").innerHTML = (open ? hit : hit.slice(0, RES_FEW)).map((r) => resRow(r, true)).join("");
+  $("#resMore").hidden = open; $("#resMore").textContent = `Show all ${hit.length} results`;
 }
-function resTake(d) { RES.d = d; RES.bad = null; resProps(); resListRender(); }
+function resTake(d) { RES.d = d; RES.bad = null; resProps(); resListRender(); resAgainRender(d.again); if (d.again?.state === "running") resAgainWatch(); }
+
+// ---- results measured in an older way: their scans can be measured again, beside the numbers recorded then
+function resAgainRender(j) {
+  const box = $("#resAgain"), all = RES.d?.results || [], n = all.filter((r) => r.standing === "older").length, no = all.filter((r) => r.standing === "missing" || r.standing === "changed").length;
+  const on = j?.state === "running";
+  box.hidden = !on && !n && !no;
+  if (box.hidden) { box.innerHTML = ""; return; }
+  const cannot = no ? `${advPlural(no, "result")} cannot be measured again, because the scan is missing or has changed. ${no === 1 ? "It stays" : "They stay"} marked.` : "";
+  if (on) box.innerHTML = `<span role="status">Measuring scan ${Math.min(j.done + 1, j.total)} of ${j.total}${j.scan ? `: <span data-raw>${maskEsc(j.scan)}</span>` : ""}</span><p class="adv-note">You can keep working.</p><button type="button" class="btn" data-again="stop">Stop</button>`;
+  else if (n) box.innerHTML = `<span>${n === 1 ? "1 result was" : `${n.toLocaleString("en-US")} results were`} measured in an older way.</span><p class="adv-note">Measure ${n === 1 ? "its scan" : "their scans"} again to compare old and new numbers. What was recorded stays as it is.${cannot ? " " + cannot : ""}</p><button type="button" class="btn" data-again="all">Measure again</button>`;
+  else box.innerHTML = `<p class="adv-note">${cannot}</p>`;
+}
+let againT = null;
+function resAgainWatch() {
+  if (againT) return;
+  againT = setInterval(async () => {
+    let j; try { j = await api("/api/results/again"); } catch (e) { return; }
+    if (j.state === "running") { resAgainRender(j); return; }
+    clearInterval(againT); againT = null;
+    try { await resAfter(await api("/api/results")); } catch (e) { toast(e.message); return; }
+    if (RES.form?.id) { resRead(); resFormRender(); }
+    if (j.state === "failed") toast(j.problem);
+    else if (j.done) toast(`${advPlural(j.done - j.failed, "scan")} measured again.${j.failed ? ` ${j.failed} could not be: the reason is with the result.` : ""}`, true);
+  }, 1200);
+}
+async function resAgain(what) {
+  try {
+    const j = await api("/api/results", what === "stop" ? { op: "remeasure_stop" } : { op: "remeasure", ids: what === "all" ? undefined : [what] });
+    if (what !== "stop") { resAgainRender(j); resAgainWatch(); if (what !== "all") toast("Measuring the scan again. You can keep working.", true); }
+  } catch (e) { toast(e.message); }
+}
+$("#resAgain").addEventListener("click", (e) => { const b = e.target.closest("[data-again]"); if (b) { b.disabled = true; resAgain(b.dataset.again); } });
 async function resOpen(again) {
   if (RES.d && !again) return;
   try { resTake(await api("/api/results")); if (ADV.r) advRender(); } catch (e) { RES.bad = e.message; resListRender(); }
@@ -4408,15 +4453,15 @@ function resScan() { // another scan is open: its own half-written result comes 
 async function resNew(m) {
   await resOpen(); try { await advOptions(); } catch (e) { toast(e.message); return; }
   if (!RES.d) { toast(RES.bad); return; }
-  const v = m ? { method: m.id, seam: resSeamOf(m), mother: m.mothers[0]?.id || "none" } : {};
-  RES.form = { id: null, scan: S.scan.name, v: { failed: [], casting: $("#advCasting").value, casts: 1, amount_unit: advUS() ? "lb" : "kg", ...v } };
+  const v = m ? { method: m.id, seam: resSeamOf(m), mother: m.mothers[0]?.id || "none", product: m.products.find((p) => p.id === m.product)?.name || "" } : {};
+  RES.form = { id: null, scan: S.scan.name, photos: [], drop: [], v: { failed: [], casting: $("#advCasting").value, casts: 1, amount_unit: advUS() ? "lb" : "kg", ...v } };
   resFormRender(true);
 }
 const resSeamOf = (m) => (m.id === "plaster_piece" ? { one_piece: "rigid_one", two_piece: "rigid_two", multi_piece: "rigid_multi" } : m.id.endsWith("_pour") ? { glove: "block", slit: "block_slit", two_piece: "block_two" } : { glove: "glove", slit: "slit", two_piece: "two_piece", multi_piece: "multi_piece" })[m.seam.id];
 async function resEdit(id) {
   try { await advOptions(); } catch (e) { toast(e.message); return; }
   const r = resBy(id); if (!r) return;
-  RES.form = { id, scan: S.scan.name, v: JSON.parse(JSON.stringify(r.result)) };
+  RES.form = { id, scan: S.scan.name, photos: (r.photos || []).map((p) => ({ id: p.id, full: resPhoto(r, p), small: resPhoto(r, p, true) })), drop: [], v: JSON.parse(JSON.stringify(r.result)) };
   resFormRender(true);
 }
 const resOpts = (o, v, first) => `<option value="">${first}</option>` + Object.entries(o).map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${maskEsc(t)}</option>`).join("");
@@ -4424,7 +4469,46 @@ function resAdvice(r) { // what was measured and advised when it was recorded
   const m = r.measures, a = r.advice?.methods?.[0];
   const rows = [["Recorded", resDate(r.created)], r.updated !== r.created ? ["Changed", resDate(r.updated)] : null, ["Size", sizeHTML(m.dims)], ["Stretch to come off whole", `${m.stretch.toFixed(1)}×`],
     ["Overhang after cuts", `${+m.cuts.at(-1)[1].toFixed(1)}%`], ["Closed gaps", m.gaps_cm2.length || "none"], a ? ["Recommended", `${maskEsc(a.name)}, ${maskEsc(a.seam.name.toLowerCase())}`] : null, a ? ["Mother mold advised", maskEsc(a.mother)] : null].filter(Boolean);
-  return `<details class="group"><summary><span>Model and advice at the time</span></summary><div class="group-body"><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div></details>`;
+  return `<details class="group"><summary><span>Model and advice at the time</span></summary><div class="group-body"><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div></details>${resCompare(r)}`;
+}
+// the numbers recorded then beside the ones the same scan gives now
+function resCompare(r) {
+  if (r.standing === "current") return "";
+  if (!r.again) return `<div class="res-again"><p class="adv-note">${r.standing === "missing" ? "This result was measured in an older way, and its scan is no longer among your scans, so it cannot be measured again."
+    : r.standing === "changed" ? `This result was measured in an older way. ${maskEsc(r.again_failed?.why || "")}` : "This result was measured in an older way. Measure its scan again to compare the numbers."}</p>${r.standing === "missing" ? "" : `<button type="button" class="btn" data-again="${r.id}">${r.standing === "changed" ? "Try again" : "Measure again"}</button>`}</div>`;
+  const a = r.measures, b = r.again.measures, pc = (x) => (x == null ? "unknown" : `${+(+x).toFixed(1)}%`), last = (m) => m.cuts.at(-1);
+  const rows = [["Stretch to come off whole", (m) => `${m.stretch.toFixed(1)}×`], ["Overhang, lifted straight off", (m) => pc(m.lift_pct)], ["Overhang, 2 pieces", (m) => pc(m.cuts[0][1])],
+    ["Overhang after all cuts", (m) => `${pc(last(m)[1])}, ${last(m)[0]} pieces`], ["Closed gaps", (m) => String(m.gaps_cm2.length || "none")], ["Thin parts", (m) => pc(m.thin_pct)], ["Fine detail", (m) => pc(m.detail_pct)], ["Flat back", (m) => (m.back ? `${Math.round(100 * m.back.flat)}% flat` : "none")]];
+  return `<details class="group" open><summary><span>Measured again</span><span class="sum-meta">${resDate(r.again.at)}</span></summary><div class="group-body"><table class="res-cmp"><thead><tr><td></td><th scope="col">Then</th><th scope="col">Now</th></tr></thead><tbody>
+    ${rows.map(([k, f]) => [k, f(a), f(b)]).map(([k, x, y]) => `<tr${x === y ? "" : ' class="diff"'}><th scope="row">${k}</th><td>${x}</td><td>${y}</td></tr>`).join("")}</tbody></table>${RES_OLD[r.standing] ? `<p class="adv-note">The app has changed the way it measures again since.</p>${r.standing === "missing" ? "" : `<button type="button" class="btn" data-again="${r.id}">Measure again</button>`}` : ""}</div></details>`;
+}
+// the skin that was planned: recorded with the result, or for a new one the plan of the open scan
+function resPlanned(r, v) {
+  const p = r ? r.planned : S.scan.skin?.model === "original" ? S.scan.skin : null;
+  if (!p || !RES.d.seams_for[v.method]?.includes("glove")) return "";
+  return `<dl class="kv"><dt>Planned skin thickness</dt><dd>${+(+p.thickness_mm).toFixed(2)} mm${p.material && p.material !== v.method && RES.d.names.methods[p.material] ? `, for ${maskEsc(RES.d.names.methods[p.material].toLowerCase())}` : ""}</dd></dl>`;
+}
+const resOwn = (v) => { const p = RES.d.products[v.method]; return p ? [...p.listed, ...p.own] : []; };
+function resProductField(F) {
+  const v = F.v, all = resOwn(v), other = F.other || (!!v.product && !all.includes(v.product));
+  return `<label for="resProduct">Product<select id="resProduct"${v.method ? "" : " disabled"}><option value="">Not noted</option>${all.map((n) => `<option value="${maskEsc(n)}"${!other && n === v.product ? " selected" : ""}>${maskEsc(n)}</option>`).join("")}<option value="*other"${other ? " selected" : ""}>Another product</option></select></label>
+      ${other ? `<label for="resProductOwn">Product name<input id="resProductOwn" type="text" maxlength="120" autocomplete="off" value="${v.product == null ? "" : maskEsc(v.product)}"></label>` : ""}`;
+}
+const X_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const resPhotosField = (F) => `<div class="row-label" id="resPhotoL">Photos</div>
+    <div class="res-photos" role="group" aria-labelledby="resPhotoL">${F.photos.map((p, i) => `<div class="res-shot"><button type="button" data-shot="${i}" aria-label="View photo ${i + 1} large"><img src="${p.small}" alt=""></button><button type="button" class="res-x" data-unshot="${i}" aria-label="Remove photo ${i + 1}">${X_ICON}</button></div>`).join("")}</div>
+    <button type="button" class="btn" id="resAddPhoto"${F.photos.length >= RES.d.max_photos ? " disabled" : ""}>Add photos</button>
+    <input id="resPhotoFile" type="file" accept="${PHOTO_TYPES}" multiple hidden>`;
+async function resAddPhotos(files) {
+  const F = RES.form, bad = [], room = RES.d.max_photos - F.photos.length; if (!F || !files.length) return;
+  resRead();
+  await withBusy(files.length === 1 ? "Preparing the photo" : "Preparing the photos", async () => {
+    for (const f of files.slice(0, room)) { try { F.photos.push(await readPhoto(f)); } catch (e) { bad.push(e.message); } }
+  });
+  if (files.length > room) bad.push(`A result can have at most ${RES.d.max_photos} photos, so ${advPlural(files.length - room, "photo")} did not fit.`);
+  if (RES.form !== F) return;
+  resRead(); resFormRender(); $("#resAddPhoto").focus({ preventScroll: true });
+  if (bad.length) toast(bad.slice(0, 3).join(" ") + (bad.length > 3 ? ` ${bad.length - 3} more were not added.` : ""));
 }
 function resFormRender(focus) {
   const f = $("#resForm"), F = RES.form;
@@ -4432,13 +4516,13 @@ function resFormRender(focus) {
   if (UPDATING) updPing().catch(() => {}); // tell a waiting update at once that a result is being typed
   if (!F) { f.innerHTML = ""; return; }
   const v = F.v, n = RES.d.names, r = F.id ? resBy(F.id) : null, seams = v.method ? Object.fromEntries(RES.d.seams_for[v.method].map((k) => [k, n.seams[k]])) : {};
-  const adv = ADV.r?.methods.find((m) => m.id === v.method), ph = (t) => (t == null ? "" : ` placeholder="${maskEsc(t)}"`), val = (x) => (x == null ? "" : maskEsc(x));
+  const val = (x) => (x == null ? "" : maskEsc(x));
   const pill = (k, t, on, a) => `<button type="button" aria-pressed="${on}" data-${a}="${k}">${maskEsc(t)}</button>`;
   const more = v.coats || v.thickness_mm || v.amount || v.notes || F.more;
   f.innerHTML = `<div class="res-title" data-raw>${maskEsc(r ? r.scan : F.scan)}</div>
     <div class="fields">
       <label for="resMethod">Mold material<select id="resMethod">${resOpts(n.methods, v.method, "Choose")}</select></label>
-      <label for="resProduct">Product<input id="resProduct" type="text" maxlength="120"${ph(v.method ? n.examples[v.method] : "")} value="${val(v.product)}"></label>
+      ${resProductField(F)}
       <label for="resSeam">Seam<select id="resSeam"${v.method ? "" : " disabled"}>${resOpts(seams, v.seam, "Choose")}</select></label>
       <label for="resMother">Mother mold<select id="resMother">${resOpts({ none: "None", ...n.mothers }, v.mother, "Not noted")}</select></label>
       <label for="resCasting">Casting material<select id="resCasting">${resOpts(n.castings, v.casting, "Not noted")}</select></label>
@@ -4447,6 +4531,8 @@ function resFormRender(focus) {
     <div class="pills" role="group" aria-labelledby="resOutL">${Object.entries(n.outcomes).map(([k, t]) => pill(k, t, v.outcome === k, "out")).join("")}</div>
     ${v.outcome && (v.outcome !== "clean" || v.failed.length) ? `<div class="row-label" id="resFailL">What failed</div><div class="pills" role="group" aria-labelledby="resFailL">${Object.entries(n.failures).map(([k, t]) => pill(k, t, v.failed.includes(k), "fail")).join("")}</div>` : ""}
     <div class="fields"><label for="resCasts">Casts so far<input id="resCasts" type="number" step="1" min="0" max="100000" value="${val(v.casts)}"></label></div>
+    ${resPlanned(r, v)}
+    ${resPhotosField(F)}
     <details class="group" id="resMoreBox"${more ? " open" : ""}><summary><span>Amounts and notes</span></summary><div class="group-body">
       <div class="fields">
         <label for="resCoats">Coats<input id="resCoats" type="number" step="1" min="1" max="200" value="${val(v.coats)}"></label>
@@ -4462,14 +4548,23 @@ function resFormRender(focus) {
 }
 function resRead() { // what's in the fields now
   const F = RES.form; if (!F || !$("#resMethod")) return;
-  Object.assign(F.v, { method: $("#resMethod").value, product: $("#resProduct").value, seam: $("#resSeam").value, mother: $("#resMother").value, casts: $("#resCasts").value, coats: $("#resCoats").value,
+  Object.assign(F.v, { method: $("#resMethod").value, product: $("#resProductOwn") ? $("#resProductOwn").value : $("#resProduct").value === "*other" ? "" : $("#resProduct").value, seam: $("#resSeam").value, mother: $("#resMother").value, casts: $("#resCasts").value, coats: $("#resCoats").value,
     thickness_mm: $("#res_thick_mm").value, amount: $("#resAmount").value, amount_unit: $("#resUnit").value, casting: $("#resCasting").value, notes: $("#resNotes").value });
   F.more = $("#resMoreBox").open;
 }
 $("#resNew").onclick = () => resNew();
 $("#resForm").addEventListener("change", (e) => {
+  const F = RES.form;
+  if (e.target.id === "resPhotoFile") { resAddPhotos([...e.target.files]); return; }
+  if (e.target.id === "resProduct") {
+    F.other = e.target.value === "*other"; const had = $("#resProductOwn"); resRead();
+    F.v.product = F.other ? "" : e.target.value;
+    if (F.other || had) { resFormRender(); $(F.other ? "#resProductOwn" : "#resProduct").focus(); }
+    return;
+  }
   if (e.target.id !== "resMethod") return;
-  resRead(); const v = RES.form.v;
+  const known = resOwn(F.v); resRead(); const v = F.v; // the product of another material goes with it, a typed one stays
+  if (known.includes(v.product)) v.product = "";
   if (!RES.d.seams_for[v.method]?.includes(v.seam)) v.seam = "";
   resFormRender(); $("#resMethod").focus();
 });
@@ -4480,9 +4575,21 @@ $("#resForm").addEventListener("click", (e) => {
     if (o) { v.outcome = o; } else v.failed = v.failed.includes(x) ? v.failed.filter((k) => k !== x) : [...v.failed, x];
     resFormRender(); $(o ? `#resForm [data-out="${o}"]` : `#resForm [data-fail="${x}"]`).focus({ preventScroll: true });
   }
+  const at = e.target.closest("[data-shot]")?.dataset.shot, off = e.target.closest("[data-unshot]")?.dataset.unshot, again = e.target.closest("[data-again]");
+  if (at) viewPhotos(RES.form.photos.map((p) => p.full), +at, RES.form.id ? resBy(RES.form.id).scan : RES.form.scan);
+  if (off) resUnshot(+off);
+  if (again) { again.disabled = true; resAgain(again.dataset.again); }
+  if (e.target.id === "resAddPhoto") $("#resPhotoFile").click();
   if (e.target.id === "resCancel") { delete RES.drafts[RES.form.scan]; RES.form = null; resFormRender(); }
   if (e.target.id === "resDelete") resAskDelete(RES.form.id);
 });
+async function resUnshot(i) { // a kept photo is gone for good once the result is saved, so that one is asked about
+  const F = RES.form, p = F.photos[i];
+  if (p.id && !(await askFirst({ title: "Remove this photo?", text: "It is deleted from this computer when you save the changes.", yes: "Remove photo", danger: true }))) return;
+  if (RES.form !== F) return;
+  resRead(); F.photos.splice(F.photos.indexOf(p), 1); if (p.id) F.drop.push(p.id);
+  resFormRender(); $("#resAddPhoto").focus({ preventScroll: true });
+}
 $("#resForm").addEventListener("submit", async (e) => {
   e.preventDefault(); resRead();
   const F = RES.form, err = (t) => { const p = $("#resErr"); if (p) { p.textContent = t; p.scrollIntoView({ block: "nearest" }); } };
@@ -4491,7 +4598,7 @@ $("#resForm").addEventListener("submit", async (e) => {
   if ([...$$("#resForm input[type=number]")].some((i) => i.validity.badInput)) { err("One of the numbers cannot be read."); return; }
   F.busy = true; let d = null, bad = "";
   await withBusy(F.id ? "Saving the changes" : "Saving the result", async () => {
-    try { d = await api("/api/results", { op: "save", id: F.id, scan: F.scan, fields: F.v, inputs: ADV.opt ? advInputs() : undefined }); } catch (x) { bad = x.message; }
+    try { d = await api("/api/results", { op: "save", id: F.id, scan: F.scan, fields: F.v, drop: F.drop, photos: F.photos.filter((p) => !p.id).map((p) => ({ full: p.full.split(",")[1], small: p.small.split(",")[1] })), inputs: ADV.opt ? advInputs() : undefined }); } catch (x) { bad = x.message; }
   }, true);
   F.busy = false;
   if (!d) { err(bad); return; }
@@ -4504,12 +4611,12 @@ $("#resForm").addEventListener("submit", async (e) => {
 });
 async function resAskDelete(id) {
   const r = resBy(id); if (!r) return;
-  if (!(await askFirst({ title: "Delete this result?", text: `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. It also stops counting toward limit changes. This cannot be undone.`, yes: "Delete result", danger: true }))) return;
+  if (!(await askFirst({ title: "Delete this result?", text: `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. ${r.photos?.length ? `Its ${r.photos.length === 1 ? "photo is" : `${r.photos.length} photos are`} deleted too. ` : ""}It also stops counting toward limit changes. This cannot be undone.`, yes: "Delete result", danger: true }))) return;
   let d; try { d = await api("/api/results", { op: "delete", id }); } catch (e) { toast(e.message); return; }
   RES.form = null; resFormRender(); await resAfter(d); $("#resHead").scrollIntoView({ block: "start" }); toast("Result deleted.", true);
 }
-$("#resFind").addEventListener("input", () => { RES.show = 30; resListRender(); });
-$("#resMore").onclick = () => { RES.show += 30; resListRender(); };
+$("#resFind").addEventListener("input", () => { RES.all = false; resListRender(); });
+$("#resMore").onclick = () => { RES.all = true; resListRender(); $("#resList").children[RES_FEW]?.focus({ preventScroll: true }); };
 $("#resList").addEventListener("click", (e) => { const id = e.target.closest("[data-res]")?.dataset.res; if (id) resEdit(id); });
 $("#resProps").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-prop]"); if (!b) return;
@@ -5112,7 +5219,7 @@ const resUnsaved = () => !!RES.form || Object.keys(RES.drafts).length > 0;
 const updPing = async () => (await fetch(`/api/ping?hold=${resUnsaved() ? 1 : 0}`)).json();
 const updScreen = (v) => { $("#busy").hidden = false; $("#busyTitle").textContent = `Updating GnomeShell to ${v}…`; $("#busySub").textContent = "Restarting with the new version…"; };
 function updWaitText(v, waiting) {
-  const words = { job: "what it is doing now", "phone scan": "the phone scan", "piece preview": "the mold preview", "result form": "the mold result you are typing (save or cancel it)" };
+  const words = { job: "what it is doing now", "phone scan": "the phone scan", "piece preview": "the mold preview", measuring: "measuring older scans again", "result form": "the mold result you are typing (save or cancel it)" };
   const what = waiting.map((w) => words[w] || `the ${w} in the queue`).join(" and ");
   return `GnomeShell ${v} is downloaded. It installs and restarts by itself after ${what}. Keep working: the window reloads then.`;
 }
