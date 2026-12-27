@@ -237,7 +237,7 @@ export class PiecesView {
     for (let i = 0; i < 24; i++) {
       const a = (i + 0.5) * Math.PI / 12, d = new V3(Math.cos(a), Math.sin(a), 0); let bad = 0.12 * (1 + Math.sin(a - 0.5)); // rather from the front when it's all the same
       for (const { q } of this.items) {
-        const m = q.moves[0]; if (m) bad += Math.max(0, d.x * m.pull[0] + d.y * m.pull[1]) ** 2 * (["shell", "wall", "base", "half", "rubber"].includes(q.role) ? 1 : 0.2) + 0.25 * Math.max(0, -(d.x * m.pull[0] + d.y * m.pull[1])) ** 4;
+        const m = q.moves[0]; if (m) bad += Math.max(0, d.x * m.pull[0] + d.y * m.pull[1]) ** 4 * (["shell", "wall", "base", "half", "rubber"].includes(q.role) ? 1 : 0.2) + 0.25 * Math.max(0, -(d.x * m.pull[0] + d.y * m.pull[1])) ** 4;
         for (const o of q.opens || []) bad -= 1.1 * Math.max(0, d.x * o.out[0] + d.y * o.out[1]);
       }
       if (!best || bad < best[0]) best = [bad, d];
