@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.37.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.38.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -4547,7 +4547,7 @@ function handRender() {
   const r = HAND.r, mo = S.hand.mother, fresh = handFresh(), lim = HAND_THICK[mo], l = lim && ADV.opt?.limits.find((q) => q.id === lim), n = $(mo === "fiberglass" ? "#hand_layers" : "#hand_t_mm");
   const press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
   press("handMother", mo);
-  $("#handThickRow").hidden = !l || mo === "fiberglass"; $("#handLayerRow").hidden = !l || mo !== "fiberglass";
+  $("#handFields").hidden = !l; $("#handThickRow").hidden = !l || mo === "fiberglass"; $("#handLayerRow").hidden = !l || mo !== "fiberglass";
   if (l) { n.min = l.min; n.max = l.max; n.value = l.value; }
   const bad = HAND.bad?.key === handKey() ? HAND.bad.text : null;
   $("#handWhy").innerHTML = bad ? `<li class="stop"><span>${advText(bad)}</span></li>` : !fresh ? "" : r.stop.length ? r.stop.map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${advText(t)}</span></li>`).join("") :

@@ -623,5 +623,6 @@ def make(advice, method, data, ctx):
         raise RuntimeError("Pick a method from the list.")
     S = _Sheet(advice, x, data, ctx)
     ids = [q["id"] for q in x["mothers"]]
-    start = ids.index("printed") if ctx.get("shell") and "printed" in ids else 0
+    laid = next((k for k in ids if k in (ctx.get("hand") or {})), None)  # the one shown or saved, when there is no printed shell
+    start = ids.index("printed") if ctx.get("shell") and "printed" in ids else ids.index(laid) if laid else 0
     return {"sheets": [S.make(q) for q in x["mothers"]] or [S.make()], "start": start}
