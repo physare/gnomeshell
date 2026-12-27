@@ -354,6 +354,7 @@ export function initPieces(root, ctx) {
   const half = ({ n, k }) => `<div class="pv-half" data-k="${k}" ${k ? "hidden" : ""}>
       <div class="pv-block"><div class="row-label">Method</div><div class="pills" id="pvMethods${n}" role="group" aria-label="Method"></div>
         <select class="pv-pick" id="pvPick${n}" aria-label="${k ? "Second method" : "First method"}" hidden></select></div>
+      <ul class="adv-list" id="pvLocked${n}" role="alert" hidden></ul>
       <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll${n}" data-all title="Back to the pieces that were out at the start">Reset</button></div><div class="pv-list" id="pvList${n}" role="list"></div></div>
       <div class="pv-block" id="pvOpts${n}"></div>
       <ul class="adv-list" id="pvNotes${n}"></ul>
@@ -443,7 +444,10 @@ export function initPieces(root, ctx) {
     const m = ctx.methods().find((x) => x.id === p.method), mo = p.args?.options?.mothers?.find((x) => x.id === p.args.mother);
     at(p, "Title").textContent = p.title = [m?.name, mo && `${mo.name} mother mold`].filter(Boolean).join(" · ");
     if (two) requestAnimationFrame(() => layout()); // a name that takes another line leaves its mold less room
-    at(p, "Notes").innerHTML = (p.look?.stop || []).map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${ctx.text(t)}</span></li>`).join("") + (p.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
+    const stop = (p.look?.stop || []).map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${ctx.text(t)}</span></li>`).join("");
+    if (at(p, "Locked").innerHTML !== stop) at(p, "Locked").innerHTML = stop;
+    at(p, "Locked").hidden = !stop; // over the pieces: it comes before anything else
+    at(p, "Notes").innerHTML = (p.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
     $("#pvBar").hidden = !open_().some((q) => q.look);
     $("#pvSave").hidden = !open_().every((q) => q.look); $("#pvTwo").hidden = !P.look && !two;
     $("#pvTwo").textContent = two ? "Close comparison" : "Compare";

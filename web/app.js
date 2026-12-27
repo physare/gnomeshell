@@ -3783,7 +3783,7 @@ function piecesShot(id) { // the last preview of this method, if it still is wha
 PIECES = initPieces($("#piecesView"), {
   api, toast, text: advText, icon: (on) => svgI(on ? EYE : EYE_OFF), args: piecesArgs, sheetKey: piecesSheetKey,
   methods: () => (ADV.r?.methods || []).map((m) => ({ id: m.id, name: m.name })), scan: () => S.scan?.name, measured: () => !!ADV.r, again: () => advAsk(), busy: busyNow,
-  casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); if (innerWidth < 760) scrollTo(0, 0); $("#keys").hidden = true; PIECES.hint ??= $("#hint").textContent; $("#hint").textContent = "Click a piece to find it in the list · Double-click fits the view · Esc closes the preview"; },
+  casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); if (innerWidth <= 760) $(".body").scrollTop = 0; /* the view is above the list there */ $("#keys").hidden = true; PIECES.hint ??= $("#hint").textContent; $("#hint").textContent = "Click a piece to find it in the list · Double-click fits the view · Esc closes the preview"; },
   closed: () => { $("#hint").textContent = PIECES.hint ?? ""; PIECES.hint = null; },
 });
 window.__pieces = PIECES; // for testing
