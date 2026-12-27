@@ -202,12 +202,13 @@ def _smooth(p, times=6):
     return p
 
 
-def _card(R, mesh, tree, join, tight, wide):
+def _card(R, mesh, tree, join, tight, wide, cuts=(), every=None):
     """A seam card along a limb, from the ring where it joins to its widest one:
     (line on the surface, normals there, the card), or None when no flat card
     can follow it. The card's plane goes through the middle of the limb, and
     one straight up or down from the limb is tried first: the shell's upright
-    cuts can run along it."""
+    cuts can run along it. every: a list to put each place that would do in, the
+    ones along these cuts [(point, normal)] too: {"card", "score"}."""
     import seam  # it uses this file too
     J, T, W = (R.co[R.node == k].mean(0) for k in (join, tight, wide))
     A = T if np.linalg.norm(W - T) > 0.4 * np.linalg.norm(W - J) else J
@@ -223,8 +224,16 @@ def _card(R, mesh, tree, join, tight, wide):
     side, best = np.cross(t, down), None
     size = lambda x: float(np.linalg.norm(np.diff(x, axis=0), axis=1).sum())  # noqa: E731
     rings = [np.array(R.ring(k)) for k in (tight, wide)]
-    for a in range(0, 360, 30):
-        o = down * math.cos(math.radians(a)) + side * math.sin(math.radians(a))
+    ways = [(M, t, down * math.cos(math.radians(a)) + side * math.sin(math.radians(a))) for a in range(0, 360, 30)]
+    if every is not None:
+        for p, n in cuts:  # in the cut's own plane, where that still runs through the limb
+            n = np.array(n, float) / np.linalg.norm(n)
+            t_ = t - n * float(t @ n)
+            if np.linalg.norm(t_) < 0.8:
+                continue
+            t_, M_ = t_ / np.linalg.norm(t_), M - n * float((M - np.array(p, float)) @ n)
+            ways += [(M_, t_, np.cross(n, t_)), (M_, t_, -np.cross(n, t_))]
+    for M, t, o in ways:
         hit = tree.ray_cast(Vector(M), Vector(o))
         if hit[0] is None or hit[1].dot(Vector(o)) < 0.2:  # the middle isn't inside the limb: it bends too much
             continue
@@ -238,9 +247,12 @@ def _card(R, mesh, tree, join, tight, wide):
         nrm = np.array([tree.find_nearest(Vector(x))[1] for x in line])
         shut = float(np.mean([tree.ray_cast(Vector(x) + Vector(o), Vector(o), 50.0)[0] is not None for x in line[2:-2:2]] or [0]))
         score = 0.6 * float(nrm[:, 2].mean()) + 2.0 * shut  # rather underneath than on show, with room for the card to stand out
+        card = {"point": [round(float(x), 2) for x in hit[0]], "out": [round(float(x), 5) for x in o],
+                "along": [round(float(x), 5) for x in t], "back": round(half, 1), "ahead": round(half, 1)}
+        if every is not None:
+            every.append({"card": card, "score": round(score, 3)})
         if best is None or score < best[0] - 1e-3:
-            best = (score, line, nrm, {"point": [round(float(x), 2) for x in hit[0]], "out": [round(float(x), 5) for x in o],
-                                       "along": [round(float(x), 5) for x in t], "back": round(half, 1), "ahead": round(half, 1)})
+            best = (score, line, nrm, card)
     return best and best[1:]
 
 
@@ -275,15 +287,17 @@ def _line(R, mesh, tree, inside, join, tight, wide):
     return None if best is None else ([list(h[0]) for h in best[1]], [list(h[1]) for h in best[1]], None)
 
 
-def openings(latex_obj, covered=None, progress=None):
+def openings(latex_obj, covered=None, progress=None, rings=None, cuts=None):
     """The parts that need an opening of their own, the tightest first:
     [{"ratio", "line": points from where it joins to its widest part, "out":
     level direction away from the surface, "card": the seam card along it (see
     seam.lean_solid) or None when a flat card can't follow it, "tight" and
     "wide": points round the two rings}], or None if the model is too open to
     tell. covered: points along the main opening; what it already opens isn't
-    listed again."""
-    R = Rings(latex_obj)
+    listed again. cuts: the mother mold's, [(point, normal)]; then each has
+    "spots" as well, every place a card for it could go. rings: the model's
+    Rings, when they're at hand."""
+    R = rings or Rings(latex_obj)
     if not R.ok:
         return None
     from_ = set()
@@ -343,4 +357,7 @@ def openings(latex_obj, covered=None, progress=None):
         found.append({"ratio": round(float(ratio), 2), "line": [[round(float(v), 1) for v in p] for p in line], "out": [round(float(v), 4) for v in o],
                       "card": card,
                       "tight": R.ring(tight), "wide": R.ring(wide)})
+        if cuts is not None:
+            found[-1]["spots"] = []
+            _card(R, (co, tris), tree, join, tight, wide, cuts, found[-1]["spots"])
     return found

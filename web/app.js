@@ -6,13 +6,13 @@ import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
 import { MARK, markItems, canShow, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
-import { cardSpec, cardCatches, leans, moveCard, undoMove } from "./cards.js";
+import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
 import { moveWeb, moveSplit, still } from "./follow.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.30.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.30.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3053,14 +3053,18 @@ function flapSpecs() {
   if (!SEAM?.cards.length || !skinIs()) return [];
   return SEAM.info?.key === seamKey() ? seamSpecs().filter((_, k) => !SEAM.info.cards[k]?.error) : null;
 }
+// the check on what the mother mold catches on, for the pieces as they are: (what the engine says of a card, the card) to the pieces, from 0
+function seamCatch() {
+  const T = S.T, pieces = T?.pieces.map((P, i) => ({ pull: T.pull[i].toArray(), cells: P.cells.map((ci) => T.cells[ci].hs.map((h) => ({ n: h.n.toArray(), d: h.d }))) })) || [];
+  return (q, c) => (!q.normal || !S.cuts.length || !(skinIs() || leans(c)) ? [] // round a finished skin an upright card has always gone in as it is
+    : cardCatches(q, pieces, tol(), Math.max(2, skinIs() ? skinMM() : 0) + (q.thick || 0) / 2));
+}
 // What's wrong with each card, as {k, stop, text}: one that can't be made, or that the mother mold would catch on
 function seamTrouble() {
-  const info = SEAM.info?.key === seamKey() ? SEAM.info.cards : [], T = S.T, out = [];
-  const pieces = T?.pieces.map((P, i) => ({ pull: T.pull[i].toArray(), cells: P.cells.map((ci) => T.cells[ci].hs.map((h) => ({ n: h.n.toArray(), d: h.d }))) })) || [];
+  const info = SEAM.info?.key === seamKey() ? SEAM.info.cards : [], out = [], catches = seamCatch();
   info.forEach((q, k) => {
     if (q.error) { out.push({ k, stop: true, text: q.error }); return; }
-    if (!q.normal || !S.cuts.length || !(skinIs() || leans(SEAM.cards[k]))) return; // round a finished skin an upright card has always gone in as it is
-    const on = cardCatches(q, pieces, tol(), Math.max(2, skinIs() ? skinMM() : 0) + (q.thick || 0) / 2).map((i) => i + 1);
+    const on = catches(q, SEAM.cards[k]).map((i) => i + 1);
     if (on.length) out.push({ k, stop: false, text: `Mother mold ${on.length > 1 ? "pieces" : "piece"} ${on.join(" and ")} would catch on this card${skinIs() ? "'s flap" : ""} coming off. ${leans(SEAM.cards[k]) ? `Change Turn or Lean, or the ${on.length > 1 ? "pieces' arrows" : "piece's arrow"} or cut on the Cuts tab.` : "Place the card where a cut runs, or turn a cut on the Cuts tab to run along it."}` });
   });
   return out;
@@ -3134,17 +3138,30 @@ $("#seamPick").onclick = () => {
   $("#seamPick").classList.toggle("on", SEAM.picking);
   $("#seamPick").textContent = SEAM.picking ? "Click where its top goes…" : SEAM.cards.length ? "Add another card" : "Place by clicking";
 };
+// suggested cards, somewhere the mother mold comes off past them if there is such a place. Cards already there stay
+function seamClear(main, own) {
+  if (!skinIs() || !S.cuts.length || !S.T) return { main, own };
+  const catches = seamCatch(), there = seamSpecs(), n = there.length;
+  const ask = async (path, body) => {
+    for (let k = 0; ; k++) {
+      try { return await api(path, body); } catch (e) { if (!/^Still working/.test(e.message) || k > 60) throw e; await new Promise((ok) => setTimeout(ok, 500)); }
+    }
+  };
+  const cuts = [...S.T.planes.values()].map((q) => ({ point: q.n.clone().multiplyScalar(q.d).toArray(), normal: q.n.toArray() }));
+  return clearSpots({ main, own }, () => ask("/api/seam_suggest", { cuts }), catches,
+    async (cards) => (await ask("/api/seam", { cards: [...there, ...cards] })).cards.slice(n).map((q, k) => !!q.error || catches(q, cards[k]).length > 0));
+}
 $("#seamSuggest").onclick = () => withBusy("Checking the skin", async () => {
   const r = await api("/api/seam_suggest", {});
-  const own = (r.openings || []).filter((o) => o.card).map(limbCard); // parts that need an opening of their own
+  const { main, own } = await seamClear(r.needed ? { point: r.point, out: r.out, top: r.top } : null, (r.openings || []).filter((o) => o.card).map(limbCard)); // own: parts that need an opening of their own
   if (!r.needed && own.length) {
     SEAM.cards.push(...own); renderSeam(); updateSeam();
     toast(`The body doesn't need a seam card, but ${own.length > 1 ? `${own.length} parts standing clear of it do` : "a part standing clear of it does"}: the skin there has to stretch up to ${r.ratio}×.`, true); return;
   }
   if (!r.needed) { toast(`This one doesn't need a seam card: nothing above is much bigger round than the narrowest part below it (${r.ratio}×).`, true); return; }
-  SEAM.cards.push({ point: r.point, out: r.out, top: r.top }, ...own);
+  SEAM.cards.push(main, ...own);
   renderSeam(); updateSeam();
-  toast(`The skin has to stretch ${r.body}× over a part bigger round than the narrowest part below it, so it needs a seam card. Put one up the plainest side, from the bottom to ${Math.round(r.top - (S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2))} mm up. ${own.length > 1 ? `${own.length} parts standing clear of the body get cards of their own. ` : own.length ? "A part standing clear of the body gets a card of its own. " : ""}Move ${own.length ? "them" : "it"} if you like.`, true);
+  toast(`The skin has to stretch ${r.body}× over a part bigger round than the narrowest part below it, so it needs a seam card. Put one up ${main.out[0] === r.out[0] && main.out[1] === r.out[1] ? "the plainest side" : "a plain side the mother mold comes off past"}, from the bottom to ${Math.round(r.top - (S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2))} mm up. ${own.length > 1 ? `${own.length} parts standing clear of the body get cards of their own. ` : own.length ? "A part standing clear of the body gets a card of its own. " : ""}Move ${own.length ? "them" : "it"} if you like.`, true);
 });
 $("#seamCards").addEventListener("input", (e) => {
   const row = e.target.closest(".web-card"); if (!row) return;

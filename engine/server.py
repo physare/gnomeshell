@@ -66,7 +66,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.30.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.30.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2544,7 +2544,13 @@ def job_seam_preview(cards):
     return {"url": f"/api/preview/SEAM.stl?rev={STATE['seam_rev']}", "cards": infos}
 
 
-def job_seam_suggest():
+def job_seam_suggest(cuts=None):
+    """Where the seam cards go. cuts: the mother mold's, [{point, normal}], for
+    the other places those cards could go (seam.spots)."""
+    if cuts is not None:
+        progress("Looking for a side the mother mold comes off past")
+        s = load_settings()
+        return seam.spots(_latex(), [(c["point"], c["normal"]) for c in cuts], width=float(s["seam_w_mm"]), thick=float(s["seam_t_mm"]), gap=float(s["seam_gap_mm"]))
     progress("Checking whether the skin needs a seam card")
     return seam.suggest(_latex())
 
@@ -4021,7 +4027,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/web_preview":
                 return self._send(200, self._busy(job_web_preview, data.get("webs") or []))
             if p == "/api/seam_suggest":
-                return self._send(200, self._busy(job_seam_suggest))
+                return self._send(200, self._busy(job_seam_suggest, data.get("cuts")))
             if p == "/api/seam_save":
                 return self._send(200, self._busy(job_seam_save, data.get("cards") or [], bool(data.get("open"))))
             if p == "/api/pour_check":
