@@ -56,6 +56,7 @@ import advisor  # noqa: E402
 import estimate  # noqa: E402
 import casting  # noqa: E402
 import moldbox  # noqa: E402
+import plaster  # noqa: E402
 import pieces as moldpieces  # noqa: E402
 import results as moldlog  # noqa: E402
 import sheet  # noqa: E402
@@ -68,7 +69,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.34.2"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.36.2"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -281,7 +282,7 @@ def save_settings(s):
 
 
 # Folder names Windows keeps for itself, and the one in Mold Shells that isn't a scan
-TAKEN_NAMES = {"con", "prn", "aux", "nul", "phone scans"} | {f"{x}{k}" for x in ("com", "lpt") for k in range(1, 10)}
+TAKEN_NAMES = {"con", "prn", "aux", "nul", "phone scans", moldlog.PHOTOS} | {f"{x}{k}" for x in ("com", "lpt") for k in range(1, 10)}
 
 
 def folder_name(name):
@@ -1368,14 +1369,25 @@ def _same_plane(cut, two):
 
 
 # ------------------------------------------------------------ mold boxes
-# A printed box to pour rubber in, round the original (see moldbox.py). Its files
+# A printed box to pour rubber in, round the original (see moldbox.py), or the
+# box and dams of a plaster piece mold (plaster.py), which work alike. Its files
 # all start with "mold box", so a box and a shell of the same scan don't
 # clear each other away.
 BOX_FILES = "mold box"
 BOX_PARTS = "mold box parts"  # the last box built, kept for Send mold box to printers
 
 
+BOXED = moldbox.METHODS + (plaster.METHOD,)  # the methods with a printed box
+
+
+def _box_of(spec):
+    """The tool that makes this method's box: they have the same check, plan, build and steps."""
+    return plaster if (spec or {}).get("method") == plaster.METHOD else moldbox
+
+
 def _box_plan(latex, spec, settings):
+    if _box_of(spec) is plaster:
+        return plaster.plan(latex, spec, _advisor_data(), settings, _spouts(latex), progress)
     return moldbox.plan(latex, spec, _advisor_data(), settings, _spouts(latex), _measured(latex), progress)
 
 
@@ -1383,8 +1395,29 @@ def _box_mix(pours_mm3, mat, waste_pct):
     return [{k: round(x, 4) for k, x in advisor.pour_mix(v, mat, waste_pct).items()} for v in pours_mm3]
 
 
+def _box_pours(spec, pours_mm3, data):
+    """What to mix for each pour of a box."""
+    mat, waste = data["materials"][spec["method"]], data["limits"]["waste_pct"]["value"]
+    return [plaster.mix(v, mat, waste) for v in pours_mm3] if _box_of(spec) is plaster else _box_mix(pours_mm3, mat, waste)
+
+
+def _plaster_info(P, rep):
+    """A plaster piece mold in numbers, for the screen and the build sheet."""
+    data = _advisor_data()
+    mat, pours, bad = data["materials"][plaster.METHOD], _box_pours(P["spec"], rep["pours_mm3"], data), plaster.faults(P, rep)
+    return {"spec": P["spec"], "kind": "pieces", "suggest": "pieces", "fit": {}, "notes": rep["notes"], "material": mat["name"], "waste_pct": P["L"]["waste_pct"],
+            "ready": plaster.ready(P, rep), "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "off": plaster.off_order(P, rep),
+            "pours": pours, "pours_mm3": [round(v, 1) for v in rep["pours_mm3"]], "pour_pieces": [rep["numbers"][k] for k in P["pour"]], "pour_from": [q["from"] for q in P["pours"]],
+            "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["sides"]] for q in P["pours"]],
+            "box_mm": rep["box_mm"], "lift_kg": round(rep["lift_mm3"] / 1e6 * mat["facts"]["wet_density_g_cc"]["value"], 3), "screws": len(P["screws"]), "screw_mm": P["L"]["box_screw_mm"],
+            "straps": P["straps"], "strap_mm": P["strap_mm"], "rods": P["rods_n"], "rod_mm": P["rod_mm"], "keys": rep["keys"], "key_mm": rep["key_mm"][-1] if rep["key_mm"] else None,
+            "plug": any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]), "steps_mix": (raw := plaster.steps(P, rep)), "steps": plaster.with_mix(raw, pours)}
+
+
 def _box_info(P, rep=None):
     """The box in numbers, for the screen."""
+    if _box_of(P["spec"]) is plaster:
+        return _plaster_info(P, rep)
     data = _advisor_data()
     mat = data["materials"][P["spec"]["method"]]
     out = {"spec": P["spec"], "kind": P["kind"], "suggest": P["suggest"], "fit": P["fit"], "notes": (rep or P)["notes"], "material": mat["name"],
@@ -1410,7 +1443,7 @@ def _box_previews(parts, looks, stamp):
 
 
 def _box_clear():
-    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "ORIGINAL", "ms_tmp"))]:
+    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "PLASTER_", "DAM_", "CATCH_", "ORIGINAL", "ms_tmp", "ms_look"))]:
         ms._remove(o)
 
 
@@ -1421,7 +1454,7 @@ def job_box_preview(spec):
     _box_clear()
     try:
         P = _box_plan(latex, spec, load_settings())
-        parts, looks, rep = moldbox.build(latex, P, preview=True, progress=progress)
+        parts, looks, rep = _box_of(P["spec"]).build(latex, P, preview=True, progress=progress)
         STATE["box_rev"] = STATE.get("box_rev", 0) + 1
         out = dict(_box_info(P, rep), previews=_box_previews(parts, [q for q in looks if q["kind"] != "original"], STATE["box_rev"]))
         vol = _printer(load_settings())
@@ -1431,7 +1464,7 @@ def job_box_preview(spec):
             if not sp.fits((*sp._footprint(co[::max(1, len(co) // 20000)], vol=vol), float(np.ptp(co[:, 2]))), vol)[0]:
                 big.append(q["label"])
         out["too_big"] = big
-        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out}  # what the screen shows, for the build sheet
+        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out, "printed": _printed_size([ms._world_tris(q["obj"]) for q in parts])}  # what the screen shows, for the build sheet
     except moldbox.Unsuited as e:
         out = dict(_box_info(e.plan), unsuited=str(e))
     finally:
@@ -1445,7 +1478,12 @@ def job_box_build(spec, settings):
     latex, t0 = _latex(), time.time()
     check_settings(settings)
     P = _box_plan(latex, spec, settings)
-    parts, looks, rep = moldbox.build(latex, P, progress=progress)
+    made = _box_of(P["spec"])
+    if made is plaster and not plaster.ready(P):
+        raise RuntimeError(" ".join(plaster.faults(P) + [plaster.fix(P)]))
+    parts, looks, rep = made.build(latex, P, progress=progress)
+    if made is plaster and not plaster.ready(P, rep):
+        raise RuntimeError(" ".join(plaster.faults(P, rep) + [plaster.fix(P)]))
     vol = _printer(settings)
     split_pieces = []
     if settings.get("split_big_pieces", True):
@@ -1464,7 +1502,7 @@ def job_box_build(spec, settings):
         flat = _xf(A, co)
         ms._write_stl(os.path.join(folder, f"{BOX_FILES} - {q['label'].lower()}.stl"), flat - np.array([0, 0, flat[:, 2].min()]), tris)
         main.append((q["name"], flat, tris, A, q["label"]))
-    ms.write_3mf(os.path.join(folder, f"{BOX_FILES} - assembled.3mf"), [(q["label"],) + tuple(ms._world_tris(q["obj"])) for q in looks + parts], W)
+    ms.write_3mf(os.path.join(folder, f"{BOX_FILES} - assembled.3mf"), [(q["label"],) + tuple(ms._world_tris(q["obj"])) for q in looks + [q for q in parts if q["kind"] != "dam"]], W)  # a dam stands where a piece goes later
     got = {m[0]: m for m in main}
     plan = ms.plan_plates([(m[0], m[1]) for m in main], W, D, H)
     plates, named = [], []
@@ -2749,11 +2787,18 @@ def _printed_now(latex, s, data):
     b = built.get("box") or {}
     if b.get("printed") and b.get("inputs") and not sheet.changes(b["inputs"], _box_inputs(latex, b["box"]["spec"], s)):
         out[b["box"]["spec"]["method"]] = {"box": b["printed"]}
+    # a plaster mold goes by its own pieces: as built, else as last shown
+    seen, made = STATE.get("box_seen"), out.get(plaster.METHOD)
+    info, size = (b["box"], b["printed"]) if made else (seen["info"], seen["printed"]) if seen and seen["inputs"]["spec"]["method"] == plaster.METHOD and \
+        seen["info"].get("ready") and not sheet.changes(seen["inputs"], _box_inputs(latex, seen["inputs"]["spec"], s)) else (None, None)
+    if info:
+        kg = sum(p["kg"] for p in _box_pours(info["spec"], info["pours_mm3"], data))
+        out.setdefault(plaster.METHOD, {})["plaster"] = {"kg": kg, "mm3": size["mm3"], "mm2": size["mm2"]}
     return out
 
 
 def _advice_key(latex, s, lim):
-    return ["places 4"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 4", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
@@ -2837,9 +2882,11 @@ def job_advise(inputs=None, peek=False, insert=None):
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data),
                     round(ins.silicone_ml(ins.spec_from(insert)) / 1000, 2) if insert else None)
     try:
-        out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
+        kept = _results().read()["results"]
+        out["similar"] = moldlog.similar(m, kept, data["limits"], STATE["name"], now=measure.VERSION)
+        out["by_product"] = moldlog.by_product(moldlog.similar(m, kept, data["limits"], STATE["name"], most=None, now=measure.VERSION), kept, data)
     except RuntimeError:  # the results can't be read; the Results panel says so
-        out["similar"] = []
+        out["similar"], out["by_product"] = [], {}
     out["places"] = places
     return out
 
@@ -2849,21 +2896,48 @@ def _results():
     return moldlog.Store(OUT_ROOT)
 
 
+def _scan_kept(name):
+    return os.path.isfile(os.path.join(OUT_ROOT, folder_name(name), "scan.stl"))
+
+
 def results_all():
-    """Every result, newest first, and the limit changes they call for."""
+    """Every result, newest first, where its measurements stand, and the limit changes they call for."""
     d, data = _results().read(), _advisor_data()
     names = lambda g: {k: v["name"] for k, v in data[g].items()}  # noqa: E731
-    return {"results": sorted(d["results"], key=lambda r: r["created"], reverse=True),
-            "proposals": moldlog.proposals(d["results"], data, d.get("dismissed")), "changes": d.get("changes") or [],
+    rows = [dict(r, standing=moldlog.standing(r, measure.VERSION, _scan_kept)) for r in d["results"]]
+    return {"results": sorted(rows, key=lambda r: r["created"], reverse=True),
+            "proposals": moldlog.proposals(d["results"], data, d.get("dismissed"), measure.VERSION), "changes": d.get("changes") or [],
             "names": {"methods": names("materials"), "examples": {k: v["example"] for k, v in data["materials"].items()},
                       "mothers": names("mothers"), "castings": names("castings"), "seams": moldlog.SEAMS, "outcomes": moldlog.OUTCOMES,
                       "failures": moldlog.FAILURES},
+            "products": _products_known(d["results"], data), "max_photos": moldlog.MAX_PHOTOS, "again": remeasure_state(),
             "seams_for": {k: moldlog.SEAMS_FOR[moldlog.kind(k)] for k in data["materials"]}}
 
 
-def job_result_new(fields, scan, inputs=None):
+def _products_known(results, data):
+    """The products to pick from for each material: {method: {"listed": [...], "own": [typed before, newest first]}}."""
+    out = {k: {"listed": [p["name"] for p in m.get("base", m).get("products") or []], "own": []} for k, m in data["materials"].items()}
+    seen = set()
+    for r in sorted(results, key=lambda r: r["created"], reverse=True):
+        k = r["result"]["method"]
+        key, name = moldlog.product_key(r["result"].get("product"), data["materials"][k]) if k in out else ("", "")
+        if key.startswith("own ") and (k, key) not in seen:
+            seen.add((k, key))
+            out[k]["own"].append(name)
+    return out
+
+
+def _photos_sent(data):
+    """The new photos of a result, as the screen sends them: [(JPEG, small JPEG)]."""
+    try:
+        return [tuple(base64.b64decode(p[k], validate=True) for k in ("full", "small")) for p in data.get("photos") or []]
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("The photos did not arrive whole. Try again.")
+
+
+def job_result_new(fields, scan, inputs=None, photos=()):
     """A new result for the open scan, with its measurements and the advice it
-    was last given (worked out now if it never was)."""
+    was last given (worked out now if it never was), and the skin planned for it."""
     if scan != STATE["name"]:
         raise RuntimeError("Another scan is open now. Go back to its tab, then save.")
     data = _advisor_data()
@@ -2872,17 +2946,25 @@ def job_result_new(fields, scan, inputs=None):
         job_advise(inputs)
     kept = _read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}
     given = kept.get("given") or moldlog.snapshot(advisor.advise(kept["measures"], kept["inputs"], data), data)
-    return _results().save(fields, data, {"scan": STATE["name"], "app": APP_VERSION, "measures": kept["measures"], "advice": given})
+    context = {"scan": STATE["name"], "app": APP_VERSION, "measure_version": measure.VERSION, "measures": kept["measures"], "advice": given}
+    planned = _skin(_latex())
+    if planned["model"] == skin.ORIGINAL:
+        context["planned"] = {k: planned[k] for k in ("material", "thickness_mm", "clearance_mm")}
+    return _results().save(fields, data, context, photos=photos)
 
 
 def results_op(data, busy):
     op = data.get("op")
     if op == "save" and not data.get("id"):
-        rid = busy(job_result_new, data.get("fields") or {}, data.get("scan"), data.get("inputs"))["id"]
+        rid = busy(job_result_new, data.get("fields") or {}, data.get("scan"), data.get("inputs"), _photos_sent(data))["id"]
         return dict(results_all(), saved=rid)
     if op == "save":
-        _results().save(data.get("fields") or {}, _advisor_data(), rid=data["id"])
+        _results().save(data.get("fields") or {}, _advisor_data(), rid=data["id"], photos=_photos_sent(data), drop=[str(x) for x in data.get("drop") or []])
         return dict(results_all(), saved=data["id"])
+    if op == "remeasure":
+        return remeasure_start(data.get("ids"))
+    if op == "remeasure_stop":
+        return remeasure_stop()
     if op == "delete":
         _results().delete(data.get("id"))
         return results_all()
@@ -2898,6 +2980,130 @@ def results_op(data, busy):
                 _results().dismiss(p)
         return results_all()
     raise RuntimeError("Unknown results request.")
+
+
+# When the way of measuring changed (measure.VERSION), the scans behind older
+# results can be measured again. That runs in a Blender of its own like a build,
+# a scan at a time, and each scan's numbers are kept as soon as they are there,
+# beside the recorded ones. Stopping loses only the scan it is on.
+AGAIN = {"job": None, "lock": threading.Lock()}
+
+
+def remeasure_state():
+    j = AGAIN["job"]
+    return {k: j[k] for k in ("state", "done", "total", "scan", "failed", "problem")} if j else None
+
+
+def remeasure_start(ids=None):
+    """Measure the scans behind older results again: these, or all that have not been tried yet."""
+    with AGAIN["lock"]:
+        if AGAIN["job"] and AGAIN["job"]["state"] == "running":
+            return remeasure_state()
+        items = {}
+        for r in _results().read()["results"]:
+            at = moldlog.standing(r, measure.VERSION, _scan_kept)
+            if (r["id"] in ids and at in ("older", "changed")) if ids else at == "older":
+                m = {k: r["measures"][k] for k in ("dims", "area_mm2", "volume_mm3", "closed")}
+                items.setdefault(json.dumps([r["scan"], m]), {"scan": r["scan"], "folder": os.path.join(OUT_ROOT, folder_name(r["scan"])), "was": m, "ids": []})["ids"].append(r["id"])
+        if not items:
+            raise RuntimeError("There is no scan here to measure again.")
+        s = load_settings()
+        pdir = tempfile.mkdtemp(prefix="again-", dir=PREVIEW_DIR)
+        j = AGAIN["job"] = {"state": "running", "done": 0, "total": len(items), "scan": "", "failed": 0, "problem": None, "proc": None, "dir": pdir, "items": list(items.values())}
+        _write_json(os.path.join(pdir, "job.json"), {"preview_dir": pdir, "args": {"measure_again": j["items"], "settings": {k: v for k, v in s.items() if k != "gnomework_token"},
+                                                                                "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items()}}})
+    threading.Thread(target=_remeasure_run, args=(j,), daemon=True).start()
+    return remeasure_state()
+
+
+def remeasure_stop():
+    with AGAIN["lock"]:
+        j = AGAIN["job"]
+        if j and j["state"] == "running":
+            j["state"] = "stopped"
+            if j["proc"] is not None:
+                j["proc"].kill()
+    return remeasure_state()
+
+
+def _remeasure_run(j):
+    try:
+        flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        with AGAIN["lock"]:
+            if j["state"] != "running":
+                return
+            proc = j["proc"] = subprocess.Popen(_worker_cmd(os.path.join(j["dir"], "job.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                stdin=subprocess.DEVNULL, creationflags=flags, text=True, encoding="utf-8", errors="replace")
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line.startswith("@@again "):
+                k = int(line.split()[1])
+                got = _read_json(os.path.join(j["dir"], f"{k}.json"), {}) or {}
+                _results().measured(j["items"][k]["ids"], measure.VERSION, APP_VERSION, got.get("measures"), got.get("why"))
+                j["done"], j["failed"] = k + 1, j["failed"] + (not got.get("measures"))
+            elif line.startswith("@@scan "):
+                j["scan"] = j["items"][int(line.split()[1])]["scan"]
+            else:
+                print("  [measure again]", line, flush=True)
+        proc.wait()
+        with AGAIN["lock"]:
+            if j["state"] == "running":
+                whole = j["done"] == j["total"]
+                j.update(state="done" if whole else "failed", problem=None if whole else "Measuring stopped before it finished. What was measured is kept. Try again for the rest.")
+    except Exception as e:
+        traceback.print_exc()
+        if j["proc"] is not None:
+            j["proc"].kill()
+        j.update(state="failed", problem=str(e))
+    finally:
+        j["proc"] = None
+        shutil.rmtree(j["dir"], ignore_errors=True)
+
+
+def _measured_again(item, settings, limits):
+    """In a Blender of its own: the measurements of the model a result was
+    recorded with, from the scan as it was prepared or as it came. The scan's
+    folder is only read."""
+    why = "The scan could not be read."
+    for f in ("prepared.stl", "scan.stl"):
+        path = os.path.join(item["folder"], f)
+        if not os.path.isfile(path):
+            continue
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        try:
+            bpy.ops.wm.stl_import(filepath=path)
+            latex = bpy.context.selected_objects[0]
+            latex.name = "LATEX"
+            bpy.context.view_layer.objects.active = latex
+            grow = _tiny_scale(float(max(latex.dimensions)))
+            if grow != 1:
+                _apply_matrix(latex, Matrix.Scale(grow, 4))
+            _settle(latex)
+            co, tris = ms._world_tris(latex)
+            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris)[2].sum()))
+        except Exception:
+            traceback.print_exc()
+            continue
+        if not alike:
+            why = "The scan was sized, turned or changed after this result was recorded."
+            continue
+        m = measure.measure(latex, settings, limits)
+        m.pop("places", None)
+        return {"measures": m}
+    return {"why": why}
+
+
+def _measure_again_worker(a):
+    for k, item in enumerate(a["measure_again"]):
+        print(f"@@scan {k}", flush=True)
+        try:
+            got = _measured_again(item, a["settings"], a["limits"])
+        except Exception:  # one scan that will not measure does not stop the rest
+            traceback.print_exc()
+            got = {"why": "The scan could not be measured."}
+        _write_json(os.path.join(PREVIEW_DIR, f"{k}.json"), got)
+        print(f"@@again {k}", flush=True)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------ build sheets
@@ -2941,9 +3147,9 @@ def _shell_inputs(latex, args, settings):
 def _box_inputs(latex, spec, settings):
     data = _advisor_data()
     return json.loads(json.dumps({
-        "model": _shape_key(latex), "spouts": _spouts(latex), "spec": moldbox.check(spec, data),
+        "model": _shape_key(latex), "spouts": _spouts(latex), "spec": _box_of(spec).check(spec, data),
         "settings": {k: settings.get(k) for k in ("pour_d_mm", "vent_d_mm", "vent_min_mm3", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")},
-        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_"))}}))
+        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_") + (("plaster_key", "plaster_catch", "plaster_dam") if _box_of(spec) is plaster else ()))}}))
 
 
 def _printed_size(parts):
@@ -2967,7 +3173,7 @@ def _built(folder):
     if last and not last.get("slices_only"):
         kind = "box" if last.get("box") else "shell"
         if (had.get(kind) or {}).get("built_at", "") < last.get("built_at", ""):
-            skip = ("rubber", "original", "insert", "pour")
+            skip = ("rubber", "plaster", "catch", "original", "insert", "pour")
             had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
                          "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
                          "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}
@@ -3023,8 +3229,7 @@ def job_sheet(v):
     two = (args or {}).get("two_piece")
     if two and method in advisor.BRUSHED and _skin(latex).get("material") == method:
         ctx["two"] = _two_seen(latex, two, s)
-    if method in moldbox.METHODS:
-        mat, waste = data["materials"][method], data["limits"]["waste_pct"]["value"]
+    if method in BOXED:
         spec = v.get("box") if (v.get("box") or {}).get("method") == method else {"method": method}
         now, box, seen = _box_inputs(latex, spec, s), built.get("box"), STATE.get("box_seen")
         if box and box["box"]["spec"]["method"] == method:
@@ -3036,8 +3241,15 @@ def job_sheet(v):
             ctx["box"] = dict(b["box"], built=True)
         elif seen and not sheet.changes(seen["inputs"], now):
             ctx["box"] = dict(seen["info"], built=False)
+        elif method == plaster.METHOD and v.get("box"):  # its pieces, dams and plaster are counted, never guessed from the cuts
+            try:
+                ctx["box"] = dict(job_box_preview(spec), built=False)
+            except RuntimeError as e:
+                ctx["box_trouble"] = str(e)
         if ctx.get("box") and ctx["box"].get("pours_mm3"):  # the waste may have been changed under Limits since
-            ctx["box"]["pours"] = _box_mix(ctx["box"]["pours_mm3"], mat, waste)
+            ctx["box"]["pours"] = _box_pours(spec, ctx["box"]["pours_mm3"], data)
+            if ctx["box"].get("steps_mix"):
+                ctx["box"]["steps"] = plaster.with_mix(ctx["box"]["steps_mix"], ctx["box"]["pours"])
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     data = advisor.with_products(data, advice["picks"])
@@ -3513,6 +3725,10 @@ def worker_main(job_path):
     out = os.path.join(PREVIEW_DIR, "result.json")
     try:
         a = job["args"]
+        if a.get("measure_again"):
+            _write_json(out, _measure_again_worker(a))
+            sys.stdout.flush()
+            os._exit(0)
         progress("Opening the scan")
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.wm.stl_import(filepath=job["scan"])
@@ -3694,8 +3910,8 @@ def _pieces_look(latex, a):
         co, tris = ms._world_tris(latex)
         b = measure._flat_back(co, *ms._tri_data(co, tris), flat=float(data["limits"]["relief_flat"]["value"]))
         J["back"] = None if b is None else [float(x) for x in b[2]]
-    if a["method"] in moldbox.METHODS:
-        J["box"] = moldbox.check(a.get("box"), data)
+    if a["method"] in BOXED:
+        J["box"] = _box_of(a).check(a.get("box"), data)
     rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
     for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
         last = not rough or rev == 2
@@ -3718,7 +3934,7 @@ def _pieces_look(latex, a):
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "kind": got["kind"], "size": got["size"]})
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
         print("@@look", flush=True)
     return {"ok": True}
 
@@ -3905,6 +4121,8 @@ def _work_waiting():
         out.append(f"{n} build{'s' if n != 1 else ''}")
     if any(j["state"] == "running" for j in PIECES["jobs"]):
         out.append("piece preview")
+    if AGAIN["job"] and AGAIN["job"]["state"] == "running":
+        out.append("measuring")
     if PHONE is not None and (PHONE.scans.busy() or PHONE.scans.receiving()):
         out.append("phone scan")
     if time.time() - STATE["hold_at"] < HOLD_S:
@@ -3991,7 +4209,7 @@ def _restart_engine():
 # ----------------------------------------------------------------- web
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
         ".stl": "model/stl", ".woff2": "font/woff2", ".json": "application/json"}
 
 
@@ -4086,6 +4304,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, results_all())
             except RuntimeError as e:
                 return self._send(400, {"error": str(e)})
+        if p == "/api/results/again":
+            return self._send(200, remeasure_state() or {"state": "none"})
+        if p.startswith("/api/results/photo/"):
+            sub = p[len("/api/results/photo/"):].split("/")
+            path = _results().photo(sub[0], sub[1], self.path.endswith("?small")) if len(sub) == 2 else None
+            return self._file(path) if path else self._send(404, {"error": "not found"})
         if p == "/api/recent":
             return self._send(200, recent())
         if p.startswith("/api/preview/"):
@@ -4478,6 +4702,7 @@ def main():
                 traceback.print_exc()
             print("  Window closed, quitting." if not STATE["quit"] else "  A newer GnomeShell took over, quitting.", flush=True)
             pieces_stop()  # nobody is left to look at it
+            remeasure_stop()  # what it measured so far is kept
             builds_stop()
             shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
             if PHONE is not None:

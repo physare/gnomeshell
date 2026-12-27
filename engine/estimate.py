@@ -220,7 +220,8 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
     mat, a, built = data["materials"][x["id"]], x["amount"], built or {}
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
     waste, rho = 1 + L["waste_pct"] / 100, advisor._mid(data["mothers"]["printed"]["facts"]["density_g_cc"]["value"])
-    lines = [{"what": "Mold material", "key": x["id"], "kg": a["kg"], "l": None if x["id"] == "plaster_piece" else a["l"], "note": None}]
+    real = built.get("plaster") if x["id"] == "plaster_piece" else None  # the pieces themselves, once they were shown or built
+    lines = [{"what": "Mold material", "key": x["id"], "kg": real["kg"] if real else a["kg"], "l": None if x["id"] == "plaster_piece" else a["l"], "note": "From the plaster pieces" if real else None}]
 
     def printed(what, shape, made):
         kg = None if shape is None or not rho else filament_kg(shape[0], shape[1], float(settings["shell_infill_pct"]), rho) * waste
@@ -249,6 +250,8 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
     elif x["id"].endswith("_pour"):
         b = built.get("box")
         printed("Mold box", (b["mm3"], b["mm2"]) if b else mold_box_shape(m, x, L), b)
+    elif real:
+        printed("Printed box and dams", (real["mm3"], real["mm2"]), built.get("box"))
 
     def total(molds=1):
         """Each material bought once for everything it's used in."""

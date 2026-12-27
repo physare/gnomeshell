@@ -156,7 +156,7 @@ USE
          the bottom go to Cuts, Seam card, Gap webs and Air vents where they
          help. Planned skin sets up the shell for that skin,
          Two-piece skin sets up its flange, and Mold box sets up a box for
-         that rubber. GnomeShell can't build plaster piece molds or skins in
+         that rubber or for the plaster pieces. GnomeShell can't build skins in
          more than two pieces yet, and says so on those. With a silicone
          insert on, the cast weight is what goes around the insert.
          Changing a choice updates the advice at once. It's kept with the scan
@@ -201,9 +201,11 @@ USE
          The skin, flange, 3D-printed mother mold, mold box and insert are the
          ones a build makes, from a lighter copy of the model, so they match a
          build to within about a millimeter. A piece too big for your printer
-         is shown whole; the build splits it. Pieces marked Approximate can't
-         be built by GnomeShell yet: plaster piece molds, mother molds laid up
-         by hand, and skins in more than two pieces. The ? next to one says
+         is shown whole; the build splits it. A plaster mold shows its pieces
+         with their keys. The box and the dams they are poured with are in the
+         list too: turn one on with its eye. Pieces marked Approximate can't
+         be built by GnomeShell yet: mother molds laid up by hand, and skins
+         in more than two pieces. The ? next to one says
          how thick it is drawn and why.
          Seam cards you placed on the Scan tab show with the rubber flap at
          each one, and the mother mold has the same room for it as a build.
@@ -298,6 +300,27 @@ USE
          ends toward each other with straps or threaded rods (1/4 in or M6)
          and seal the joints. Pour to the line inside the walls. To open it,
          take off the ends first, then the sides, then the base.
+           Plaster: a rigid mold in pieces. Pick Plaster under Mold material,
+             or press Mold box on the plaster method, then Show the plaster
+             pieces. The pieces follow your cuts on the Cuts tab, or the
+             suggested ones while you have none of your own. Plaster wall is
+             the least thickness round the original; it starts at the one
+             under Limits. The pieces are poured one after another in one
+             box, with the original standing in it. Where the next piece is
+             still missing, a printed dam stands in its place, with the keys
+             on it. Pour 1, Pour 2 and so on show what is in the box each
+             time, and Finished pieces shows the mold. A piece that doesn't
+             reach the top is poured through a window in a side.
+             Plaster doesn't give, so every piece is followed along its arrow
+             against the original and the pieces still there. One that
+             catches is named, with how deep and where, in red in the view.
+             Such a mold says Not ready and can't be built: move or add a
+             cut, fill the undercut, or choose rubber. If another way off is
+             free, that one is used and it says so. Scans are never perfectly
+             smooth, so a catch up to 0.1 mm counts as free; that number, the
+             key size, the dam and its gap to the original are under Limits
+             and are our judgment. No plaster mold has been printed and
+             poured this way yet: try it on something small first.
          The printed wall, rim, joint room, screw holes, keys and how far the
          original sits into the base are our judgment, under Limits. The
          original sinks 1 mm into the base, so casts are 1 mm shorter; set
@@ -341,11 +364,15 @@ USE
          takes two pages. Sizes are in the unit set under Settings.
          The amounts are the advisor's. For a poured mold they come from the
          mold box once it's shown or built, along with its own order of work.
+         For a plaster mold they always come from the pieces themselves, piece
+         by piece, with the water. The estimated cost goes by those pieces
+         and their printed box and dams once you have shown or built them.
+         Before that it is a first guess from the model's surface.
          The insert, seam cards, gap webs, spouts, planned skin and two-piece
          skin you chose are on it. With the insert on, the concrete is what
          goes around it. For a brushed skin, Mother mold at the top picks another
-         kind. Mother molds laid up by hand and plaster piece molds get a
-         sheet too: it says those parts are made by hand.
+         kind. Mother molds laid up by hand get a sheet too: it says those
+         parts are made by hand.
          Not published means no value was found, with a line to write your
          own. A star means the value isn't confirmed against the maker's data
          sheet yet. Out of date means the model, cuts, planned skin or
@@ -360,23 +387,39 @@ USE
          mother mold, casting material, casts so far, what failed, coats,
          thickness, amount mixed and notes are there when you want them. Click
          a result to change it later, such as the casts so far. Delete asks
-         first. The model's measurements and the advice at the time are kept
-         with each result.
+         first. The model's measurements, the advice at the time and the
+         planned skin thickness, if there is one, are kept with each result.
+         Product: pick it from the list, or pick Another product and type its
+         name. A name you typed before is in the list from then on.
+         Photos: Add photos takes JPEG, PNG, WebP and HEIC (iPhone) files,
+         several at once, up to 24 for each result. They are turned upright
+         and made smaller, and stay on this computer. Press one to see it
+         large; the arrow keys go to the next. The X on a photo removes it.
          Search looks through everything in a result: the scan, material,
          product, seam, outcome, what failed, notes and date. Type several
-         words to narrow it down.
+         words to narrow it down. The newest results are first; Show all
+         lists the rest.
          Results from models like the one you have open show in the advice, on
          the card of the material they used, with why they're similar: the
          same scan, close in size, a similar stretch, a similar overhang.
+         Above them is the count for each product, such as "Brush-On 50: 3 of
+         4 molds worked on similar models". Worked means it came off clean.
+         Older measurement: GnomeShell has changed the way it measures since
+         that result. Measure again measures the scans behind those results
+         once more, while you keep working, and shows the old and new numbers
+         side by side in the result. What was recorded is never changed. A
+         result whose scan is gone or has changed since stays marked.
          Suggested limit change shows when your results disagree with a limit:
          a mold came off clean past it, or failed inside it. It names the new
          number and the results for and against. Use changes the limit; Not now
-         leaves it until new results back it. One result is marked Weak
-         evidence. A mold that was hard to remove, or that failed because the
+         leaves it until new results back it. Fewer than two results with
+         current measurements are marked Weak evidence. A mold that was hard to remove, or that failed because the
          rubber didn't cure, stuck to the original or had air bubbles, doesn't
          count for or against a shape limit.
          Results are kept in Documents\Mold Shells\mold results.json, with a
-         backup beside it, so updates leave them alone.
+         backup beside it, and their photos in the folder mold result photos
+         there, so updates leave them alone. The file as it was before photos
+         is kept too, as mold results (before format 2).json.
        - Size: measure the latex and type the width, depth or height in mm
          (or a scale %), then press Apply or Enter. With Keep proportions on,
          one number sets the other two; turn it off to set each one. The
