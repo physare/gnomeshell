@@ -245,6 +245,8 @@ class _Sheet:
                 add("Mother mold", mo["example"], _kg(w * (1 + self.data["limits"]["waste_pct"]["value"] / 100)), f"{waste}.", rm)
             else:
                 add("Mother mold", mo["example"], None, f"The finished shell weighs about {_kg(w)}." if w else None)
+            if mo["id"] == "plaster":
+                add("Glass fiber", None, None)
         if self.insert_on():
             add("Silicone for the insert", None, _l(self.c["insert"]["silicone_l"]), "No waste added.")
         b = self.box

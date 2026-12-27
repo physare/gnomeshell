@@ -12,7 +12,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.31.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.31.2"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3467,7 +3467,7 @@ const priceDay = (d) => { const t = new Date(`${d}T12:00:00`); return isNaN(t) ?
 const priceFrom = (r) => (r.own ? `Your price${r.read ? `, ${priceDay(r.read)}` : ""}` : `${/^https?:/.test(r.url || "") ? `<a href="${maskEsc(r.url)}" target="_blank" rel="noopener">${maskEsc(r.seller || "Seller")}</a>` : maskEsc(r.seller || "Seller unknown")}, ${priceDay(r.read)}`);
 function costBody(x) {
   const c = x.estimate.cost, part = c.complete ? "" : ", incomplete", casting = $("#advCasting").selectedOptions[0]?.textContent.toLowerCase() || "casting material";
-  const line = (q) => `<dt>${maskEsc(q.what)}<span class="faint"> ${maskEsc(q.name)}</span></dt><dd>${q.used == null ? estNone : usd(q.used)}<span class="faint"> ${q.kg == null ? "amount unknown" : advKg(q.kg)}${q.missing === "price" ? ", no price" : ""}</span></dd>`;
+  const line = (q) => `<dt>${maskEsc(q.what)}<span class="faint"> ${maskEsc(q.name)}</span></dt><dd>${q.used == null ? estNone : usd(q.used)}<span class="faint"> ${q.kg != null ? advKg(q.kg) : q.l != null ? advL(q.l) : "amount unknown"}${q.missing === "price" ? ", no price" : ""}</span></dd>`;
   const lots = c.buys.flatMap((b) => b.containers.map((r) => `<li><span>${r.count} × ${maskEsc(r.product || b.name)}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)} each<span class="est-from">${priceFrom(r)}</span></span></li>`)).join("");
   const molds = c.molds[0] === c.molds[1] ? advPlural(c.molds[0], "mold") : `${c.molds[0]} to ${c.molds[1]} molds`;
   const guess = c.lines.filter((q) => q.key === "filament").map((q) => q.note)[0];
@@ -3480,7 +3480,7 @@ function costBody(x) {
       ${guess ? `<dt>Printed parts</dt><dd>${maskEsc(guess)}</dd>` : ""}</dl>
     ${lots ? `<div class="row-label">To buy</div><ul class="adv-list est-buy">${lots}</ul>` : ""}
     ${c.extras.length ? `<div class="row-label">Amount unknown, not in the total</div><ul class="adv-list est-buy">${c.extras.map((r) => `<li><span>${maskEsc(r.name)}: ${maskEsc(r.product || "")}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)}<span class="est-from">${priceFrom(r)}</span></span></li>`).join("")}</ul>` : ""}
-    <p class="adv-note">Not included: ${c.extras.length ? "" : "release agent, sealer, "}hardware, reinforcing fiber, labor, shipping, tax, and the ${maskEsc(casting)} for the casts.</p>
+    <p class="adv-note">Not included: release agent, sealer, hardware, labor, shipping, tax, and the ${maskEsc(casting)} for the casts.</p>
     <div class="card-acts"><button type="button" class="btn sm" data-prices="${x.id}">Change prices</button></div>`;
 }
 function readyBody(x) {
@@ -3491,7 +3491,7 @@ function readyBody(x) {
 }
 function advCard(x) {
   const a = x.amount, reasons = x.reasons.map((r, i) => `<li class="${r.points <= -100 ? "stop" : r.good ? "good" : "less"}"><span>${advReason(x, r, i)}${r.source ? ` ${advSource(r.source)}` : ""}</span>${advPlace(x.id + "|" + i)}</li>`).join("");
-  const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.</p></div>`).join("");
+  const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.${m.id === "plaster" ? " Glass fiber: amount unknown." : ""}</p></div>`).join("");
   const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
   const body = `<button type="button" class="btn adv-look" data-pieces="${x.id}">${svgI(EYE)}Preview the pieces</button><div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>

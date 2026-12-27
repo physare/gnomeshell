@@ -158,6 +158,36 @@ class Cost(unittest.TestCase):
         c = made(shape(closed=False))["urethane_pour"]["estimate"]["cost"]  # a mesh with holes has no volume to go by
         self.assertFalse(c["complete"])
 
+    def test_glass_fiber_is_listed_and_the_total_incomplete(self):
+        got = made()
+        x = got["urethane_brush"]
+        mo = next(m for m in x["mothers"] if m["id"] == "plaster")
+        c = E.cost(x, mo, shape(), advisor.DEFAULTS, DATA, ALL, S)
+        q = next(q for q in c["lines"] if q["key"] == "fiber")
+        self.assertEqual((q["name"], q["kg"], q["used"], q["missing"]), ("Glass fiber", None, None, "amount"))
+        self.assertFalse(c["complete"])
+        self.assertIn("fiber", [r["key"] for r in c["extras"]])  # the person's price shows beside the total
+        self.assertFalse(x["estimate"]["mothers"]["plaster"]["complete"])
+        self.assertAlmostEqual(sum(q["used"] for q in c["lines"] if q["key"] != "fiber"), c["used"], delta=0.02)
+        unpriced = E.cost(x, mo, shape(), advisor.DEFAULTS, DATA, {k: v for k, v in ALL.items() if k != "fiber"}, S)
+        self.assertEqual((unpriced["used"], unpriced["buy"]), (c["used"], c["buy"]))
+        self.assertNotIn("fiber", [r["key"] for r in unpriced["extras"]])
+
+    def test_a_complete_total_stays_complete(self):
+        c = made()["urethane_pour"]["estimate"]["cost"]
+        self.assertTrue(c["complete"])
+        self.assertEqual([q["key"] for q in c["lines"]], ["urethane_pour", "filament"])
+        self.assertEqual([r["key"] for r in c["extras"]], ["release_agent", "sealer"])
+
+    def test_the_insert_silicone_is_listed_and_the_total_incomplete(self):
+        plain, with_it = made()["latex"]["estimate"]["cost"], made(insert_l=0.4)["latex"]["estimate"]["cost"]
+        q = next(q for q in with_it["lines"] if q["key"] == "insert_silicone")
+        self.assertEqual((q["l"], q["used"], q["missing"]), (0.4, None, "price"))
+        self.assertEqual((plain["complete"], with_it["complete"]), (True, False))
+        self.assertEqual((plain["used"], plain["buy"]), (with_it["used"], with_it["buy"]))
+        x = made(insert_l=0.4)["latex"]["estimate"]["mothers"]
+        self.assertEqual(x["paste"], made()["latex"]["estimate"]["mothers"]["paste"])  # it goes in the printed shell only
+
     def test_per_cast_and_mold_life(self):
         c = made(inputs={"casts": 4})["latex"]["estimate"]["cost"]
         self.assertIsNone(c["life"])
@@ -223,6 +253,16 @@ class Time(unittest.TestCase):
     def test_wording(self):
         for a, want in (((0.5, 0.75), "30 to 45 minutes"), ((1, 1), "60 minutes"), ((16, 16), "16 hours"), ((40, 47), "40 to 47 hours"), ((24, 168), "1 to 7 days"), ((9, 76), "9 hours to 3.2 days"), ((0.5, 4), "30 minutes to 4 hours"), ((168, 168, True), "at least 7 days")):
             self.assertEqual(E.span_text(*a), want)
+
+    def test_glass_fiber_on_the_build_sheet(self):
+        a = advisor.advise(shape())
+        ctx = {"name": "Gnome", "plain_kind": "block", "plain_steps": []}
+        x = next(x for x in a["methods"] if x["id"] == "urethane_brush")
+        sheets = sheet.make(a, "urethane_brush", DATA, ctx)["sheets"]
+        self.assertEqual(len(sheets), len(x["mothers"]))
+        for s in sheets:
+            rows = [q for q in s["materials"] if q["what"] == "Glass fiber"]
+            self.assertEqual(len(rows), 1 if s["mother"]["id"] == "plaster" else 0, s["mother"]["id"])
 
     def test_on_the_build_sheet(self):
         d = data_with(latex__recoat="1 to 4 hours")
