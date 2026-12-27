@@ -30,6 +30,8 @@ Done in 0.30.0: the preview shows seam cards with their flaps and the build's ow
 
 Done in 0.30.1: Suggest a spot prefers a side where the mother mold comes off past the flap, the ones along a cut included.
 
+Done in 0.31.0: built-in estimated prices for the mold materials, filament, release agent and sealer.
+
 In order:
 
 1. **Read the full data sheets.** The facts in `engine/mold_materials.json` were read from search excerpts of the makers' pages. Open each source, confirm the value, set `how` to `data sheet`, and fill the blanks: latex hardness, elongation, tear strength and castings per mold; plaster bandage and fiberglass thickness; wax and slip density.
@@ -37,7 +39,7 @@ In order:
 3. **Plaster piece molds.** The preview shows them as a plain block parted along the cuts, marked Approximate (`engine/pieces.py`). Turn the cuts into pieces with keys, wall thickness and printed dams to pour against, and check each piece against the pull it needs.
 4. **Hand-laid mother molds.** The preview shows them as a contour shell with seam strips, marked Approximate, and draws plaster bandage and fiberglass 6 mm thick because no thickness is known. Parting lines and printed shims for plaster, troweled plastic and fiberglass shells.
 5. **Better measurements.** Overhang that also counts parts hidden behind other parts after every cut, and thickness that ignores a relief's own backing.
-6. **Fill in the prices and times.** The cost and time on every method are built (`engine/estimate.py`) and read `engine/mold_prices.json` and the `recoat` and `cure` facts. Until those are there they say Not available. Still unknown: plaster bandage and fiberglass amounts, how much release agent and sealer a mold takes, fiber for plaster shells, and mold life for anything but urethane with concrete. Check the filament estimate against a sliced plate.
+6. **Finish the prices and times.** Built-in prices (0.31.0, read 2026-12-27) are in `engine/mold_prices.json`; read them again from time to time. Times come from the `recoat` and `cure` facts. Not priced: fiberglass mother molds (no thickness, density or named product), and the glass fiber that goes into Hydrocal FGR 95, which the plaster total leaves out without saying so: price it or mark the total incomplete. Still unknown: plaster bandage and fiberglass amounts, how much release agent and sealer a mold takes, and mold life for anything but urethane with concrete. Pottery Plaster has one size only (50 lb). Check the filament estimate against a sliced plate.
 7. **More from the results.** Photos with a result, and advice that counts the person's own product names. When a measurement is changed in the app, measure the scans behind old results again, so old and new numbers can be compared.
 8. **Planned skins, checked against real ones.** Compare a brushed skin with the thickness that was planned, and set the 0.5 mm extra clearance from results instead of judgment. Record the planned thickness with a result. Thicker spots by hand (a filled undercut). Try a shell with room for a seam card's flap on a real skin.
 9. **Mold boxes, checked against a real pour.** Print and pour one of each kind, and set the joint room, printed wall and brace depth from results instead of judgment. Then: a stronger joint where a thin side is split for the printer, a bed that also fills in under overhangs on the first side, and a pour plug that can be placed by hand.

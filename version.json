@@ -1,4 +1,4 @@
 {
-  "version": "0.30.1",
-  "notes": "- Suggest a spot now looks for a side where the shell pieces come off past the card's flap, along a cut when it can. It works for a model set to Original that has cuts, and takes up to about half a minute when it has to look further.\n- If no side works, the card goes where it always did and says a piece would catch. Your cuts and the cards already placed are never moved."
+ "version": "0.31.0",
+ "notes": "- The Mold tab now shows an estimated cost on the mold methods, from built-in US prices read on December 27, 2026, without shipping or tax. You can still replace any price with your own.\n- A plaster bandage or fiberglass mother mold has no total yet, because no published thickness for them is known."
 }
