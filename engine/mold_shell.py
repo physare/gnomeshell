@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 32, 1),
+    "version": (0, 33, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -867,7 +867,7 @@ def make_pour_extension(latex_obj, extend_mm, flare_deg=0.0, mm=1.0, cut_mm=0.5,
     rim = [e for e in bm.edges if e.is_boundary]
     if not rim:
         bm.free()
-        raise RuntimeError("Couldn't find the base outline to extend.")
+        raise RuntimeError("Could not find the base outline to extend.")
     # split the base outline into loops; only the outer one becomes the
     # collar, smaller ones (recesses in the base) are capped off
     seen, loops = set(), []
@@ -915,7 +915,7 @@ def make_pour_extension(latex_obj, extend_mm, flare_deg=0.0, mm=1.0, cut_mm=0.5,
     obj.hide_render = True
     if _volume(obj) <= 0:
         _remove(obj)
-        raise RuntimeError("The pour extension didn't close up; try repairing the scan first.")
+        raise RuntimeError("The pour extension did not close up; try repairing the scan first.")
     return obj
 
 
@@ -974,7 +974,7 @@ def _outer_outline_segs(latex_obj, zc):
     segs = np.array([(e.verts[0].co.x, e.verts[0].co.y, e.verts[1].co.x, e.verts[1].co.y) for L in outer for e in L])
     bm.free()
     if not len(segs):
-        raise RuntimeError("Couldn't find the outline to put a base under.")
+        raise RuntimeError("Could not find the outline to put a base under.")
     return segs
 
 
@@ -1061,7 +1061,7 @@ def _widened_base(segs, widen, top, bot, grow=0.0):
         out[1:, :-1] |= diag
     J, I = np.nonzero(out)
     if not len(J):
-        raise RuntimeError("Couldn't find the outline to put a base under.")
+        raise RuntimeError("Could not find the outline to put a base under.")
     W = nx + 1
     quads = np.stack([J * W + I, J * W + I + 1, (J + 1) * W + I + 1, (J + 1) * W + I], 1)
     used, inv = np.unique(quads, return_inverse=True)
@@ -1200,7 +1200,7 @@ def _underside_base(latex_obj, height, reach=None, widen=0.0, grow=0.0):
         filled[1:, :-1] |= diag
     J, I = np.nonzero(filled)
     if not len(J):
-        raise RuntimeError("Couldn't find the underside to put a base under.")
+        raise RuntimeError("Could not find the underside to put a base under.")
     # a cell filled by the pinch fix may have a corner with no height: borrow the lowest nearby
     top = np.where(np.isnan(top), bot + 0.6, top)
     Wv = nx + 1
@@ -1256,7 +1256,7 @@ def add_spout(latex_obj, point, direction, diameter, height):
     co, tris = _world_tris(latex_obj)
     near = BVHTree.FromPolygons(co.tolist(), tris.tolist()).find_nearest(Vector(point))
     if near[0] is None or near[3] > max(2.0, float(diameter) / 4):  # placed before the model was moved or trimmed, say
-        raise RuntimeError("The spout doesn't touch the model there. Place it again on the surface.")
+        raise RuntimeError("The spout does not touch the model there. Place it again on the surface.")
     sp_obj, top = spout_solid(latex_obj, point, direction, diameter, height)
     me = latex_obj.data.copy()
     me.transform(latex_obj.matrix_world)
@@ -1276,7 +1276,7 @@ def add_spout(latex_obj, point, direction, diameter, height):
         if _volume(work) - v0 <= 0.1 * vs or _open_edges(work.data):
             _remove(sp_obj)
             _remove(work)
-            raise RuntimeError("The spout didn't join the model cleanly; try Repair mesh first, or move it.")
+            raise RuntimeError("The spout did not join the model cleanly; try Repair mesh first, or move it.")
     _remove(sp_obj)
     rec = {"top": [float(x) for x in top], "dir": [float(x) for x in Vector(direction).normalized()],
            "d": float(diameter), "h": float(height)}
@@ -1347,7 +1347,7 @@ def make_base(latex_obj, height, flare_deg=0.0, shape="outline", margin=5.0, pre
         _remove(base)
         if _volume(work) <= v0 * 1.001 or _open_edges(work.data):
             _remove(work)
-            raise RuntimeError("The base didn't join the model cleanly; try Repair mesh first, or the flat slab.")
+            raise RuntimeError("The base did not join the model cleanly; try Repair mesh first, or the flat slab.")
         work["reach"] = used
         return work
     if shape != "slab" and (widen > 0 or reach > 0.5):
@@ -1359,7 +1359,7 @@ def make_base(latex_obj, height, flare_deg=0.0, shape="outline", margin=5.0, pre
         segs = _outer_outline_segs(latex_obj, top)
         base = _widened_base(segs, widen, top, bot, math.tan(math.radians(float(flare_deg))) * (top - bot))
         if flare_deg and _open_edges(base.data):
-            print("[mold shell] flared base didn't close; making it straight")
+            print("[mold shell] flared base did not close; making it straight")
             _remove(base)
             base = _widened_base(segs, widen, top, bot, 0.0)
         if preview:
@@ -1372,10 +1372,10 @@ def make_base(latex_obj, height, flare_deg=0.0, shape="outline", margin=5.0, pre
         _remove(base)
         if _volume(work) <= v0 * 1.001:
             _remove(work)
-            raise RuntimeError("The base didn't join the model; try Repair mesh first, or the flat slab.")
+            raise RuntimeError("The base did not join the model; try Repair mesh first, or the flat slab.")
         if _open_edges(work.data):
             _remove(work)
-            raise RuntimeError("The base didn't join the model cleanly; try Repair mesh first, or the flat slab.")
+            raise RuntimeError("The base did not join the model cleanly; try Repair mesh first, or the flat slab.")
         return work
     if shape != "slab":
         obj = make_pour_extension(latex_obj, height, flare_deg, 1.0, every_outer=True)
@@ -1422,7 +1422,7 @@ def make_base(latex_obj, height, flare_deg=0.0, shape="outline", margin=5.0, pre
     _remove(slab)
     if _open_edges(work.data):
         _remove(work)
-        raise RuntimeError("The slab didn't join the model cleanly; try Repair mesh first, or the outline base.")
+        raise RuntimeError("The slab did not join the model cleanly; try Repair mesh first, or the outline base.")
     return work
 
 
@@ -1495,7 +1495,7 @@ def _offset_solid(obj, dist, voxel, name="ms_tmp_offset", merge=0.1):
     res.hide_render = True
     if not len(out.polygons):
         _remove(res)
-        raise RuntimeError("Couldn't grow the shell round the scan. Try Repair mesh on the Scan tab.")
+        raise RuntimeError("Could not grow the shell around the scan. Try Repair mesh on the Scan tab.")
     return res
 
 
@@ -1564,7 +1564,7 @@ def _pour_stand(outer, p, ez, top, t, voxel, mm, report):
         for o in (skirt, tall):
             if o is not None:
                 _remove(o)
-        report["stand_note"] = "Couldn't fit a pour stand to this shell."
+        report["stand_note"] = "Could not fit a pour stand to this shell."
         return None, None
     hollow = _offset_solid(tall, -wall, voxel, "ms_tmp_standhollow")
     _remove(tall)

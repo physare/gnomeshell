@@ -41,9 +41,9 @@ def field_from_b64(b64, co, tris):
     try:
         f = np.frombuffer(base64.b64decode(b64), dtype="<f4").astype(np.float64)
     except Exception:
-        raise ValueError("The mask didn't come through. Draw it again.")
+        raise ValueError("The mask did not come through. Draw it again.")
     if len(f) != n:
-        raise ValueError("The mask doesn't match this scan. Draw it again.")
+        raise ValueError("The mask does not match this scan. Draw it again.")
     out = np.full(len(co), OUT)
     ok = sid >= 0
     out[ok] = f[sid[ok]]
@@ -66,7 +66,7 @@ def screen_mesh(co, tris, splits_b64=""):
     try:
         S = np.frombuffer(base64.b64decode(splits_b64 or ""), dtype="<i4").reshape(-1, 2) if splits_b64 else np.zeros((0, 2), dtype=np.int64)
     except Exception:
-        raise ValueError("The mask's extra detail didn't come through. Draw it again.")
+        raise ValueError("The mask's extra detail did not come through. Draw it again.")
     if not len(S):
         return V, T
     T = [list(map(int, t)) for t in T]
@@ -89,7 +89,7 @@ def screen_mesh(co, tris, splits_b64=""):
     for a, b in S:
         a, b = int(a), int(b)
         if not (0 <= a < len(V) and 0 <= b < len(V)):
-            raise ValueError("The mask's extra detail doesn't match this scan. Draw it again.")
+            raise ValueError("The mask's extra detail does not match this scan. Draw it again.")
         m = len(V)
         V.append(tuple((np.array(V[a]) + np.array(V[b])) / 2))
         for i in list(edges.get((min(a, b), max(a, b)), ())):
@@ -108,9 +108,9 @@ def field_from_list(b64, n):
     try:
         f = np.frombuffer(base64.b64decode(b64), dtype="<f4").astype(np.float64)
     except Exception:
-        raise ValueError("The mask didn't come through. Draw it again.")
+        raise ValueError("The mask did not come through. Draw it again.")
     if len(f) != n:
-        raise ValueError("The mask doesn't match this scan. Draw it again.")
+        raise ValueError("The mask does not match this scan. Draw it again.")
     return f
 
 
@@ -303,7 +303,7 @@ def build(co, tris, field, thickness=1.2, gap=0.1, fine_edge=True, edge_mm=0.45,
     tris = np.asarray(tris, dtype=np.int64)
     field = np.asarray(field, dtype=np.float64)
     if len(field) != len(co):
-        raise ValueError("The mask doesn't match this scan. Draw it again.")
+        raise ValueError("The mask does not match this scan. Draw it again.")
     if not (field < 0).any():
         raise ValueError("Select the area the mask should cover first.")
     thickness, gap = float(thickness), float(gap)

@@ -6,6 +6,7 @@
 <title>GnomeShell</title>
 <link rel="icon" type="image/png" sizes="256x256" href="icon.png?v=0.12.0">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="ui.css">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
@@ -91,22 +92,22 @@
       <label class="drop" id="drop" for="fileInput" tabindex="0" role="button" aria-label="Choose a scan file (Ctrl+O)">
         <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--latex)" stroke-width="1.4" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>
         <span class="drop-title">Drop a latex scan here</span>
-        <span class="drop-sub">STL, OBJ, PLY or .blend file, in millimeters. Watertight scans work best.</span>
+        <span class="drop-sub">STL, OBJ, PLY or .blend, in millimeters</span>
         <span class="btn primary">Choose file…</span>
         <input id="fileInput" type="file" accept=".stl,.obj,.ply,.blend" hidden>
       </label>
 
       <nav class="rail" id="rail" aria-label="Tools" hidden>
-        <button type="button" data-mode="pieces" class="on" aria-label="Pick pieces" data-tname="Pick pieces" data-tkey="P" data-tip="Click pieces in the view. Shift-click picks more than one, Ctrl+A picks them all."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l14 7-6 2-2 6z"/></svg></button>
-        <button type="button" data-mode="lines" aria-label="Pick lines" data-tname="Pick lines" data-tkey="L" data-tip="Click the lines between pieces. Delete removes them, double-click picks the whole cut."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 20L20 4M4 9V4h5M15 20h5v-5"/></svg></button>
+        <button type="button" data-mode="pieces" class="on" aria-label="Select pieces" data-tname="Select pieces" data-tkey="P" data-tip="Click pieces in the view. Shift-click picks more than one, Ctrl+A picks them all."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l14 7-6 2-2 6z"/></svg></button>
+        <button type="button" data-mode="lines" aria-label="Select lines" data-tname="Select lines" data-tkey="L" data-tip="Click the lines between pieces. Delete removes them, double-click picks the whole cut."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 20L20 4M4 9V4h5M15 20h5v-5"/></svg></button>
         <button type="button" data-mode="draw" aria-label="Draw a cut" data-tname="Draw a cut" data-tkey="D" data-tip="Drag a line across the model. The cut goes through the line straight away from you, only through the pieces it crosses. Then drag its arrow or rings to fine-tune it."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21L21 3" stroke-dasharray="3 3"/><path d="M14 4l6 6-9 9H5v-6z"/></svg></button>
         <span class="rsep" aria-hidden="true"></span>
         <button type="button" id="railCut" aria-label="Add a cut" data-tname="Add a cut" data-tkey="C" data-tip="Adds a cut through the whole shell. Drag the arrow to slide it, a ring to turn or tilt it."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg></button>
         <button type="button" id="railOpt" aria-label="Optimize the open cut" data-tname="Optimize cut" data-tkey="O" data-tip="Turns and slides the open cut until the fewest faces would catch. Esc stops it."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
-        <button type="button" id="railJoin" aria-label="Join the picked pieces" data-tname="Join pieces" data-tkey="M" data-tip="Joins the picked pieces back into one. Shift-click two or more pieces first."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4M9 12h6M12 9v6"/></svg></button>
+        <button type="button" id="railJoin" aria-label="Join selected pieces" data-tname="Join pieces" data-tkey="M" data-tip="Joins the selected pieces back into one. Shift-click two or more pieces first."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4M9 12h6M12 9v6"/></svg></button>
         <span class="rsep" aria-hidden="true"></span>
-        <button type="button" id="railScale" aria-label="Scale box" data-tname="Scale box" data-tkey="S" data-tip="Opens the Scan tab with the box round the latex. Drag a gold corner to scale it, Shift snaps to 5%."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3h6M3 3v6M21 21h-6M21 21v-6M3 3l7 7M21 21l-7-7"/></svg></button>
-        <button type="button" id="railRot" aria-label="Turn 90 degrees" data-tname="Turn 90°" data-tkey="R" data-tip="Turns the scan a quarter turn round Z. Shift+R turns it 15°."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 3v6h-6"/></svg></button>
+        <button type="button" id="railScale" aria-label="Scale box" data-tname="Scale box" data-tkey="S" data-tip="Opens the Scan tab with the box around the latex. Drag a gold corner to scale it, Shift snaps to 5%."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3h6M3 3v6M21 21h-6M21 21v-6M3 3l7 7M21 21l-7-7"/></svg></button>
+        <button type="button" id="railRot" aria-label="Turn 90 degrees" data-tname="Turn 90°" data-tkey="R" data-tip="Turns the scan a quarter turn around Z. Shift+R turns it 15°."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 3v6h-6"/></svg></button>
         <span class="rsep" aria-hidden="true"></span>
         <button type="button" id="railIns" aria-label="Insert view" data-tname="Insert view" data-tkey="I" data-tip="Just the insert and its holder, with the latex and shell grayed out."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></button>
         <span class="rsep" aria-hidden="true"></span>
@@ -123,7 +124,7 @@
       </div>
       <div class="legend" id="legend" hidden>
         <div class="leg-row"><i class="sw" style="background:var(--bad)"></i><span>Faces the wrong way: would catch</span><span class="leg-n mono" id="legBad"></span></div>
-        <div class="leg-row"><i class="sw" style="background:linear-gradient(90deg,#5fa497 0 25%,#5a8cc4 25% 50%,#957dcb 50% 75%,#c9b45a 75%)"></i><span>Each piece in its own color: pulls off cleanly</span><span class="leg-n mono" id="legOk"></span></div>
+        <div class="leg-row"><i class="sw" style="background:linear-gradient(90deg,var(--shell) 0 25%,var(--piece-2) 25% 50%,var(--piece-3) 50% 75%,var(--piece-4) 75%)"></i><span>Each piece in its own color: pulls off cleanly</span><span class="leg-n mono" id="legOk"></span></div>
         <div class="leg-row" id="legSlice" hidden><i class="sw" style="background:var(--plan)"></i><span>Where the test slices are cut</span><span class="leg-n mono" id="legSliceN"></span></div>
       </div>
       <div class="labels" id="labels"></div>
@@ -185,27 +186,27 @@
 
     <aside class="panel" id="panel">
       <section class="outliner" id="outliner" aria-label="Scene" hidden>
-        <div class="ol-head">Scene</div>
+        <button type="button" class="ol-head" id="olHead" aria-expanded="true" aria-controls="olTree"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>Scene</button>
         <div class="ol-tree" id="olTree" role="tree" aria-label="Scene"></div>
       </section>
       <!-- step 1 -->
       <section class="pane" id="paneLoad">
         <div class="scroll">
           <h2>Recent scans</h2>
-          <div class="recent" id="recent"><p class="muted">Nothing yet. Shells you build show up here.</p></div>
-          <div class="head-row h2help"><h2>Phone scans</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Take photos with the GnomeShell Scan app on your phone. They come here over Wi-Fi while GnomeShell is open, and the 3D model is built on this PC.">?</span></div>
+          <div class="recent" id="recent"><p class="muted">No scans. Built shells appear here.</p></div>
+          <div class="head-row h2help"><h2>Phone scans</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Take photos with the GnomeShell Scan app on a phone. They arrive over Wi-Fi while GnomeShell is open, and the 3D model is built on this computer. The app finds this computer on the same Wi-Fi. If it does not, type the address shown here into the app. If Windows asks whether Blender may use the network, choose Allow.">?</span></div>
           <div class="phone" id="phone">
-            <div class="phone-code"><span class="muted">Code for the app</span><span class="mono strong" id="phoneCode">······</span><button type="button" class="btn sm" id="phoneNewCode" title="Make a new code. Phones with the old one can't send any more.">New code</button></div>
+            <div class="phone-code"><span class="muted">Code for the app</span><span class="mono strong" id="phoneCode">······</span><button type="button" class="btn sm" id="phoneNewCode" title="Make a new code. Phones with the old one cannot send any more.">New code</button></div>
             <p class="muted phone-addr" id="phoneAddr"></p>
             <div class="phone-acts">
               <a class="btn sm" id="phoneSheet" href="/api/phone/sheet.pdf" target="_blank" rel="noopener">Print the scan sheet</a>
               <label class="phone-detail" for="phoneDetail">Detail <select id="phoneDetail"></select></label>
             </div>
-            <div class="recent" id="phoneScans"><p class="muted">No phone scans yet.</p></div>
+            <div class="recent" id="phoneScans" aria-label="Phone scans"><p class="muted">No phone scans.</p></div>
           </div>
-          <div class="head-row h2help"><h2>Your defaults</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Anything you change on the next screen is saved here and used for every scan.">?</span></div>
+          <div class="head-row h2help"><h2>Defaults</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Anything you change on the next screen is saved here and used for every scan.">?</span></div>
           <dl class="kv" id="defaults"></dl>
-          <button type="button" class="btn sm resetDefaults">Reset to the defaults</button>
+          <button type="button" class="btn sm resetDefaults">Reset to defaults</button>
         </div>
       </section>
 
@@ -221,16 +222,16 @@
         </div>
         <div class="scroll">
           <div class="scan-warn clean-warn" id="cleanWarn" role="status" hidden>
-            <p>This scan still has the floor it was scanned on, and maybe other things that were round it. Clean up keeps just the latex mold, closed flat underneath. If it misses a bench or table, use Keep box to pick the part to keep.</p>
-            <div class="inline"><button type="button" class="btn sm" data-prep="cleanup">Clean up scan</button><button type="button" class="btn sm" data-keepbox>Keep box</button><button type="button" class="btn sm" id="cleanWarnOff" title="This scan doesn't need cleaning up: hide this tip for it. Clean up scan and Keep box stay in the Scan tab.">Dismiss</button></div>
+            <p><span>The floor may still be part of this scan.</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Clean up scan keeps the latex mold only and closes it flat underneath. If a bench or table remains, use Keep box to select the part to keep. Dismiss hides this note for this scan; both tools stay on the Scan tab under Units &amp; clean-up.">?</span></p>
+            <div class="inline"><button type="button" class="btn sm" data-prep="cleanup">Clean up scan</button><button type="button" class="btn sm" data-keepbox>Keep box</button><button type="button" class="btn sm quiet" id="cleanWarnOff">Dismiss</button></div>
           </div>
           <div class="keep-box" id="keepBox" role="region" aria-label="Keep box" hidden>
-            <p><b>Keep box.</b> Drag the green dots so the box holds just the latex mold. Bring the bottom up to just above the bench or table it sits on. Drag a ring in the middle to turn or tilt the box, say to match a sloping bench (Shift: 15&deg; steps); a tilted bottom ends up level. What's outside the box shows in red and is cut away; the cut is closed flat. Shift+drag turns the view. Esc cancels.</p>
+            <p><b>Keep box</b><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Drag the green dots until the box holds only the latex mold, with the bottom just above the bench or table. Drag a ring in the middle to turn or tilt the box (Shift: 15&deg; steps); a tilted bottom ends up level. Everything outside the box shows in red and is cut away, and the cut is closed flat. Shift+drag turns the view. Esc cancels.">?</span></p>
             <div class="inline"><label for="keepBottom">Bottom at (mm)</label><input id="keepBottom" type="number" step="0.5"></div>
             <div class="btn-grid">
-              <button type="button" class="btn" id="keepSquare" title="Turn the box back square to the scan">Square it up</button>
+              <button type="button" class="btn" id="keepSquare" title="Turn the box back square to the scan">Square to scan</button>
               <button type="button" class="btn" id="keepCancel">Cancel</button>
-              <button type="button" class="btn primary" id="keepGo">Keep what's in the box</button>
+              <button type="button" class="btn primary" id="keepGo">Keep box contents</button>
             </div>
           </div>
           <div class="scan-warn" id="scanWarn" role="alert" hidden>
@@ -243,7 +244,7 @@
           </div>
           <section class="cast-card" id="castCard" data-in="cast" aria-labelledby="castHead" hidden>
             <div class="cast-top">
-              <h2 id="castHead">Finished cast</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="What the piece weighs once it is out of the mold. Only what is cast counts: not the rubber, the mother mold, the pour spouts and vents, or a silicone insert. Concrete is normal concrete, about 145 lb per cubic foot. A mix with light aggregate weighs less.">?</span>
+              <h2 id="castHead">Finished cast</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="What the piece weighs once it is out of the mold. Only what is cast counts: not the rubber, the mother mold, the pour spouts and vents, or a silicone insert. Concrete is normal concrete, about 145 lb per cubic foot. A mix with light aggregate weighs less.">?</span>
               <output id="castKg" aria-live="polite"></output>
             </div>
             <div class="pills cast-mats" id="castMats" role="group" aria-label="Casting material"></div>
@@ -256,11 +257,11 @@
                 <option value="in3">cubic inches</option>
                 <option value="ft3">cubic feet</option>
               </select></div>
-            <div class="cast-row" id="castSkinRow"><label for="castSkin_mm">Skin thickness (mm)</label><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The model is set as a finished skin, so its outside is rubber. This much is taken off all round to get to the cast. If the model is the piece itself, choose Original under Loaded model on the Scan tab.">?</span><input id="castSkin_mm" type="number" step="0.1" min="0" max="30"></div>
+            <div class="cast-row" id="castSkinRow"><label for="castSkin_mm">Skin thickness (mm)</label><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The model is set as a finished skin, so its outside is rubber. This much is taken off all around to get to the cast. If the model is the piece itself, choose Original under Loaded model on the Scan tab.">?</span><input id="castSkin_mm" type="number" step="0.1" min="0" max="30"></div>
             <p class="cast-note" id="castNote" hidden></p>
           </section>
           <details class="group pnl" id="prepBox" data-in="scan" data-pnl="size" open>
-            <summary><span>Size</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Or drag a gold corner of the box round the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span></summary>
+            <summary><span>Size</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Or drag a gold corner of the box around the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span></summary>
             <div class="group-body">
               <div class="small faint" id="sizeLoaded"></div>
               <div class="fields size3">
@@ -279,7 +280,7 @@
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="skin">
-            <summary><span>Loaded model</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Finished skin: a scan of the rubber skin itself, so the shell is carved to it. Original: the piece the skin will be brushed over. The skin is added in the view (blue) and the shell, its cuts, the overhang, the test slices and the printer fit all use the outside of it. Concrete, air vents, the insert, seam cards and gap webs stay on the original. The base stays open and level, and so does the end of a spout. A seam card's flap isn't part of the skin shown.">?</span><span class="sum-meta mono" id="skinSum"></span></summary>
+            <summary><span>Loaded model</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Finished skin: a scan of the rubber skin itself, so the shell is carved to it. Original: the piece the skin will be brushed over. The skin is added in the view (blue) and the shell, its cuts, the overhang, the test slices and the printer fit all use the outside of it. Concrete, air vents, the insert, seam cards and gap webs stay on the original. The base stays open and level, and so does the end of a spout. A seam card's flap is not part of the skin shown.">?</span><span class="sum-meta mono" id="skinSum"></span></summary>
             <div class="group-body">
               <div class="pills" role="group" aria-label="What the loaded model is" id="skinModel">
                 <button type="button" data-model="finished" aria-pressed="true">Finished skin</button>
@@ -290,7 +291,7 @@
                 <div class="pills" role="group" aria-label="Skin material" id="skinMat"></div>
                 <div class="fields">
                   <label for="skin_t_mm">Skin thickness (mm)<input id="skin_t_mm" type="number" step="0.1" min="0.5" max="30"></label>
-                  <label for="skin_c_mm">Extra clearance (mm)<span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A skin brushed by hand varies in thickness. This is extra room in the shell for the thick spots. The 0.5 mm it starts at is our judgment, not a measured value: use more for a first skin or a rough brush. Too much lets the skin sag away from the shell. The test slices are the check on the fit.">?</span><input id="skin_c_mm" type="number" step="0.1" min="0" max="10"></label>
+                  <label for="skin_c_mm">Extra clearance (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A skin brushed by hand varies in thickness. This is extra room in the shell for the thick spots. The 0.5 mm it starts at is our judgment, not a measured value: use more for a first skin or a rough brush. Too much lets the skin sag away from the shell. The test slices are the check on the fit.">?</span><input id="skin_c_mm" type="number" step="0.1" min="0" max="10"></label>
                 </div>
                 <dl class="kv"><dt>Shell to original</dt><dd id="skinTotal"></dd></dl>
                 <div id="skinGaps" class="small skin-gaps"></div>
@@ -314,7 +315,7 @@
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="base">
-            <summary><span>Base</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Puts a base on the model itself. Follow the bottom fills in right up to the underside, however uneven, and carries it straight down (Widen grows it out all round); Flat slab is a plinth round the whole footprint (best when it stands on feet). Set the height here or drag the blue dot under the model. If only a paw or a corner touches the floor, Reach up is raised for you so the base meets the rest of the model; move it to change that. Reset scan takes it off again.">?</span></summary>
+            <summary><span>Base</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Puts a base on the model itself. Follow the bottom fills in right up to the underside, however uneven, and carries it straight down (Widen grows it out all around); Flat slab is a plinth around the whole footprint (best when it stands on feet). Set the height here or drag the blue dot under the model. If only a paw or a corner touches the floor, Reach up is raised for you so the base meets the rest of the model; move it to change that. Reset scan takes it off again.">?</span></summary>
             <div class="group-body">
               <div class="seg" role="group" aria-label="Base shape" id="baseShape">
                 <button type="button" data-bshape="outline" class="on">Follow the bottom</button>
@@ -322,19 +323,19 @@
               </div>
               <label class="slider" for="baseH">Height<input id="baseH" type="range" min="0" max="80" step="1" value="0"><span class="mono" id="baseHv">off</span></label>
               <label class="slider" for="baseF">Flare<input id="baseF" type="range" min="0" max="30" step="1" value="0"><span class="mono" id="baseFv">0°</span></label>
-              <label class="slider" for="baseR" title="How far above the lowest point the base reaches up to meet the model">Reach up<input id="baseR" type="range" min="0" max="80" step="1" value="0"><span class="mono" id="baseRv">0 mm</span></label>
-              <label class="slider" for="baseW" id="baseWRow" title="Grow the base out past the model's outline all round">Widen<input id="baseW" type="range" min="0" max="40" step="1" value="0"><span class="mono" id="baseWv">0 mm</span></label>
+              <label class="slider" for="baseR"><span>Reach up<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far above the lowest point the base reaches up to meet the model">?</span></span><input id="baseR" type="range" min="0" max="80" step="1" value="0"><span class="mono" id="baseRv">0 mm</span></label>
+              <label class="slider" for="baseW" id="baseWRow"><span>Widen<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Grow the base out past the model's outline all around">?</span></span><input id="baseW" type="range" min="0" max="40" step="1" value="0"><span class="mono" id="baseWv">0 mm</span></label>
               <label class="slider" for="baseM" id="baseMRow" hidden>Margin<input id="baseM" type="range" min="0" max="40" step="1" value="6"><span class="mono" id="baseMv">6 mm</span></label>
               <div class="btn-grid">
                 <button type="button" class="btn" id="baseAdd" disabled>Add base</button>
                 <button type="button" class="btn" id="saveModel" title="Save the model as an STL in the scan's folder. A base still showing in blue is added first.">Save model STL</button>
               </div>
-              <button type="button" class="btn sm" id="showModel" title="Open the scan's folder with the saved model picked out">Show saved model in folder</button>
+              <button type="button" class="btn sm" id="showModel" title="Open the scan's folder with the saved model selected">Show saved model in folder</button>
               <p class="small warn-note" id="baseNote" hidden></p>
             </div>
           </details>
           <details class="group pnl" id="fitBox" data-in="scan" data-pnl="fit">
-            <summary><span>Fit your printer</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Splits the model itself (not the shell) into parts that each fit your printer. Each cut gets one peg on the part below and a matching hole in the part above, so they line up when you glue them. Suggest cuts picks spots where the cut is solid, with room for pegs; drag a cut's slider to move it. Draw a cut (free line, box or ellipse) to cut an area out straight through the model the way you're looking. Pull the parts apart spreads the model's parts out in the view, solid and with their pegs and holes (the shell doesn't move). The parts are saved as &quot;&lt;name&gt; - part 1.stl&quot; and so on in the scan's folder. Pick your printer on the Settings tab.">?</span><span class="sum-meta mono" id="fitSum"></span></summary>
+            <summary><span>Printer fit</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Splits the model itself (not the shell) into parts that each fit your printer. Each cut gets one peg on the part below and a matching hole in the part above, so they line up when you glue them. Suggest cuts picks spots where the cut is solid, with room for pegs; drag a cut's slider to move it. Draw a cut (free line, box or ellipse) to cut an area out straight through the model the way you are looking. Pull the parts apart spreads the model's parts out in the view, solid and with their pegs and holes (the shell does not move). The parts are saved as &quot;&lt;name&gt; - part 1.stl&quot; and so on in the scan's folder. Pick your printer on the Settings tab.">?</span><span class="sum-meta mono" id="fitSum"></span></summary>
             <div class="group-body">
               <p class="small" id="fitLine"></p>
               <label class="check" for="showPrinter"><input id="showPrinter" type="checkbox" checked> Show the printer's space in the view</label>
@@ -345,28 +346,28 @@
                 <button type="button" class="btn" id="splitAddY">+ Upright, front–back</button>
               </div>
               <div class="draw-row"><span class="small">Draw a cut</span><div class="seg3">
-                <button type="button" class="btn sm" data-draw="free" aria-pressed="false" title="Draw round the area you want as its own part">Free line</button>
+                <button type="button" class="btn sm" data-draw="free" aria-pressed="false" title="Draw around the area you want as its own part">Free line</button>
                 <button type="button" class="btn sm" data-draw="box" aria-pressed="false" title="Drag a box over the area you want as its own part">Box</button>
                 <button type="button" class="btn sm" data-draw="ellipse" aria-pressed="false" title="Drag an ellipse over the area you want as its own part">Ellipse</button></div></div>
-              <p class="small muted" id="drawHint" hidden>Drag on the view round the area you want as its own part. The cut goes straight through the model the way you're looking, and gets pegs. Turn the view first if you need to. Esc cancels.</p>
+              <p class="small muted" id="drawHint" hidden>Drag around the area to separate. The cut goes straight through the model from this view. Esc cancels.</p>
               <p class="small muted" id="splitHint" hidden>Each part shows in its own color. Drag a numbered handle in the view, or a slider, to move a cut.</p>
               <div id="splitCuts"></div>
-              <label class="split-spread" id="splitSpreadBox" for="splitSpread" hidden title="Spread the model's parts out to see how they fit together, pegs and holes included. Nothing is saved until you press Split and save parts.">Pull the parts apart<input id="splitSpread" type="range" min="0" max="120" value="0"><span class="mono" id="splitSpreadVal">0 mm</span></label>
-              <label class="check" for="pegs_on" title="Pegs (or keys, or dowel pin holes) on each cut so the parts line up when you glue them. Untick for plain flat cuts."><input id="pegs_on" data-set type="checkbox"> Add pegs to line the parts up</label>
+              <label class="split-spread" id="splitSpreadBox" for="splitSpread" hidden><span>Pull the parts apart<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Spread the model's parts out to see how they fit together, pegs and holes included. Nothing is saved until you press Split and save parts.">?</span></span><input id="splitSpread" type="range" min="0" max="120" value="0"><span class="mono" id="splitSpreadVal">0 mm</span></label>
+              <label class="check" for="pegs_on"><input id="pegs_on" data-set type="checkbox"> Add pegs to line the parts up <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Pegs (or keys, or dowel pin holes) on each cut so the parts line up when you glue them. Untick for plain flat cuts.">?</span></label>
               <div class="fields" id="pegFields">
-                <label for="peg_style" title="Round: a peg on one part, a hole in the other. Square key: the same but square, so the parts can't turn. Dowel pins: a hole in both parts and separate pins printed with them.">Peg style<select id="peg_style" data-set><option value="round">Round peg</option><option value="square">Square key</option><option value="dowel">Dowel pins</option></select></label>
-                <label for="peg_count" title="Up to this many pegs on each separate bit of a cut, well apart, when the bit is big enough. Two or more stop a round peg from turning.">Pegs per cut<input id="peg_count" data-set type="number" step="1" min="1" max="3"></label>
+                <label for="peg_style">Peg style<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Round: a peg on one part, a hole in the other. Square key: the same but square, so the parts cannot turn. Dowel pins: a hole in both parts and separate pins printed with them.">?</span><select id="peg_style" data-set><option value="round">Round peg</option><option value="square">Square key</option><option value="dowel">Dowel pins</option></select></label>
+                <label for="peg_count">Pegs per cut<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Up to this many pegs on each separate bit of a cut, well apart, when the bit is big enough. Two or more stop a round peg from turning.">?</span><input id="peg_count" data-set type="number" step="1" min="1" max="3"></label>
                 <label for="peg_d_mm">Peg diameter (mm)<input id="peg_d_mm" data-set type="number" step="0.5" min="2" max="30"></label>
                 <label for="peg_len_mm">Peg length (mm)<input id="peg_len_mm" data-set type="number" step="1" min="3" max="60"></label>
-                <label for="peg_clear_mm" title="How much bigger the hole is than the peg">Hole clearance (mm)<input id="peg_clear_mm" data-set type="number" step="0.05" min="0" max="2"></label>
+                <label for="peg_clear_mm">Hole clearance (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How much bigger the hole is than the peg">?</span><input id="peg_clear_mm" data-set type="number" step="0.05" min="0" max="2"></label>
               </div>
               <div id="splitParts" class="small"></div>
-              <button type="button" class="btn primary" id="splitGo" disabled>Split and save parts</button>
+              <button type="button" class="btn slice-go" id="splitGo" disabled>Split and save parts</button>
               <button type="button" class="btn" id="splitSend" hidden title="Slice the saved parts' plates in Bambu Studio for the Shell printer under Settings and put them in GnomeWork's printer queues. Nothing starts until someone presses Start in GnomeWork.">Send parts to printers</button>
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="spout">
-            <summary><span>Pour spout</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A round spout joined onto the model for pouring. Click Place by clicking, then click the model where it goes; it shows in green. The shell is left open where the spout comes out. Reset scan takes it off.">?</span></summary>
+            <summary><span>Pour spout</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A round spout joined onto the model for pouring. Click Place on model, then click the model where it goes; it shows in green. The shell is left open where the spout comes out. Reset scan takes it off.">?</span></summary>
             <div class="group-body">
               <div class="fields">
                 <label for="spoutD">Diameter (mm)<input id="spoutD" type="number" step="1" min="5" max="100" value="20"></label>
@@ -377,70 +378,68 @@
                 <button type="button" data-dir="normal">Out from the surface</button>
               </div>
               <div class="btn-grid3">
-                <button type="button" class="btn" id="spoutPick" title="Then click the model where the spout goes">Place by clicking</button>
+                <button type="button" class="btn" id="spoutPick" title="Then click the model where the spout goes">Place on model</button>
                 <button type="button" class="btn" id="spoutTop" title="On the highest point of the model">At the top</button>
                 <button type="button" class="btn" id="spoutAdd" disabled>Add spout</button>
               </div>
-              <p class="small"><b>Air vents and where to pour</b></p>
-              <p class="small muted">Finds where air gets stuck when the mold is filled (shown red on the model) and suggests a small vent at the top of each pocket, and a pour spout when the base is too small to pour into. Tick the ones you want and add them.</p>
+              <div class="row-label help-row">Air vents <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Finds where air is trapped when the mold is filled (shown in red on the model) and suggests a small vent at the top of each pocket, and a pour spout when the base is too small to pour into. Select the ones to add.">?</span></div>
               <div class="fields">
-                <label for="pour_from" title="Upside down through the open base (the usual way), or right way up through a spout on top">Pour from<select id="pour_from" data-set><option value="base">The base, upside down</option><option value="top">A spout on top</option></select></label>
+                <label for="pour_from">Pour from<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Upside down through the open base (the usual way), or right way up through a spout on top">?</span><select id="pour_from" data-set><option value="base">The base, upside down</option><option value="top">A spout on top</option></select></label>
                 <label for="vent_d_mm">Vent diameter (mm)<input id="vent_d_mm" data-set type="number" step="0.5" min="3" max="30"></label>
-                <label for="vent_h_mm" title="How far a vent stands out from the model">Vent height (mm)<input id="vent_h_mm" data-set type="number" step="1" min="3" max="200"></label>
-                <label for="vent_min_mm3" title="A pocket of air smaller than this gets no vent of its own (it still shows red). 1000 mm³ is 1 cm³.">Smallest pocket to vent (mm³)<input id="vent_min_mm3" data-set type="number" step="10" min="1" max="100000"></label>
+                <label for="vent_h_mm">Vent height (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far a vent stands out from the model">?</span><input id="vent_h_mm" data-set type="number" step="1" min="3" max="200"></label>
+                <label for="vent_min_mm3">Smallest pocket to vent (mm³)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A pocket of air smaller than this gets no vent of its own (it still shows red). 1000 mm³ is 1 cm³.">?</span><input id="vent_min_mm3" data-set type="number" step="10" min="1" max="100000"></label>
                 <label for="pour_d_mm">Pour spout diameter (mm)<input id="pour_d_mm" data-set type="number" step="1" min="5" max="100"></label>
                 <label for="pour_h_mm">Pour spout height (mm)<input id="pour_h_mm" data-set type="number" step="1" min="5" max="200"></label>
               </div>
-              <label class="check" for="vent_rise" title="Off: a short vent, plugged when concrete shows in it. On: each vent is made long enough that its end is above the pour line, so nothing comes out."><input id="vent_rise" data-set type="checkbox"> Vents rise above the pour line</label>
+              <label class="check" for="vent_rise"><input id="vent_rise" data-set type="checkbox"> Vents rise above the pour line <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Off: a short vent, plugged when concrete shows in it. On: each vent is made long enough that its end is above the pour line, so nothing comes out.">?</span></label>
               <button type="button" class="btn" id="airFind">Find air traps</button>
               <div id="airList" class="small"></div>
-              <button type="button" class="btn primary" id="airAdd" hidden>Add spouts</button>
+              <button type="button" class="btn slice-go" id="airAdd" hidden>Add spouts</button>
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="seam">
-            <summary><span>Seam card</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A thin card that stands straight out from the model, its inner edge shaped to sit against it, from the bottom up. Latex over it to get a flap that opens to pull the skin off. Click Place by clicking, then click the model where the card's top should be; it shows in purple. Click again to add another card. Suggest a spot checks whether the skin needs one and puts it up the plainest side. Lean tips a card over to follow an arm or a leg, up to level; Turn swings it round the line where it meets the model.">?</span></summary>
+            <summary><span>Seam card</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A thin card that stands straight out from the model, its inner edge shaped to sit against it, from the bottom up. Latex over it to get a flap that opens to pull the skin off. Click Place on model, then click the model where the card's top should be; it shows in purple. Click again to add another card. Suggest a spot checks whether the skin needs one and puts it up the plainest side. Lean tips a card over to follow an arm or a leg, up to level; Turn swings it around the line where it meets the model.">?</span></summary>
             <div class="group-body">
               <div class="fields">
-                <label for="seam_w_mm" title="How far the card stands out past the furthest part of the model">Sticks out (mm)<input id="seam_w_mm" data-set type="number" step="1" min="5" max="300"></label>
+                <label for="seam_w_mm">Width past model (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far the card stands out past the furthest part of the model">?</span><input id="seam_w_mm" data-set type="number" step="1" min="5" max="300"></label>
                 <label for="seam_t_mm">Thickness (mm)<input id="seam_t_mm" data-set type="number" step="0.01" min="0.1" max="5"></label>
-                <label for="seam_gap_mm" title="Room between the card and the model; 0 fits it exactly">Gap to model (mm)<input id="seam_gap_mm" data-set type="number" step="0.05" min="0" max="5"></label>
-                <label for="seam_rim_w_mm" title="A thicker strip along the outer edge to stiffen the card; 0 for none">Stiff edge width (mm)<input id="seam_rim_w_mm" data-set type="number" step="1" min="0" max="100"></label>
+                <label for="seam_gap_mm">Gap to model (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Room between the card and the model; 0 fits it exactly">?</span><input id="seam_gap_mm" data-set type="number" step="0.05" min="0" max="5"></label>
+                <label for="seam_rim_w_mm">Stiff edge width (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A thicker strip along the outer edge to stiffen the card; 0 for none">?</span><input id="seam_rim_w_mm" data-set type="number" step="1" min="0" max="100"></label>
                 <label for="seam_rim_t_mm">Stiff edge thickness (mm)<input id="seam_rim_t_mm" data-set type="number" step="0.5" min="0.5" max="10"></label>
               </div>
               <div class="btn-grid">
-                <button type="button" class="btn" id="seamPick" title="Then click the model where the top of the card should be">Place by clicking</button>
+                <button type="button" class="btn" id="seamPick" title="Then click the model where the top of the card should be">Place on model</button>
                 <button type="button" class="btn" id="seamSuggest">Suggest a spot</button>
               </div>
               <div id="seamCards"></div>
-              <ul class="adv-list" id="seamFit" hidden><li class="less"><span>The loaded model is set as a finished skin, so the shell fits it as it is. For a skin you haven't brushed yet, set Loaded model to Original, and the shell leaves room for the card's flap.</span></li></ul>
+              <ul class="adv-list" id="seamFit" hidden><li class="less"><span>The loaded model is set as a finished skin, so the shell fits it as it is. For a skin you have not brushed yet, set Loaded model to Original, and the shell leaves room for the card's flap.</span></li></ul>
               <div class="btn-grid">
                 <button type="button" class="btn" id="seamClear" disabled>Clear cards</button>
-                <button type="button" class="btn primary" id="seamSave" disabled>Save seam card STL</button>
+                <button type="button" class="btn slice-go" id="seamSave" disabled>Save seam card STL</button>
               </div>
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="webs">
-            <summary><span>Gap webs</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A thin sheet across a gap you can see through, like between the legs or between an arm and the body. The latex goes straight across it instead of down into the gap, so the skin comes off, and the concrete gets a thin fin there that you punch out. Find gaps looks all round the model; Click a gap fills the one you click, turned to face it square on. Turn and Tilt change its angle; it bends to meet the model all round. Add webs joins them onto the model; Ctrl+Z or Reset scan takes them off.">?</span><span class="sum-meta mono" id="webSum"></span></summary>
+            <summary><span>Gap webs</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A thin sheet across a gap you can see through, like between the legs or between an arm and the body. The latex goes straight across it instead of down into the gap, so the skin comes off, and the concrete gets a thin fin there that you punch out. Find gaps looks all around the model; Click a gap fills the one you click, turned to face it square on. Turn and Tilt change its angle; it bends to meet the model all around. Add webs joins them onto the model; Ctrl+Z or Reset scan takes them off.">?</span><span class="sum-meta mono" id="webSum"></span></summary>
             <div class="group-body">
               <div class="fields">
-                <label for="web_t_mm" title="How thick the sheet is. Thin enough to punch out of the concrete.">Thickness (mm)<input id="web_t_mm" data-set type="number" step="0.1" min="0.2" max="10"></label>
+                <label for="web_t_mm">Thickness (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How thick the sheet is. Thin enough to punch out of the concrete.">?</span><input id="web_t_mm" data-set type="number" step="0.1" min="0.2" max="10"></label>
               </div>
               <div class="btn-grid">
-                <button type="button" class="btn" id="webFind" title="Look all round the model for gaps you can see through">Find gaps</button>
+                <button type="button" class="btn" id="webFind" title="Look all around the model for gaps you can see through">Find gaps</button>
                 <button type="button" class="btn" id="webPick" title="Then click in the middle of a gap, looking through it">Click a gap</button>
               </div>
               <div id="webCards"></div>
               <div class="btn-grid">
                 <button type="button" class="btn" id="webClear" disabled>Clear</button>
-                <button type="button" class="btn primary" id="webAdd" disabled>Add webs</button>
+                <button type="button" class="btn slice-go" id="webAdd" disabled>Add webs</button>
               </div>
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="clean">
             <summary><span>Units &amp; clean-up</span></summary>
             <div class="group-body">
-              <div class="row-label">Rescale: the file was in</div>
-              <p class="muted small">Only if the scan came in the wrong size. Changing this resizes it.</p>
+              <div class="row-label help-row">File units <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The units the file was saved in. Change this only if the scan came in at the wrong size: it resizes the scan.">?</span></div>
               <div class="seg" role="group" aria-label="Scan units">
                 <button type="button" data-scale="1" class="on">mm</button>
                 <button type="button" data-scale="10">cm</button>
@@ -457,7 +456,7 @@
               <div class="btn-grid">
                 <button type="button" class="btn" data-prep="repair">Repair mesh</button>
                 <button type="button" class="btn" data-prep="cleanup" id="cleanBtn" title="Take away the floor, bench or table the scan was made on, and anything not joined to the latex mold, then close it flat underneath. Ctrl+Z puts it back.">Clean up scan</button>
-                <button type="button" class="btn" data-keepbox title="Set a box round the latex mold: everything outside it (a bench, a table, the floor) is cut away and the cut closed flat. Ctrl+Z puts it back. (K)">Keep box</button>
+                <button type="button" class="btn" data-keepbox title="Set a box around the latex mold: everything outside it (a bench, a table, the floor) is cut away and the cut closed flat. Ctrl+Z puts it back. (K)">Keep box</button>
               </div>
               <p class="muted small" id="scanHealth"></p>
             
@@ -465,7 +464,7 @@
           </details>
 
           <div class="mold-pane" data-in="mold">
-            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. A reason with an eye can be pressed to show the place on the model. Seams and cuts shown there are suggestions. The rules are guidance: test on something small first.">?</span></div>
+            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. A reason with an eye can be pressed to show the place on the model. Seams and cuts shown there are suggestions. The rules are guidance: test on something small first.">?</span></div>
             <div class="fields">
               <label for="advCasting">Casting material<select id="advCasting"></select></label>
               <label for="advCasts">Casts planned<input id="advCasts" type="number" step="1" min="1" max="10000" value="10"></label>
@@ -474,7 +473,7 @@
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
             <details class="group" id="twoPanel">
-              <summary><span>Two-piece skin</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A brushed skin in two halves. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Keys on the flange make the halves line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
+              <summary><span>Two-piece skin</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A brushed skin in two halves. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Keys on the flange make the halves line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
               <div class="group-body">
                 <div class="row-label">Skin</div>
                 <div class="pills" role="group" aria-label="Skin" id="twoOn"><button type="button" data-v="0">One piece</button><button type="button" data-v="1">Two halves</button></div>
@@ -509,7 +508,7 @@
               </div>
             </details>
             <details class="group" id="boxPanel">
-              <summary><span>Mold box</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A printed box to pour rubber in, round the original as loaded (a planned skin isn't used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
+              <summary><span>Mold box</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A printed box to pour rubber in, round the original as loaded (a planned skin isn't used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
               <div class="group-body">
                 <div class="row-label">Rubber</div>
                 <div class="pills" role="group" aria-label="Rubber" id="boxMethod"><button type="button" data-v="urethane_pour">Urethane</button><button type="button" data-v="silicone_pour">Silicone</button></div>
@@ -526,7 +525,7 @@
                 <div class="pills" role="group" aria-label="Cut line" id="boxCut"><button type="button" data-v="none">None</button><button type="button" data-v="side">Down one side</button></div></div>
                 <div class="row-label">Original held by</div>
                 <div class="pills" role="group" aria-label="Original held by" id="boxHold"><button type="button" data-v="screws">Screws</button><button type="button" data-v="glue">Glue</button></div>
-                <div id="boxVentRow"><label class="check" for="boxVents"><input id="boxVents" type="checkbox" checked> Air vents for the cast<span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A vent goes straight from each spot where air would stay in the cast to the pour opening. Vent and pour spout diameters are the ones under Air vents on the Scan tab.">?</span></label></div>
+                <div id="boxVentRow"><label class="check" for="boxVents"><input id="boxVents" type="checkbox" checked> Air vents for the cast<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A vent goes straight from each spot where air would stay in the cast to the pour opening. Vent and pour spout diameters are the ones under Air vents on the Scan tab.">?</span></label></div>
                 <button type="button" class="btn slice-go" id="boxShow">Show the box</button>
                 <div id="boxOut" class="box-out" hidden>
                   <div id="boxPourRow"><div class="row-label">Show</div>
@@ -547,14 +546,14 @@
             <div class="res-list" id="resList"></div>
             <button type="button" class="btn sm" id="resMore" hidden>Show more</button>
             <details class="group" id="priceBox">
-              <summary><span>Prices</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="What the cost estimates use, in US dollars. A built-in price shows its seller and the day it was read. Your own price replaces it for that material, is kept for every scan and stays through updates. Reset goes back to the built-in one.">?</span></summary>
+              <summary><span>Prices</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="What the cost estimates use, in US dollars. A built-in price shows its seller and the day it was read. Your own price replaces it for that material, is kept for every scan and stays through updates. Reset goes back to the built-in one.">?</span></summary>
               <div class="group-body">
                 <div id="priceList" class="box-out"></div>
                 <button type="button" class="btn sm" id="priceReset" disabled>Reset all prices</button>
               </div>
             </details>
             <details class="group" id="advLimits">
-              <summary><span>Limits</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="These numbers are our judgment, not manufacturer data. Change them as your own molds show better. They are kept for every scan.">?</span></summary>
+              <summary><span>Limits</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="These numbers are our judgment, not manufacturer data. Change them as your own molds show better. They are kept for every scan.">?</span></summary>
               <div class="group-body">
                 <div class="fields" id="advLimitList"></div>
                 <button type="button" class="btn sm" id="advLimitReset">Reset limits</button>
@@ -563,10 +562,10 @@
           </div>
 
           <div data-in="cuts" class="head-row">
-            <h2>Cuts</h2>
+            <span class="h2wrap"><h2>Cuts</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Slice automatically tries many layouts (splitting the piece with the most overhang repeatedly, and thin layers each split separately) and keeps the one with the least overhang for the fewest pieces. No piece is smaller than Minimum piece in Settings. It replaces the current cuts; Ctrl+Z restores them. Find best first cut places one cut only.">?</span></span>
             <button type="button" class="btn" id="bestCut">Find best first cut</button>
           </div>
-          <button data-in="cuts" type="button" class="btn slice-go" id="sliceAuto" title="Try many layouts (splitting the piece with the most overhang again and again, and thin layers each split its own way) and keep the one with the least overhang for the fewest pieces. No piece is smaller than the Smallest piece setting. Your cuts are replaced; Ctrl+Z brings them back.">Slice it for me</button>
+          <button data-in="cuts" type="button" class="btn slice-go" id="sliceAuto">Slice automatically</button>
           <div data-in="cuts" class="slice-alts" id="sliceAlts" hidden></div>
           <div data-in="cuts" id="cuts"></div>
           <button data-in="cuts" type="button" class="btn dashed" id="addCut">+ Cut through the whole shell</button>
@@ -577,18 +576,18 @@
           </div>
 
           <div data-in="cuts" class="head-row">
-            <span class="h2wrap"><h2>Pieces</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Click a piece here or in the view to split it or change how it pulls off. Shift-click more (Ctrl+A for all) to split them together or join them.">?</span></span>
-            <button type="button" class="btn" id="autoCuts">Suggest more cuts</button>
+            <span class="h2wrap"><h2>Pieces</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Click a piece here or in the view to split it or change how it pulls off. Shift-click more (Ctrl+A for all) to split them together or join them.">?</span></span>
+            <button type="button" class="btn" id="autoCuts">Suggest cuts</button>
           </div>
-          <div data-in="cuts" class="multibar" id="multiBar" hidden><span></span><button type="button" class="btn sm" id="mergeBtn" title="Remove the lines between them (M)">Join picked pieces</button></div>
+          <div data-in="cuts" class="multibar" id="multiBar" hidden><span></span><button type="button" class="btn sm" id="mergeBtn" title="Remove the lines between them (M)">Join selected pieces</button></div>
           <div data-in="cuts" class="multisplit" id="multiSplit" hidden></div>
           <div data-in="cuts" id="pieces" class="pieces"></div>
           <div data-in="cuts" class="lockwarn" id="lockWarn" role="status" hidden></div>
 
           <details class="group" id="layoutsBox" data-in="cuts">
-            <summary><span>Saved layouts</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The cuts you're working on are also kept as you go, and come back when you open this scan again.">?</span><span class="sum-meta mono" id="layoutsSum"></span></summary>
+            <summary><span>Saved layouts</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The cuts you are working on are also kept as you go, and come back when you open this scan again.">?</span><span class="sum-meta mono" id="layoutsSum"></span></summary>
             <div class="group-body">
-              <div class="layout-save"><input id="layoutName" type="text" maxlength="60" placeholder="Name it, e.g. 4 pieces, top whole" aria-label="Layout name"><button type="button" class="btn sm" id="layoutSave">Save</button></div>
+              <div class="layout-save"><input id="layoutName" type="text" maxlength="60" placeholder="Layout name" aria-label="Layout name"><button type="button" class="btn sm" id="layoutSave">Save layout</button></div>
               <div id="layoutList"></div>
             </div>
           </details>
@@ -596,8 +595,7 @@
           <details class="group" id="insertBox" data-in="insert" open>
             <summary><span>Silicone insert</span><span class="sum-meta mono" id="insSum">off</span></summary>
             <div class="group-body">
-              <label class="check" for="insOn"><input id="insOn" type="checkbox"> Use a silicone insert for this scan <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="For big pieces. Makes a holder (core, air holes and twist-lock pegs) and an insert mold to cast the silicone in, and puts twist-lock holes in the shell's corners.">?</span></label>
-              <p class="muted small" id="insIntro">For big pieces. A silicone core sits inside the mold, so the concrete comes out hollow and uses less. GnomeShell makes a holder and an insert mold to cast it in, and puts twist-lock holes in the shell's corners.</p>
+              <label class="check" for="insOn"><input id="insOn" type="checkbox"> Use a silicone insert for this scan <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="For large pieces. A silicone core sits inside the mold, so the concrete comes out hollow and uses less. GnomeShell makes a holder (core, air holes and twist-lock pegs) and an insert mold to cast the silicone in, and puts twist-lock holes in the shell's corners.">?</span></label>
               <div id="insBody" hidden>
                 <div class="seg four" role="group" aria-label="Insert shape" id="insShape">
                   <button type="button" data-shape="round">Round</button>
@@ -605,7 +603,7 @@
                   <button type="button" data-shape="square">Square</button>
                   <button type="button" data-shape="rect">Rectangle</button>
                 </div>
-                <label class="check" for="insKeep"><input id="insKeep" type="checkbox" checked> Keep it sized to the latex <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Or pull the dots in the view: the white ones on the side and the far end set its width and height, the gold one at the opening slides it.">?</span></label>
+                <label class="check" for="insKeep"><input id="insKeep" type="checkbox" checked> Match latex size <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Or pull the dots in the view: the white ones on the side and the far end set its width and height, the gold one at the opening slides it.">?</span></label>
                 <div class="fields">
                   <label for="insW"><span id="insWl">Diameter (mm)</span><input id="insW" data-ins="w" type="number" step="1" min="20" max="500"></label>
                   <label for="insD" id="insDbox">Depth (mm)<input id="insD" data-ins="d" type="number" step="1" min="20" max="500"></label>
@@ -613,12 +611,12 @@
                   <label for="insWall">Silicone wall (mm)<input id="insWall" data-ins="wall" type="number" step="0.5" min="3" max="60"></label>
                   <label for="insRound" id="insRoundBox">Corner rounding (mm)<input id="insRound" data-ins="round" type="number" step="0.5" min="0" max="100"></label>
                   <label for="insLeast">Least concrete (mm)<input id="insLeast" data-ins="least" type="number" step="1" min="0" max="100"></label>
-                  <label for="insPeg">Peg size (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Across the head of each twist-lock peg. Smaller pegs need less shell at the corners. Fit the pegs picks the biggest that fit all four.">?</span><input id="insPeg" data-ins="peg_d" type="number" step="1" min="10" max="30"></label>
-                  <label for="insArmW">Arm width (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The holder's arms, from the middle out to each corner peg.">?</span><input id="insArmW" data-ins="arm_w" type="number" step="1" min="4" max="40"></label>
-                  <label for="insFrameW">Frame width (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The holder's frame, from corner peg to corner peg.">?</span><input id="insFrameW" data-ins="frame_w" type="number" step="1" min="4" max="40"></label>
-                  <label for="insArmT">Holder thickness (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="How thick the holder's hub, arms and frame are.">?</span><input id="insArmT" data-ins="arm_t" type="number" step="0.5" min="3" max="20"></label>
-                  <label for="insCupWall">Mold wall (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The insert mold is a thin skin, with a copy of the holder's core inside, that you tear off once the silicone has set. This is its wall and floor. 0.56 is two lines on a 0.4 mm nozzle.">?</span><input id="insCupWall" data-ins="cup_wall" type="number" step="0.04" min="0.3" max="5"></label>
-                  <label for="insTaper">Taper (° per side) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The insert narrows toward its far end by this much on every side, so it pulls out of the concrete more easily. 1 to 3° is plenty. 0 keeps the sides straight.">?</span><input id="insTaper" data-ins="taper" type="number" step="0.5" min="0" max="15"></label>
+                  <label for="insPeg">Peg size (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Across the head of each twist-lock peg. Smaller pegs need less shell at the corners. Fit the pegs picks the biggest that fit all four.">?</span><input id="insPeg" data-ins="peg_d" type="number" step="1" min="10" max="30"></label>
+                  <label for="insArmW">Arm width (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The holder's arms, from the middle out to each corner peg.">?</span><input id="insArmW" data-ins="arm_w" type="number" step="1" min="4" max="40"></label>
+                  <label for="insFrameW">Frame width (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The holder's frame, from corner peg to corner peg.">?</span><input id="insFrameW" data-ins="frame_w" type="number" step="1" min="4" max="40"></label>
+                  <label for="insArmT">Holder thickness (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How thick the holder's hub, arms and frame are.">?</span><input id="insArmT" data-ins="arm_t" type="number" step="0.5" min="3" max="20"></label>
+                  <label for="insCupWall">Mold wall (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The insert mold is a thin skin, with a copy of the holder's core inside, that you tear off once the silicone has set. This is its wall and floor. 0.56 is two lines on a 0.4 mm nozzle.">?</span><input id="insCupWall" data-ins="cup_wall" type="number" step="0.04" min="0.3" max="5"></label>
+                  <label for="insTaper">Taper (° per side) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The insert narrows toward its far end by this much on every side, so it pulls out of the concrete more easily. 1 to 3° is plenty. 0 keeps the sides straight.">?</span><input id="insTaper" data-ins="taper" type="number" step="0.5" min="0" max="15"></label>
                 </div>
                 <div class="btn-grid">
                   <button type="button" class="btn sm" id="insFit">Fit to the latex</button>
@@ -627,17 +625,17 @@
                 </div>
                 <button type="button" class="btn sm" id="insView" title="Just the insert and its holder, with the latex and shell grayed out (I)">Insert view</button>
                 <dl class="kv" id="insKv"></dl>
-                <button type="button" class="btn sm" id="insOnly" title="Pour the silicone into the insert mold to the brim. Once it has set, tear the thin wall off, pull the insert off the mold's core and slide it onto the holder's core. Build shell makes these two too.">Make just the holder and insert mold</button>
+                <button type="button" class="btn sm" id="insOnly" title="Pour the silicone into the insert mold to the brim. Once it has set, tear the thin wall off, pull the insert off the mold's core and slide it onto the holder's core. Build shell makes these two too.">Build holder and insert mold</button>
               </div>
             </div>
           </details>
 
           <div class="mask-pane" data-in="mask">
-            <div class="head-row h2help"><h2>Paint mask</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A thin cover that fits over the piece, with openings where the paint goes, to tape on and spray through. First select the area to cover: pick Ellipse, Box or Free line and draw round it with Add. Then Cut out raised features makes the openings over the eyes, or draw round each opening yourself with Subtract. With no tool picked, dragging turns the view. With a tool picked, Shift+drag or the middle mouse button turns it; Esc puts the tool down.">?</span></div>
+            <div class="head-row h2help"><h2>Paint mask</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A thin cover that fits over the piece, with openings where the paint goes, to tape on and spray through. First select the area to cover: pick Ellipse, Box or Free line and draw around it with Add. Then Cut out raised features makes the openings over the eyes, or draw around each opening yourself with Subtract. With no tool selected, dragging turns the view. With a tool selected, Shift+drag or the middle mouse button turns it; Esc puts the tool down.">?</span></div>
             <div class="seg four" role="group" aria-label="Draw with" id="maskTool">
-              <button type="button" data-tool="ellipse" title="Drag an ellipse round the area. Shift after you start makes a circle. Click again or press Esc to put it down. (O)">Ellipse</button>
-              <button type="button" data-tool="box" title="Drag a box round the area. Shift after you start makes a square. (X)">Box</button>
-              <button type="button" data-tool="free" title="Draw a loop round the area by hand (F)">Free line</button>
+              <button type="button" data-tool="ellipse" title="Drag an ellipse around the area. Shift after you start makes a circle. Click again or press Esc to put it down. (O)">Ellipse</button>
+              <button type="button" data-tool="box" title="Drag a box around the area. Shift after you start makes a square. (X)">Box</button>
+              <button type="button" data-tool="free" title="Draw a loop around the area by hand (F)">Free line</button>
               <button type="button" data-tool="brush" title="Add or subtract by dragging on the model, for touching up (U)">Brush</button>
             </div>
             <div class="seg" role="group" aria-label="Add or subtract" id="maskBrush">
@@ -649,39 +647,39 @@
             <div id="maskFeat" hidden>
               <div id="maskFeatList" class="mask-feats"></div>
               <div class="fields">
-                <label for="maskMargin">Opening margin (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="How far past the raised part's edge each opening goes. Above 0 sprays a little round it; below 0 keeps the paint inside it.">?</span><input id="maskMargin" type="number" step="0.25" min="-5" max="10" value="0.5"></label>
-                <label for="maskFeatSize">Feature size (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="About how wide the raised parts to find are. Press Cut out raised features again after changing it.">?</span><input id="maskFeatSize" type="number" step="1" min="2" max="200"></label>
+                <label for="maskMargin">Opening margin (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far past the raised part's edge each opening goes. Above 0 sprays a little around it; below 0 keeps the paint inside it.">?</span><input id="maskMargin" type="number" step="0.25" min="-5" max="10" value="0.5"></label>
+                <label for="maskFeatSize">Feature size (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="About how wide the raised parts to find are. Press Cut out raised features again after changing it.">?</span><input id="maskFeatSize" type="number" step="1" min="2" max="200"></label>
               </div>
             </div>
             <div class="btn-grid">
               <button type="button" class="btn sm" id="maskFacing" title="Selects everything on the model that faces you now. Turn the view to face the side you want covered first.">Select facing side</button>
               <button type="button" class="btn sm" id="maskInvert" title="The selected area becomes unselected and the rest becomes selected">Invert selection</button>
-              <button type="button" class="btn sm" id="maskGrow" title="Moves the edge of the mask out by 1 mm all round, openings included">Expand</button>
-              <button type="button" class="btn sm" id="maskShrink" title="Moves the edge of the mask in by 1 mm all round, openings included">Contract</button>
+              <button type="button" class="btn sm" id="maskGrow" title="Moves the edge of the mask out by 1 mm all around, openings included">Expand</button>
+              <button type="button" class="btn sm" id="maskShrink" title="Moves the edge of the mask in by 1 mm all around, openings included">Contract</button>
             </div>
             <div class="fields">
-              <label for="maskColors">Colours <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The model's colour and the picked area's colour while you paint. Pick the pair that shows your scan best.">?</span><select id="maskColors"><option value="blue">Orange model, blue area</option><option value="orange">Gray model, orange area</option><option value="magenta">White model, pink area</option><option value="green">Dark model, green area</option></select></label>
+              <label for="maskColors">Colors <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The model's color and the selected area's color while you paint. Pick the pair that shows your scan best.">?</span><select id="maskColors"><option value="blue">Orange model, blue area</option><option value="orange">Gray model, orange area</option><option value="magenta">White model, pink area</option><option value="green">Dark model, green area</option></select></label>
             </div>
-            <label class="check" for="maskDetail"><input id="maskDetail" type="checkbox"> Show raised detail <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Shades the model by its shape: raised edges lighter, grooves darker. Makes a shallow eye rim easy to see and trace.">?</span></label>
+            <label class="check" for="maskDetail"><input id="maskDetail" type="checkbox"> Show raised detail <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Shades the model by its shape: raised edges lighter, grooves darker. Makes a shallow eye rim easy to see and trace.">?</span></label>
             <button type="button" class="btn sm" id="maskClear" title="Clears the selection and removes the built mask from the view. Ctrl+Z brings the selection back.">Clear mask</button>
             <dl class="kv" id="maskKv"></dl>
             <div class="fields">
-              <label for="mask_t_mm">Thickness (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="How thick the mask is. 1.2 is three lines on a 0.4 mm nozzle.">?</span><input id="mask_t_mm" data-set type="number" step="0.1" min="0.4" max="10"></label>
-              <label for="mask_gap_mm">Gap (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="How far the mask sits off the model, so it doesn't rub the paint. 0.1 is snug without rubbing. If this scan is of the latex mold and not the piece itself, set it to minus the latex's thickness (say -2.7 for 3 mm of latex) so the mask fits the cast.">?</span><input id="mask_gap_mm" data-set type="number" step="0.1" min="-10" max="5"></label>
+              <label for="mask_t_mm">Thickness (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How thick the mask is. 1.2 is three lines on a 0.4 mm nozzle.">?</span><input id="mask_t_mm" data-set type="number" step="0.1" min="0.4" max="10"></label>
+              <label for="mask_gap_mm">Gap (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far the mask sits off the model, so it does not rub the paint. 0.1 is snug without rubbing. If this scan is of the latex mold and not the piece itself, set it to minus the latex's thickness (say -2.7 for 3 mm of latex) so the mask fits the cast.">?</span><input id="mask_gap_mm" data-set type="number" step="0.1" min="-10" max="5"></label>
             </div>
-            <label class="check" for="mask_fine_edge"><input id="mask_fine_edge" data-set type="checkbox"> Thin edge round the openings <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="The mask tapers down to a fine edge round each opening, so the spray reaches right up to it and the paint line is crisp.">?</span></label>
-            <label class="check" for="mask_smooth"><input id="mask_smooth" data-set type="checkbox"> Smooth the surface <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Smooths out the flat facets of a low-detail scan so they don't print into the mask.">?</span></label>
-            <label class="check" for="mask_lip"><input id="mask_lip" data-set type="checkbox"> Tape lip round the outside edge <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A collar that stands up off the mask's outside edge, so there's plastic to tape the mask down by while you spray.">?</span></label>
+            <label class="check" for="mask_fine_edge"><input id="mask_fine_edge" data-set type="checkbox"> Thin edge around the openings <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The mask tapers down to a fine edge around each opening, so the spray reaches right up to it and the paint line is crisp.">?</span></label>
+            <label class="check" for="mask_smooth"><input id="mask_smooth" data-set type="checkbox"> Smooth the surface <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Smooths out the flat facets of a low-detail scan so they do not print into the mask.">?</span></label>
+            <label class="check" for="mask_lip"><input id="mask_lip" data-set type="checkbox"> Tape lip around the outside edge <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A collar that stands up off the mask's outside edge, so there is plastic to tape the mask down by while you spray.">?</span></label>
             <div class="fields" id="maskLipFields">
-              <label for="mask_lip_mm">Lip height (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="How far the lip stands up past the mask's outer face.">?</span><input id="mask_lip_mm" data-set type="number" step="0.5" min="1" max="40"></label>
-              <label for="mask_lip_t_mm">Lip thickness (mm) <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="How thick the lip is. 1.6 is four lines on a 0.4 mm nozzle.">?</span><input id="mask_lip_t_mm" data-set type="number" step="0.1" min="0.4" max="10"></label>
+              <label for="mask_lip_mm">Lip height (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far the lip stands up past the mask's outer face.">?</span><input id="mask_lip_mm" data-set type="number" step="0.5" min="1" max="40"></label>
+              <label for="mask_lip_t_mm">Lip thickness (mm) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How thick the lip is. 1.6 is four lines on a 0.4 mm nozzle.">?</span><input id="mask_lip_t_mm" data-set type="number" step="0.1" min="0.4" max="10"></label>
             </div>
             <label class="check" for="maskShow"><input id="maskShow" type="checkbox" checked> Show the built mask</label>
             <button type="button" class="btn primary wide" id="maskBuild">Build paint mask</button>
             <div id="maskDone" hidden>
               <dl class="kv" id="maskDoneKv"></dl>
               <div class="btn-grid">
-                <button type="button" class="btn sm" id="maskEdit" title="Hides the built mask so you can change the painted area, then build again">Edit the mask</button>
+                <button type="button" class="btn sm" id="maskEdit" title="Hides the built mask so you can change the painted area, then build again">Edit mask</button>
                 <button type="button" class="btn sm" id="maskOpen" title="Opens the paint mask's 3MF, turned dome up and ready to slice">Open in Bambu Studio</button>
                 <button type="button" class="btn sm" id="maskFolder">Show folder</button>
               </div>
@@ -698,7 +696,7 @@
             </div>
           </div>
           <details class="group" data-in="settings">
-            <summary><span>Pour collar</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Carries the mold's base opening straight down so the shell leaves room to pour.">?</span><span class="sum-meta mono" id="sumPour"></span></summary>
+            <summary><span>Pour collar</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Carries the mold's base opening straight down so the shell leaves room to pour.">?</span><span class="sum-meta mono" id="sumPour"></span></summary>
             <div class="group-body">
               <label class="slider" for="pourH">Height<input id="pourH" type="range" min="0" max="80" step="1" value="0"><span class="mono" id="pourHv">off</span></label>
               <label class="slider" for="pourF">Flare<input id="pourF" type="range" min="0" max="30" step="1" value="0"><span class="mono" id="pourFv">0°</span></label>
@@ -715,14 +713,14 @@
               <div class="fields">
                 <label for="wall_mm" data-box>Wall (mm)<input id="wall_mm" data-set type="number" step="0.05" min="1" max="50"></label>
                 <label for="contour_mm" data-contour>Thickness (mm)<input id="contour_mm" data-set type="number" step="0.5" min="1.5" max="20"></label>
-                <label for="strip_w_mm" data-contour title="How far the seam strips stand out from the shell">Strip width (mm)<input id="strip_w_mm" data-set type="number" step="1" min="4" max="40"></label>
-                <label for="strip_t_mm" data-contour title="Thickness of the strip on each piece; twice this where two pieces meet">Strip thickness (mm)<input id="strip_t_mm" data-set type="number" step="0.5" min="2" max="15"></label>
-                <label for="notch_gap_mm" data-contour title="Spacing of the cord notches up each seam">Notch spacing (mm)<input id="notch_gap_mm" data-set type="number" step="5" min="10" max="200"></label>
-                <label for="foot_mm" data-contour title="A flat rim round the open bottom so it stands up; 0 for none">Foot (mm)<input id="foot_mm" data-set type="number" step="1" min="0" max="40"></label>
-                <label for="bump_r_mm" data-contour title="Size of the bumps that line the pieces up; 0 for none">Alignment bumps (mm)<input id="bump_r_mm" data-set type="number" step="0.5" min="0" max="8"></label>
-                <label for="stand_h_mm" data-contour title="A ring at the top of the shell that it stands on upside down while you pour. This is how tall the ring is, from the bench; 0 for none">Pour stand (mm)<input id="stand_h_mm" data-set type="number" step="1" min="0" max="80"></label>
-                <label for="stand_wall_mm" data-contour title="How thick the pour stand's wall is">Stand wall (mm)<input id="stand_wall_mm" data-set type="number" step="0.5" min="1.5" max="15"></label>
-                <label for="stand_lift_mm" data-contour title="Gap between the shell's tip and the bench when it stands on the pour stand">Tip clearance (mm)<input id="stand_lift_mm" data-set type="number" step="0.5" min="0" max="20"></label>
+                <label for="strip_w_mm" data-contour>Strip width (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far the seam strips stand out from the shell">?</span><input id="strip_w_mm" data-set type="number" step="1" min="4" max="40"></label>
+                <label for="strip_t_mm" data-contour>Strip thickness (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Thickness of the strip on each piece; twice this where two pieces meet">?</span><input id="strip_t_mm" data-set type="number" step="0.5" min="2" max="15"></label>
+                <label for="notch_gap_mm" data-contour>Notch spacing (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Spacing of the cord notches up each seam">?</span><input id="notch_gap_mm" data-set type="number" step="5" min="10" max="200"></label>
+                <label for="foot_mm" data-contour>Foot (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A flat rim around the open bottom so it stands up; 0 for none">?</span><input id="foot_mm" data-set type="number" step="1" min="0" max="40"></label>
+                <label for="bump_r_mm" data-contour>Alignment bumps (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Size of the bumps that line the pieces up; 0 for none">?</span><input id="bump_r_mm" data-set type="number" step="0.5" min="0" max="8"></label>
+                <label for="stand_h_mm" data-contour>Pour stand (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A ring at the top of the shell that it stands on upside down while you pour. This is how tall the ring is, from the bench; 0 for none">?</span><input id="stand_h_mm" data-set type="number" step="1" min="0" max="80"></label>
+                <label for="stand_wall_mm" data-contour>Stand wall (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How thick the pour stand's wall is">?</span><input id="stand_wall_mm" data-set type="number" step="0.5" min="1.5" max="15"></label>
+                <label for="stand_lift_mm" data-contour>Tip clearance (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Gap between the shell's tip and the bench when it stands on the pour stand">?</span><input id="stand_lift_mm" data-set type="number" step="0.5" min="0" max="20"></label>
                 <label for="bottom_trim_mm">Floor gap (mm)<input id="bottom_trim_mm" data-set type="number" step="0.5" min="0" max="50"></label>
               </div>
               <p class="muted small" id="shellNote"></p>
@@ -748,35 +746,34 @@
                 <button type="button" data-style="HORIZONTAL">Level</button>
               </div>
               <div class="fields">
-                <label for="test_slice_mm" title="Two layers: 0.56 mm prints as 2 layers of 0.28 mm">Thickness (mm)<input id="test_slice_mm" data-set type="number" step="0.01" min="0.1" max="20"></label>
-                <label for="test_slice_at" title="How far up the piece a level test slice is cut">Level slice height (%)<input id="test_slice_at" data-set data-pct type="number" step="5" min="5" max="95"></label>
-                <label for="test_slice_band" title="A test slice is a band round the latex shaped like the contour shell, whatever the shell style. This many times Contour thickness wide.">Width (× contour)<input id="test_slice_band" data-set type="number" step="0.5" min="1" max="10"></label>
-                <label for="test_size_step_mm" title="Send test slices prints two sizes: the scan at its height now, and grown evenly to this many mm taller. Each has that height cut into it, the number to type under Scan, Size. Negative for smaller.">Second size (mm)<input id="test_size_step_mm" data-set type="number" step="0.5" min="-20" max="20"></label>
-                <label class="check" for="test_slice_whole" title="One slice in one piece, ignoring the cuts. Untick to get a piece of slice for each shell piece it crosses."><input id="test_slice_whole" data-set type="checkbox"> One piece (ignore the cuts)</label>
+                <label for="test_slice_mm">Thickness (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Two layers: 0.56 mm prints as 2 layers of 0.28 mm">?</span><input id="test_slice_mm" data-set type="number" step="0.01" min="0.1" max="20"></label>
+                <label for="test_slice_at">Level slice height (%)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far up the piece a level test slice is cut">?</span><input id="test_slice_at" data-set data-pct type="number" step="5" min="5" max="95"></label>
+                <label for="test_slice_band">Width (× contour)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A test slice is a band around the latex shaped like the contour shell, whatever the shell style. This many times Contour thickness wide.">?</span><input id="test_slice_band" data-set type="number" step="0.5" min="1" max="10"></label>
+                <label for="test_size_step_mm">Second size (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Send test slices prints two sizes: the scan at its height now, and grown evenly to this many mm taller. Each has that height cut into it, the number to type under Scan, Size. Negative for smaller.">?</span><input id="test_size_step_mm" data-set type="number" step="0.5" min="-20" max="20"></label>
+                <label class="check" for="test_slice_whole"><input id="test_slice_whole" data-set type="checkbox"> One piece (ignore the cuts) <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="One slice in one piece, ignoring the cuts. Untick to get a piece of slice for each shell piece it crosses.">?</span></label>
               </div>
               <p class="muted small" id="sliceNote"></p>
               <div class="slice-angle" id="sliceAngleRow">
-                <label class="slider" for="sliceAngle" title="Which way the upright slice runs: 0° is across the main seam, 90° along it">Slice angle<input id="sliceAngle" type="range" min="0" max="179" step="1" value="0"><span class="mono" id="sliceAngleV">0°</span></label>
+                <label class="slider" for="sliceAngle"><span>Slice angle<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Which way the upright slice runs: 0° is across the main seam, 90° along it">?</span></span><input id="sliceAngle" type="range" min="0" max="179" step="1" value="0"><span class="mono" id="sliceAngleV">0°</span></label>
                 <button type="button" class="btn sm" id="sliceTurn" title="Turn the upright slice a quarter turn">Turn 90°</button>
               </div>
-              <button type="button" class="btn sm" id="sliceReset" hidden>Put the slice back where it starts</button>
+              <button type="button" class="btn sm" id="sliceReset" hidden>Reset slice position</button>
             </div>
           </details>
 
           <details class="group" data-in="settings">
-            <summary><span>Printing</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Send shell to printers does the same for the whole shell, one plate per printer, free ones first. Send test slices asks GnomeWork which printers are free, slices the test slices in Bambu Studio for that printer and puts them in its queue (or the shortest queue if none is free). Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear. The GnomeWork token comes from php artisan gnomeshell:token.">?</span><span class="sum-meta mono" id="sumPrint"></span></summary>
+            <summary><span>Printing</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Send shell to printers does the same for the whole shell, one plate per printer, free ones first. Send test slices asks GnomeWork which printers are free, slices the test slices in Bambu Studio for that printer and puts them in its queue (or the shortest queue if none is free). Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear. The GnomeWork token comes from php artisan gnomeshell:token.">?</span><span class="sum-meta mono" id="sumPrint"></span></summary>
             <div class="group-body">
               <div class="fields">
                 <label class="stack" for="gnomework_url">GnomeWork address<input id="gnomework_url" data-set type="url" spellcheck="false" autocomplete="off"></label>
-                <label class="stack" for="gnomework_token">GnomeWork token<input id="gnomework_token" data-set type="password" spellcheck="false" autocomplete="off" placeholder="Paste the token GnomeWork made"></label>
-                <label class="stack" for="bambu_path" title="Leave empty to find it where it installs">Bambu Studio program<input id="bambu_path" data-set type="text" spellcheck="false" autocomplete="off" placeholder="Found by itself"></label>
-                <label class="stack" for="print_filament" title="The start of a Bambu Studio filament profile's name">Filament<input id="print_filament" data-set type="text" spellcheck="false" autocomplete="off"></label>
+                <label class="stack" for="gnomework_token">GnomeWork token<input id="gnomework_token" data-set type="password" spellcheck="false" autocomplete="off" placeholder="Paste token"></label>
+                <label class="stack" for="bambu_path">Bambu Studio program<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Leave empty to find it where it installs">?</span><input id="bambu_path" data-set type="text" spellcheck="false" autocomplete="off" placeholder="Detected automatically"></label>
+                <label class="stack" for="print_filament">Filament<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The start of a Bambu Studio filament profile's name">?</span><input id="print_filament" data-set type="text" spellcheck="false" autocomplete="off"></label>
               </div>
-              <p class="small muted">Send shell to printers slices the shell's plates for these printers and spreads them over the free ones in GnomeWork. The infill is adaptive cubic.</p>
               <div class="fields">
                 <label for="shell_printer">Shell printer<select id="shell_printer" data-set><option value="A2L">Bambu Lab A2L</option><option value="A1">Bambu Lab A1</option></select></label>
                 <label for="shell_nozzle">Shell nozzle<select id="shell_nozzle" data-set><option value="0.4">0.4 mm</option><option value="0.8">0.8 mm</option></select></label>
-                <label for="shell_layer_mm" title="Every layer, the first one too. At most three quarters of the nozzle.">Shell layer height (mm)<input id="shell_layer_mm" data-set type="number" step="0.01" min="0.08" max="0.6"></label>
+                <label for="shell_layer_mm">Shell layer height (mm)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Every layer, the first one too. At most three quarters of the nozzle.">?</span><input id="shell_layer_mm" data-set type="number" step="0.01" min="0.08" max="0.6"></label>
                 <label for="shell_infill_pct">Shell infill (%)<input id="shell_infill_pct" data-set type="number" step="1" min="0" max="100"></label>
               </div>
             </div>
@@ -804,21 +801,21 @@
                 <label for="bed_mm">Plate width (mm)<input id="bed_mm" data-set type="number" step="1" min="50" max="1000"></label>
                 <label for="bed_d_mm">Plate depth (mm)<input id="bed_d_mm" data-set type="number" step="1" min="50" max="1000"></label>
                 <label for="bed_h_mm">Max height (mm)<input id="bed_h_mm" data-set type="number" step="1" min="50" max="1000"></label>
-                <label class="check" for="split_big_pieces" title="A shell piece too big for your printer is cut into parts that fit, with pegs and holes to join them"><input id="split_big_pieces" data-set type="checkbox"> Split shell pieces that don't fit the printer</label>
-                <label for="max_tilt_deg" title="How far from upright Find best first cut and Suggest more cuts may tilt a cut">Steepest suggested cut (°)<input id="max_tilt_deg" data-set type="number" step="5" min="0" max="60"></label>
-                <label for="draft_deg" title="A face that leans back against the pull by less than this still counts as clean, because the latex flexes past it. Higher shows less red.">Let faces lean back up to (°)<input id="draft_deg" data-set type="number" step="0.5" min="0" max="15"></label>
-                <label for="auto_max_pieces" title="The most pieces Slice it for me and Suggest more cuts will make">Suggest up to (pieces)<input id="auto_max_pieces" data-set type="number" step="1" min="2" max="16"></label>
-                <label for="min_piece_pct" title="Slice it for me and Suggest more cuts won't make a piece smaller than this share of the whole shell">Smallest piece (% of the shell)<input id="min_piece_pct" data-set type="number" step="1" min="1" max="45"></label>
+                <label class="check" for="split_big_pieces"><input id="split_big_pieces" data-set type="checkbox"> Split shell pieces that do not fit the printer <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A shell piece too big for your printer is cut into parts that fit, with pegs and holes to join them">?</span></label>
+                <label for="max_tilt_deg">Maximum cut tilt (°)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="How far from upright Find best first cut and Suggest cuts may tilt a cut">?</span><input id="max_tilt_deg" data-set type="number" step="5" min="0" max="60"></label>
+                <label for="draft_deg">Draft tolerance (°)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A face that leans back against the pull by less than this still counts as clean, because the latex flexes past it. Higher shows less red.">?</span><input id="draft_deg" data-set type="number" step="0.5" min="0" max="15"></label>
+                <label for="auto_max_pieces">Maximum pieces<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The most pieces Slice automatically and Suggest cuts will make">?</span><input id="auto_max_pieces" data-set type="number" step="1" min="2" max="16"></label>
+                <label for="min_piece_pct">Minimum piece (% of shell)<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Slice automatically and Suggest cuts will not make a piece smaller than this share of the whole shell">?</span><input id="min_piece_pct" data-set type="number" step="1" min="1" max="45"></label>
               </div>
-              <button type="button" class="btn sm resetDefaults">Reset all settings to the defaults</button>
+              <button type="button" class="btn sm resetDefaults">Reset all settings</button>
             </div>
           </details>
         </div>
         <div class="foot">
           <div class="estimate" id="estimate"></div>
-          <button type="button" class="btn wide" id="sendSlices" title="Two sizes of test slice, each with its size cut into it, sliced in Bambu Studio and put in a free printer's queue in GnomeWork">Send test slices to a printer</button>
           <div class="build-row">
-            <button type="button" class="btn wide" id="buildSlices" title="Cut just the test slices, so you can check the fit before building the whole shell">Test slices only</button>
+            <button type="button" class="btn wide" id="buildSlices" title="Cuts only the test slices, to check the fit before the whole shell is built">Build test slices</button>
+            <button type="button" class="btn wide" id="sendSlices" title="Two sizes of test slice, each with its size cut into it, sliced in Bambu Studio and added to a free printer's queue in GnomeWork">Send test slices</button>
             <button type="button" class="btn primary wide" id="build">Build shell</button>
           </div>
         </div>
@@ -834,20 +831,20 @@
           <div id="doneOrder"></div>
           <h2>Print first</h2>
           <div class="files" id="filesFirst"></div>
-          <p class="muted small" id="shellNext" hidden>Print these and try them on the latex. If they're loose or tight, go back to Prepare &amp; cut, change the size on the Scan tab, and cut them again. When they fit, build the shell.</p>
-          <h2 id="filesShellHead">Then the shell</h2>
+          <p class="muted small" id="shellNext" hidden>Try the slices on the latex. If they are loose or tight, change the size on the Scan tab and cut them again. When they fit, build the shell.</p>
+          <h2 id="filesShellHead">Shell</h2>
           <div class="files" id="filesShell"></div>
-          <h2>For the silicone insert</h2>
+          <h2>Silicone insert</h2>
           <div class="files" id="filesInsert"></div>
-          <h2>Also saved</h2>
+          <h2>Other files</h2>
           <div class="files" id="filesOther"></div>
           <p class="mono small muted path" id="donePath"></p>
         </div>
         <div class="foot grid2">
           <button type="button" class="btn" id="openSlices">Open test slices</button>
           <button type="button" class="btn primary" id="openBambu">Open shell</button>
-          <button type="button" class="btn primary" id="buildNow" hidden>Build the shell</button>
-          <button type="button" class="btn" id="sendShell" style="grid-column: 1 / -1" title="Slice the shell's plates in Bambu Studio and put them in GnomeWork's printer queues. Nothing starts until someone presses Start in GnomeWork.">Send shell to printers</button>
+          <button type="button" class="btn primary" id="buildNow" hidden>Build shell</button>
+          <button type="button" class="btn" id="sendShell" title="Slice the shell's plates in Bambu Studio and put them in GnomeWork's printer queues. Nothing starts until someone presses Start in GnomeWork.">Send shell to printers</button>
           <button type="button" class="btn" id="openFolder">Open folder</button>
           <button type="button" class="btn" id="backCuts">Back to cuts</button>
         </div>

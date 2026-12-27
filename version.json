@@ -1,4 +1,4 @@
 {
-  "version": "0.32.2",
+  "version": "0.33.1",
   "notes": "- The Mold advisor no longer overstates how much surface still catches with two pieces: it now counts each piece coming off at its best angle, as the Cuts tab does."
 }

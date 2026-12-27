@@ -255,7 +255,7 @@ class Failing(_Update):
         self.press_update()
         until(lambda: get(self.port, "/api/ping")["restart_error"], 8)
         j = get(self.port, "/api/ping")
-        self.assertIn("couldn't restart by itself", j["restart_error"])
+        self.assertIn("could not restart by itself", j["restart_error"])
         self.assertIsNone(j["restarting"])
         self.assertEqual(post(self.port, "/api/build_cancel", {"id": 0})[0], 200)  # works again
 

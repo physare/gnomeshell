@@ -4,23 +4,21 @@
 <meta charset="utf-8">
 <title>GnomeShell</title>
 <link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="app.css">
 <style>
   /* Shown the moment the shortcut is clicked, while Blender starts the engine.
      Opened from the disk, so it checks for the engine by loading a picture from
-     it, then hands this same window over to the app. */
-  @font-face { font-family: "Inter"; font-weight: 400; src: url("vendor/fonts/inter-400.woff2") format("woff2"); }
-  @font-face { font-family: "Inter"; font-weight: 500; src: url("vendor/fonts/inter-500.woff2") format("woff2"); }
-  :root { color-scheme: dark; }
+     it, then hands this same window over to the app. Colors and type are app.css's. */
   html, body { height: 100%; margin: 0; }
-  body { background: #16181a; color: #e8e6e1; font: 400 14px/1.4 "Inter", "Segoe UI", system-ui, sans-serif;
+  body { background: var(--bar); color: var(--text); font: 400 14px/1.4 var(--sans);
          display: flex; align-items: center; justify-content: center; user-select: none; }
   .box { display: flex; flex-direction: column; align-items: center; gap: 18px; width: min(360px, 80vw); text-align: center; }
   img { width: 112px; height: 112px; animation: rise 0.5s ease-out both; }
   h1 { margin: 0; font-weight: 500; font-size: 28px; letter-spacing: -0.01em; animation: rise 0.5s 0.08s ease-out both; }
-  .bar { position: relative; width: 220px; height: 3px; border-radius: 3px; background: #2d3236; overflow: hidden; margin-top: 6px; }
-  .bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 38%; border-radius: 3px; background: #e3a33c; animation: slide 1.3s ease-in-out infinite; }
-  #msg { color: #a3aaaf; font-size: 13px; min-height: 2.8em; }
-  #msg.bad { color: #f08a70; }
+  .bar { position: relative; width: 220px; height: 3px; border-radius: 3px; background: var(--edge); overflow: hidden; margin-top: 6px; }
+  .bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 38%; border-radius: 3px; background: var(--latex); animation: slide 1.3s ease-in-out infinite; }
+  #msg { color: var(--muted); font-size: 13px; min-height: 2.8em; }
+  #msg.bad { color: var(--bad-ink); }
   @keyframes slide { 0% { left: -38%; } 100% { left: 100%; } }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { img, h1 { animation: none; } .bar::after { animation-duration: 3s; } }
