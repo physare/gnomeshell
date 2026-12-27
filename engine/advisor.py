@@ -226,7 +226,8 @@ def _seam_skin(m, L, rub):
 def _seam_block(m, L):
     r, gaps = m["stretch"], len(m["gaps_cm2"])
     if _is_relief(m, L):
-        return "glove", "Open-face block", "The back is flat, so the rubber is poured over the front and peels off in one piece.", None
+        lay = "" if m["back"].get("down", True) else " It does not lie on that back yet, so press Lay flat on the Scan tab first."
+        return "glove", "Open-face block", "The back is flat, so the rubber is poured over the front and peels off in one piece." + lay, None
     if gaps or r > L["block_slit"]:
         why = f"{gaps} closed gap{'s' if gaps > 1 else ''} would lock one solid block." if gaps else \
             f"A solid block would have to stretch {_x(r)}, too far even when cut on one side."

@@ -350,7 +350,7 @@ class _PullSearch:
 
 
 def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, frame=None,
-                      target_pct=1.0, sample=60000):
+                      target_pct=1.0, sample=60000, gain=0.15):
     """Keep splitting the piece with the most overhang.
 
     pieces: list of {"id": str, "hs": [(point, normal), ...]} as they stand now,
@@ -426,7 +426,7 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
                     sc += 0.004 * total
                 if best is None or sc < best[0]:
                     best = (sc, n, float(dval), mp, mn, op, on, dp, dn)
-        if best is None or L["over"] - best[0] < max(0.003 * total, 0.15 * L["over"]):
+        if best is None or L["over"] - best[0] < max(0.003 * total, gain * L["over"]):
             L["stuck"] = True
             continue
         sc, n, dval, mp, mn, op, on, dp, dn = best

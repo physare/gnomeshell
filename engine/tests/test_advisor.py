@@ -5,7 +5,9 @@ or, with the bpy package installed:  python engine/tests/test_advisor.py [Measur
 (the three groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
+from mathutils import Euler, Matrix, Vector
 import json
+import math
 import os
 import sys
 import unittest
@@ -74,6 +76,47 @@ class Measuring(unittest.TestCase):
         self.assertFalse(model("bust")["detail_seen"])
         self.assertIn("too coarse", " ".join(advisor.advise(model("bust"))["unknown"]))
         self.assertGreater(model("intricate")["detail_pct"], 20)
+
+
+def turned(name, x=0.0, y=0.0, z=0.0):
+    """A made-up shape turned (degrees) and stood on the bench again."""
+    shapes.clear()
+    o = shapes.ALL.get(name, shapes.POSED.get(name))()
+    o.data.transform(Euler((math.radians(x), math.radians(y), math.radians(z))).to_matrix().to_4x4())
+    low = min(v.co.z for v in o.data.vertices)
+    o.data.transform(Matrix.Translation((0, 0, -low)))
+    o.data.update()
+    return o
+
+
+def flat_back(o, L):
+    co, tris = ms._world_tris(o)
+    b = measure._flat_back(co, *ms._tri_data(co, tris), flat=L["relief_flat"])
+    return b, b and {"flat": min(1.0, b[0]), "depth_ratio": b[1], "depth": b[3]}
+
+
+class FlatBack(unittest.TestCase):
+    L = {k: v["value"] for k, v in advisor.load_data()["limits"].items()}
+
+    def test_a_relief_is_one_whichever_way_it_stands(self):
+        for turn in ({}, {"x": 90}, {"x": -90}, {"y": 90}, {"x": 90, "z": 33}, {"x": 62, "z": 20}, {"x": 25, "y": 40}, {"x": 180}):
+            b, back = flat_back(turned("relief", **turn), self.L)
+            self.assertTrue(advisor._is_relief({"back": back}, self.L), (turn, back))
+            out = Euler([math.radians(turn.get(k, 0)) for k in "xyz"]).to_matrix() @ Vector((0, 0, -1))
+            self.assertGreater(float(Vector(b[2]) @ out), 0.999, turn)
+            self.assertAlmostEqual(back["depth"], 23, delta=0.5, msg=turn)
+
+    def test_a_standing_mask_is_told_to_lie_down(self):
+        m = measure.measure(turned("relief", x=90, z=30))
+        x = advisor.advise(m)["methods"][0]
+        self.assertEqual((x["id"], x["seam"]["name"]), ("urethane_pour", "Open-face block"))
+        self.assertIn("Lay flat", x["seam"]["why"])
+
+    def test_a_full_figure_is_never_one(self):
+        for name in ("mushroom", "figure", "bust", "intricate", *shapes.POSED):
+            for turn in ({}, {"x": 90}, {"x": 62, "z": 20}):
+                _, back = flat_back(turned(name, **turn), self.L)
+                self.assertFalse(advisor._is_relief({"back": back}, self.L), (name, turn, back))
 
 
 class TwoPieces(unittest.TestCase):
@@ -235,6 +278,6 @@ class Data(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "Ranking", "Products", "Data")], exit=False, verbosity=1).result.wasSuccessful()
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "FlatBack", "Ranking", "Products", "Data")], exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)

@@ -459,6 +459,12 @@ def _plaster(J, latex, say):
     co = ms._world_tris(latex)[0]
     lo, hi = co.min(0).astype(float), co.max(0).astype(float)
     back = J.get("back")  # a relief stands open at its flat back, whichever way that looks
+    turn = None
+    if back is not None and J["seam"] == "one_piece" and max(abs(x) for x in back) < 0.999:  # a back that leans: laid flat to shape, then stood as it was
+        turn = Vector(back).rotation_difference(Vector((0, 0, -1))).to_matrix().to_4x4()
+        latex, back = moldbox._copy(latex, "ms_look_laid", turn), (0.0, 0.0, -1.0)
+        co = ms._world_tris(latex)[0]
+        lo, hi = co.min(0).astype(float), co.max(0).astype(float)
     lo2, hi2, ax, sg = lo - t, hi + t, 2, -1.0
     if back is not None:
         ax = int(np.argmax(np.abs(back)))
@@ -493,6 +499,14 @@ def _plaster(J, latex, say):
             out.append(_piece(o, o.name, f"Plaster mold {o.name.split('_')[-1]}", "plaster", "shell", _pull(spec), spec.get("order", 0), approx=why))
         if not out:
             raise Trouble("The cuts leave no mold pieces. Check them on the Cuts tab.")
+    if turn is not None:
+        stand = turn.inverted()
+        for q in out:
+            q["obj"].data.transform(stand)
+            q["obj"].data.update()
+            q["pull"] = [float(x) for x in stand @ Vector(q["pull"])]
+        latex.data.transform(stand)
+        latex.data.update()
     return out + _inner(latex, _copy(latex, "ms_look_cast")), []
 
 
@@ -515,14 +529,15 @@ def apart(out, lo, hi):
     span = max(1, last - first)
     core = np.vstack([ms._world_tris(q["obj"])[0] for q in out if q["role"] in ("cast", "skin", "half", "rubber")])  # everything inside
     inner = {"half": 0.26, "rubber": 0.26}
+    aside = {}  # pieces that leave sideways while something lifts off after them: {name: how far each needs}
     for q in out:
         r, pull = q["role"], np.array(q["pull"], float)
         if r in ("cast", "flange", "cup", "card") or not pull.any():
             q["moves"] = []
             continue
         # off sideways far enough that nothing of it is left over what it was round
-        ends = ms._world_tris(q["obj"])[0] @ pull
-        clear = max(float((core @ pull).max()) - float(ends.min()), 0.0) + 0.05 * size
+        pts = ms._world_tris(q["obj"])[0]
+        clear = max(float((core @ pull).max()) - float((pts @ pull).min()), 0.0) + 0.05 * size
         start = 0.26 * (q["order"] - first) / span if last > first and r in ("shell", "wall", "base", "vent") else 0.0
         far, end = step, start + 0.32
         if r in ("shell", "wall", "base"):
@@ -530,8 +545,18 @@ def apart(out, lo, hi):
                 far = max(step, clear)
             if "half" in roles or ("rubber" in roles and not lifts):
                 far = step * 1.45 if r != "wall" else step
-            if lifts and pull[2] > 0.3:  # over the top of what lifts off after it
-                far = max(step, clear) + up / max(0.3, pull[2])
+            if lifts and pull[2] > 0.3:  # what lifts off after it goes straight up: past it sideways, or else over its top
+                over = max(step, clear) + up / pull[2]
+                flat_way = pull * (1, 1, 0)
+                level = float(np.linalg.norm(flat_way))
+                if level > 0.3:  # sideways only as far as it takes, so a slightly upward piece doesn't fly off
+                    h = flat_way / level
+                    side = max(float((core @ h).max()) - float((pts @ h).min()), 0.0) + 0.05 * size
+                    far = min(over, max(step, side / level))
+                else:
+                    far = over
+            if lifts and far < max(step, clear) + up:  # it goes aside, like its neighbours
+                aside[q["name"]] = far
         elif r in inner and not (r == "rubber" and lifts):
             start, end, far = 0.2, 0.9, inner[r] * size
         elif r in ("skin", "rubber", "block"):
@@ -546,6 +571,9 @@ def apart(out, lo, hi):
         elif r == "vent":
             start, end, far = 0.0, 0.5, step * 1.1
         q["moves"] = [{"pull": [float(x) for x in pull], "start": round(start, 3), "end": round(min(1.0, end), 3), "far": round(float(far), 1)}]
+    for q in out:  # those that go aside all go equally far, as far as the one that needs the most
+        if q["name"] in aside:
+            q["moves"][0]["far"] = round(float(max(aside.values())), 1)
 
 
 def shift(q, s):

@@ -125,6 +125,17 @@ class _Sheet:
             return advisor.planned_amount(self.x["id"], self.m, self.data, p["thickness_mm"]), p["thickness_mm"]
         return self.x["amount"], None
 
+    def mother_pieces(self):
+        """How many pieces this sheet's mother mold comes in, as the engine made it: counted on the
+        preview (mother_pieces: {"printed": n, "hand": n}), or on the printed shell as built. Never
+        the number of cuts, since one cut piece can take the shell in two places. None: not counted."""
+        printed = self.mother["id"] == "printed"
+        n = (self.c.get("mother_pieces") or {}).get("printed" if printed else "hand")
+        s = self.c.get("shell")
+        if not n and printed and s and s["standing"]["state"] == "current":
+            n = s.get("pieces")
+        return n
+
     def two(self):
         """The flange and the two halves planned for this method, if there are any."""
         return self.c.get("two") if self.kind == "brushed" else None
@@ -157,9 +168,8 @@ class _Sheet:
         out = [self.row("Size", " × ".join(f"{v:g}" for v in m["dims"]) + " mm", dims=[float(v) for v in m["dims"]]), self.row("Method", x["name"]),
                self.row("Seam plan", "Two-piece skin, printed flange" if self.two() else x["seam"]["name"])]
         if self.mother:
-            cuts = c.get("pieces")
-            n = cuts or self.mother["pieces"]
-            out.append(self.row("Mother mold", f"{self.mother['name']}, {_n(n, 'piece')}" + ("" if cuts else " suggested")))
+            n = self.mother_pieces()
+            out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them")))
         else:
             out.append(self.row("Mother mold", "None needed"))
         if self.kind == "rigid" and c.get("pieces"):
@@ -388,7 +398,7 @@ class _Sheet:
             add("Print the test slice, try it on the skin, then print the shell.")
             add("With the original still inside, close the shell pieces round the skin and hold them with bungee cord.")
         else:
-            n = c.get("pieces") or mo["pieces"]
+            n = self.mother_pieces() or 0
             add(f"With the original still inside, release the skin and lay up the {mo['name'].lower()} mother mold by hand, one piece at a time, parted along the cuts.", n if 1 < n <= 40 else None)
             add("Let the mother mold set.")
         order = s and s["standing"]["state"] != "old" and s.get("order")
