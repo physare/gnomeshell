@@ -67,6 +67,7 @@
       <label for="tPour"><input id="tPour" type="checkbox" checked> Pour collar</label>
       <label for="tSlices"><input id="tSlices" type="checkbox" checked> Test slices<kbd>T</kbd></label>
       <label for="tTwo" id="tTwoRow" hidden><input id="tTwo" type="checkbox" checked> Two-piece skin</label>
+      <label for="tHand" id="tHandRow" hidden><input id="tHand" type="checkbox" checked> Hand-laid mother mold</label>
       <label for="tBox" id="tBoxRow" hidden><input id="tBox" type="checkbox" checked> Mold box</label>
       <label for="tSeam"><input id="tSeam" type="checkbox" checked> Seam cards</label>
       <label for="tMarks" id="tMarksRow" hidden><input id="tMarks" type="checkbox" checked> Mold findings</label>
@@ -496,6 +497,29 @@
                       <button type="button" class="btn primary" id="twoSave">Save flange files</button>
                       <button type="button" class="btn" id="twoSend">Send flange to printers</button>
                     </div>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <details class="group" id="handPanel">
+              <summary><span>Hand-laid mother mold</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A rigid mother mold laid up by hand over the rubber skin, in the pieces of the cuts on the Cuts tab. Printed shims stand on the skin along each parting line, so a piece can be laid up against them. They form its flange, with keys and a point at each bolt hole, and come off before the next piece is laid. Every piece is followed along its arrow first: the shims of a mother mold with a piece that catches are not saved. It goes over the skin planned on the Scan tab, or over a finished skin as scanned. Flange, shim, key and bolt sizes are with Limits below.">?</span><span class="sum-meta mono" id="handSum"></span></summary>
+              <div class="group-body">
+                <div class="row-label">Laid up in</div>
+                <div class="pills" role="group" aria-label="Laid up in" id="handMother"><button type="button" data-v="bandage">Plaster bandage</button><button type="button" data-v="plaster">Plaster with fiber</button><button type="button" data-v="paste">Troweled plastic</button><button type="button" data-v="fiberglass">Fiberglass</button></div>
+                <div class="fields" id="handFields"><label for="hand_t_mm" id="handThickRow">Shell thickness (mm)<input id="hand_t_mm" type="number" step="any"></label>
+                  <label for="hand_layers" id="handLayerRow">Layers of 1.5 oz mat<input id="hand_layers" type="number" step="1"></label></div>
+                <ul class="adv-list" id="handWhy" role="status"></ul>
+                <button type="button" class="btn slice-go" id="handShow">Show the mother mold</button>
+                <div id="handOut" class="box-out" hidden>
+                  <div class="row-label">Show</div>
+                  <div class="pills" role="group" aria-label="Show" id="handStage"></div>
+                  <label class="slider" for="handApart">Pull apart<input id="handApart" type="range" min="0" max="150" step="1" value="0"><span class="mono" id="handApartV">0 mm</span></label>
+                  <dl class="kv" id="handKv"></dl>
+                  <ul class="adv-list" id="handNotes"></ul>
+                  <details class="group" id="handOrder"><summary><span>Order of work</span></summary><div class="group-body"><ol class="adv-list steps-list" id="handSteps"></ol></div></details>
+                  <div class="btn-grid" id="handActs">
+                    <button type="button" class="btn primary" id="handSave">Save shim files</button>
+                    <button type="button" class="btn" id="handSend">Send shims to printers</button>
                   </div>
                 </div>
               </div>

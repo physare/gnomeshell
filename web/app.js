@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.38.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.39.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -92,7 +92,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group(), boxSpot: new THREE.Group(), two: new THREE.Group(), marks: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group(), boxSpot: new THREE.Group(), two: new THREE.Group(), hand: new THREE.Group(), marks: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -185,7 +185,7 @@ async function loadSTL(url) {
 // ------------------------------------------------------------ undo / redo
 const H = { undo: [], redo: [], key: null, t: 0 };
 let sliceApplying = false; // putting a sliced layout in place keeps its alternatives showing
-const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, box: S.box, two: S.two, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg() });
+const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, box: S.box, two: S.two, hand: S.hand, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg() });
 // call before changing the layout; a run of changes with the same key (one
 // slider drag) is one step back
 // the overhang right now, so the readout in the view can show what a change did
@@ -202,7 +202,7 @@ function restore(str) {
   const o = JSON.parse(str);
   S.cuts = o.cuts; S.nextId = o.nextId; S.joins = o.joins; S.pulls = o.pulls; S.active = o.active;
   if (o.insert) { S.insert = { ...insDefaults(), ...o.insert }; insFill(); }
-  boxTake(o.box); twoTake(o.two);
+  boxTake(o.box); twoTake(o.two); handTake(o.hand);
   S.sliceAt = o.slice_at ?? null;
   S.sliceTurn = sliceDeg(o.slice_turn);
   S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
@@ -350,11 +350,11 @@ function refresh(o = {}) {
   applyInsView();
   scanTabQuiet();
   if (SEAM.cards.length) seamNotes(); // the cuts and arrows decide what catches
-  if (curTab() === "mold") twoRender();
+  if (curTab() === "mold") { twoRender(); handRender(); }
 }
 // the Scan tab is about the model itself: the shell's cuts, pieces, arrows and slice line wait on the Cuts tab
 function scanTabQuiet() {
-  const quiet = (curTab() === "scan" || curTab() === "mask" || boxOn() || twoOn() || ADV?.sel) && S.step === "cut"; // nor while a mold finding is picked
+  const quiet = (curTab() === "scan" || curTab() === "mask" || boxOn() || twoOn() || handOn() || ADV?.sel) && S.step === "cut"; // nor while a mold finding is picked
   labelBox.hidden = quiet;
   if (!quiet) return;
   groups.planes.visible = groups.regions.visible = groups.arrows.visible = groups.slicePlan.visible = false;
@@ -1812,7 +1812,7 @@ async function updatePour() {
 // ------------------------------------------------------------ layouts
 // The cuts you're working on are kept for each scan as you go, and come back
 // when you open the scan again. You can also save layouts by name.
-const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, box: S.box, two: S.two, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg(), pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
+const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, box: S.box, two: S.two, hand: S.hand, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg(), pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
 let autoT = null, autoLast = "";
 function autosaveSoon() {
   if (!S.scan || S.step !== "cut") return;
@@ -1830,7 +1830,7 @@ function applyLayout(L) {
   S.active = S.cuts.length ? S.cuts[S.cuts.length - 1].id : null;
   S.selCuts = new Set(S.active != null ? [S.active] : []); S.selSegs.clear(); S.selPieces.clear();
   if (L.insert) { S.insert = { ...insDefaults(), ...L.insert }; insFill(); }
-  boxTake(L.box); twoTake(L.two);
+  boxTake(L.box); twoTake(L.two); handTake(L.hand);
   S.sliceAt = L.slice_at ?? null;
   S.sliceTurn = sliceDeg(L.slice_turn);
   renderCuts(); refresh();
@@ -1955,7 +1955,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   advReset(); // so was the mold advice
-  boxReset(keepCuts); twoReset(keepCuts);
+  boxReset(keepCuts); twoReset(keepCuts); handReset(keepCuts);
   resScan();
   CAST = info.cast; castSeq++; castShown();
   $("#fileName").textContent = info.file || info.name;
@@ -3360,7 +3360,7 @@ async function skinLoad() {
 function skinVis() {
   if (!latexMesh) return;
   const has = !!skinLook, tab = curTab();
-  const work = insViewOn() || boxOn() || twoOn() || KEEP?.on || groups.latex.scale.x !== 1 || groups.latex.scale.y !== 1 || groups.latex.scale.z !== 1 || splitApart?.children.length;
+  const work = insViewOn() || boxOn() || twoOn() || handOn() || KEEP?.on || groups.latex.scale.x !== 1 || groups.latex.scale.y !== 1 || groups.latex.scale.z !== 1 || splitApart?.children.length;
   const on = has && $("#tSkin").checked && !work && (S.step === "cut" ? tab !== "mask" : S.step === "done" && S.show === "latex");
   const solid = on && (S.step === "done" || !["scan", "mold"].includes(tab));
   latexMesh.layers.mask = solid ? 2 : 1; // out of the camera's sight, whatever else turns it on
@@ -3412,6 +3412,7 @@ function skinSet(v) {
     if (S.cuts.length) refit(planes);
     renderCuts(); refresh(); updatePour(); renderOutliner(); scanMarked();
     if (TWO.r) { TWO.want = true; setTimeout(twoOpen, 0); }
+    if (HAND.r) { HAND.want = true; setTimeout(handOpen, 0); }
     if (ADV.r) advReset();
   });
 }
@@ -3641,7 +3642,7 @@ function advMarks() { // drawn again whenever the advice or the pick changes
 function marksVis() { // every frame, like the rest of the scene list
   for (const g of [groups.seam, groups.web]) { g.position.copy(groups.latex.position); g.scale.copy(groups.latex.scale); g.quaternion.copy(groups.latex.quaternion); }
   if (!MARKS) return;
-  const on = !!(MARKS.items.length && S.step === "cut" && S.scan && $("#tMarks").checked && !insViewOn() && !KEEP?.on && curTab() !== "mask" && (ADV.sel || (curTab() === "mold" && !boxOn() && !twoOn())));
+  const on = !!(MARKS.items.length && S.step === "cut" && S.scan && $("#tMarks").checked && !insViewOn() && !KEEP?.on && curTab() !== "mask" && (ADV.sel || (curTab() === "mold" && !boxOn() && !twoOn() && !handOn())));
   groups.marks.visible = on; $("#markLabels").hidden = !on;
   groups.marks.position.copy(groups.latex.position); groups.marks.scale.copy(groups.latex.scale); groups.marks.quaternion.copy(groups.latex.quaternion); // while the model is being sized
 }
@@ -3783,9 +3784,9 @@ async function sheetOpen(method) {
   await withBusy("Making the build sheet", async () => {
     const shot = piecesShot(method);
     let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
-    // the mother mold's piece count comes from the pieces the preview made, never from the number of cuts
-    const counted = shot ? { [shot.mother === "printed" ? "printed" : "hand"]: shot.count } : {}; // every hand-laid mother mold parts the same way
-    const r = await api("/api/sheet", { mother_pieces: counted, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+    // the mother mold's counts come from the pieces the preview made, never from the number of cuts
+    const counted = shot?.mother === "printed" ? { printed: shot.count } : {};
+    const r = await api("/api/sheet", { mother_pieces: counted, hand: shot?.hand || null, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
       shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
     win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
   }, true);
@@ -3915,15 +3916,15 @@ $("#advLimitList").addEventListener("change", async (e) => {
   const k = e.target.dataset.lim; if (!k) return;
   try { ADV.opt = await api("/api/advisor_limits", { limits: { [k]: +(+e.target.value / +e.target.dataset.f).toFixed(4) } }); } catch (err) { toast(err.message); advLimits(); return; }
   if (ADV.r) await advAsk();
-  boxOpen(); twoOpen();
+  boxOpen(); twoOpen(); handOpen();
 });
 $("#advLimitReset").onclick = async () => {
   try { ADV.opt = await api("/api/advisor_limits", { reset: true }); } catch (e) { toast(e.message); return; }
   advLimits();
   if (ADV.r) await advAsk();
-  boxOpen(); twoOpen();
+  boxOpen(); twoOpen(); handOpen();
 };
-$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); showCast(); resProps(); boxRender(); twoRender(); }, 0)));
+$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); showCast(); resProps(); boxRender(); twoRender(); handRender(); }, 0)));
 
 // ------------------------------------------------------------ mold box
 // A printed box to pour rubber in, round the original itself. The choices are
@@ -4241,7 +4242,7 @@ async function showBoxBuild(res) {
 // skin itself: the room for the edges is added by the engine when it builds.
 var TWO = { r: null, key: null, seq: 0, stage: 1 }; // var: the render loop and showScan run before this line
 const twoDefaults = () => ({ on: false, cut: null });
-function twoOn() { return !!(TWO?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tTwo").checked && !insViewOn() && !boxOn()); }
+function twoOn() { return !!(TWO?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tTwo").checked && !insViewOn() && !boxOn() && !handOn()); }
 // the cut the halves part along: the one picked, else the first that runs right through and stands upright, else one that leans (it says so)
 const twoCuts = () => boxCuts().filter((x) => x.c.kind !== "level");
 const twoPick = () => { const c = twoCuts(); return c.find((x) => x.c.id === S.two?.cut) || c.find((x) => Math.abs(x.inf.n.z) < 0.01) || c[0] || null; };
@@ -4416,6 +4417,139 @@ function twoHides(u) {
   const own = ["flange", "foot", "clip"].includes(u.kind);
   return S.show === "flange" ? !own : S.show === "latex" ? own : own || u.kind === "half";
 }
+
+// ------------------------------------------------------------ hand-laid mother mold
+// A rigid shell laid up over the skin against printed shims, in the pieces of the
+// cuts. Only its material is part of the layout; the engine works out the pieces,
+// the shims and whether each piece comes off, and this shows them round the skin.
+var HAND = { r: null, key: null, seq: 0, stage: 1 }; // var: the render loop and showScan run before this line
+const HAND_THICK = { bandage: "bandage_shell_mm", plaster: "plaster_shell_mm", fiberglass: "fiberglass_layers" }; // the limit that sets it; troweled plastic has its maker's
+const handDefaults = () => ({ mother: "plaster" });
+function handOn() { return !!(HAND?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tHand").checked && !insViewOn() && !boxOn()); }
+const handSpec = () => ({ mother: S.hand?.mother || handDefaults().mother, pieces: S.T ? shellArgs(S.T).pieces.map(({ slice, id, ...p }) => p) : [], two_piece: twoSpec(), seam_cards: seamSpecs() });
+const handKey = () => JSON.stringify([handSpec(), S.scan?.skin, ADV.opt?.limits.filter((l) => /^(hand_|bandage_shell|plaster_shell|fiberglass|flange_|box_gap)/.test(l.id)).map((l) => l.value),
+  ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "seam_t_mm", "seam_w_mm", "seam_gap_mm", "seam_rim_w_mm", "seam_rim_t_mm", "bed_mm", "bed_d_mm", "bed_h_mm"].map((k) => S.settings?.[k])]);
+const handFresh = () => !!HAND?.r?.previews && HAND.key === handKey();
+function handTake(v) { // undo, a saved layout, or a scan opened again
+  S.hand = { ...handDefaults(), ...v };
+  handRender();
+  if (HAND.r || HAND.want) setTimeout(handOpen, 0);
+}
+function handClear() { dispose(groups.hand); groups.hand.clear(); HAND.r = null; HAND.key = null; $("#tHandRow").hidden = true; }
+function handReset(keep) { // the model changed: what was worked out is for the shape it had
+  const was = !!HAND.r;
+  handClear(); HAND.seq++; HAND.bad = null; HAND.want = !!keep && (was || HAND.want); $("#handApart").value = 0;
+  if (!keep || !S.hand) S.hand = { ...handDefaults(), ...S.scan?.layouts?.auto?.hand };
+  handRender();
+  if (HAND.want) setTimeout(handOpen, 0);
+}
+function handOpen() { // worked out again if anything it depends on changed
+  if (!S.scan || curTab() !== "mold" || !(HAND.r || HAND.want)) return;
+  if (busyNow()) { setTimeout(handOpen, 400); return; }
+  if (!handFresh()) handAsk();
+}
+async function handAsk() {
+  if (!S.scan || !S.T) return;
+  if (!S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
+  if (S.T.locked.length) { toast(`Pieces ${S.T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`); return; }
+  if (S.two?.on && twoTrouble()) { toast(twoTrouble()); twoShowPanel(); return; }
+  const seq = ++HAND.seq, first = !HAND.r?.previews;
+  HAND.want = true;
+  await withBusy("Working out the mother mold", async () => {
+    await advOptions();
+    clearTimeout(saveT); await api("/api/settings", S.settings); // the engine works from the saved ones
+    const key = handKey();
+    let r;
+    try { r = await api("/api/hand_shell", { hand: handSpec() }); } catch (e) { handClear(); HAND.want = false; HAND.bad = { key, text: e.message }; handRender(); refresh({ keepHandle: true }); return; }
+    const geo = await Promise.all(r.previews.map((p) => loadSTL(p.url)));
+    if (seq !== HAND.seq) return;
+    handClear(); HAND.r = r; HAND.key = key; HAND.want = false; HAND.bad = null; HAND.stage = Math.min(HAND.stage, r.stages.length);
+    r.previews.forEach((p, i) => groups.hand.add(handMesh(p, geo[i])));
+    $("#tHandRow").hidden = false; $("#tHand").checked = true;
+    handRender(); handPlace(); renderOutliner(); refresh({ keepHandle: true });
+    if (first) handFrame(r);
+  }, true);
+}
+function handFrame(r) { // from the side the first shims stand on, a little round and up
+  frameGroup(groups.hand);
+  const n = new V3(...(r.previews.find((p) => p.kind === "shim") || r.previews[0]).pull), d = camera.position.distanceTo(orbit.target);
+  if (Math.abs(n.z) > 0.7) return;
+  camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.6).setZ(0.35).normalize(), d * Math.max(1, 1 / camera.aspect)); orbit.update();
+}
+const HAND_LOOK = { shim: "#c9b27a", catch: "#e5674a", hand: ["#ece8dc", "#a9bccb", "#b9c9a6", "#d3b3a0", "#c3b4d2", "#cfc79a"] };
+function handMesh(p, g) {
+  const c = HAND_LOOK[p.kind], k = p.kind === "hand" ? +p.name.split("_")[1] - 1 : 0;
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: Array.isArray(c) ? c[k % c.length] : c, roughness: 0.6, side: THREE.DoubleSide }));
+  if (p.kind === "hand") Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); // it lies right on the skin
+  if (p.kind === "catch") { m.material.depthTest = false; m.renderOrder = 5; } // seen through the pieces: it is on their inside
+  Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op: 1 });
+  return m;
+}
+function handPlace() {
+  const v = +$("#handApart").value; $("#handApartV").textContent = `${v} mm`;
+  groups.hand.children.forEach((m) => m.position.copy(m.userData.pull).multiplyScalar(v));
+}
+function handVis() { // every frame: one piece as it is laid against its shims, or with 0 the finished mother mold
+  if (!HAND) return;
+  const on = groups.hand.visible = handOn();
+  if (!on) return;
+  const st = HAND.r.stages, k = HAND.stage, done = new Set(st.slice(0, k || undefined).flatMap((q) => q.pieces.map((n) => `HAND_${n}`))), shims = new Set(k ? st[k - 1].shims : []);
+  groups.hand.children.forEach((m) => { const u = m.userData; m.visible = u.kind === "hand" ? done.has(u.name) : u.kind === "shim" ? shims.has(u.label) : true; });
+}
+function handNumbers(r) {
+  const rows = [["Pieces", r.pieces], ["Printed shims", r.shims.length || "none"], ["Shell thickness", `${+r.thickness_mm.toFixed(1)} mm`]];
+  if (r.shims.length) rows.push(["Flange, from the skin", `${r.flange_mm} mm`], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"], ["Bolts", r.bolts ? `${r.bolts}, for ${r.hole_mm} mm holes, longer than ${r.bolt_mm} mm` : "none, hold it with clamps"],
+    ["Gap to fill with clay", r.fill_mm ? `${r.gap_mm} mm, in places up to ${r.fill_mm} mm` : `${r.gap_mm} mm`]);
+  if (r.off.length > 1) rows.push(["Come off in this order", r.off.map((q) => q.join(" and ")).join(", then ")]);
+  return rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function handRender() {
+  if (!HAND || !S.hand || !S.scan) return;
+  const r = HAND.r, mo = S.hand.mother, fresh = handFresh(), lim = HAND_THICK[mo], l = lim && ADV.opt?.limits.find((q) => q.id === lim), n = $(mo === "fiberglass" ? "#hand_layers" : "#hand_t_mm");
+  const press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
+  press("handMother", mo);
+  $("#handFields").hidden = !l; $("#handThickRow").hidden = !l || mo === "fiberglass"; $("#handLayerRow").hidden = !l || mo !== "fiberglass";
+  if (l) { n.min = l.min; n.max = l.max; n.value = l.value; }
+  const bad = HAND.bad?.key === handKey() ? HAND.bad.text : null;
+  $("#handWhy").innerHTML = bad ? `<li class="stop"><span>${advText(bad)}</span></li>` : !fresh ? "" : r.stop.length ? r.stop.map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${advText(t)}</span></li>`).join("") :
+    `<li class="good"><span>${r.pieces > 1 ? "Every piece comes straight off the skin and off the other pieces." : "The mother mold lifts straight off the skin."}</span></li>`;
+  $("#handShow").hidden = fresh; $("#handShow").textContent = r ? "Show the mother mold again" : "Show the mother mold";
+  $("#handOut").hidden = !fresh;
+  $("#handSum").textContent = !fresh ? "" : r.ready ? `${advPlural(r.pieces, "piece")} · ${advPlural(r.shims.length, "shim")}` : "not ready";
+  if (!fresh) return;
+  $("#handStage").innerHTML = r.stages.map((q, i) => `<button type="button" data-v="${i + 1}">${q.shims.length ? `Piece ${q.pieces.join(" and ")} and its shims` : `Piece ${q.pieces.join(" and ")} laid`}</button>`).join("") + '<button type="button" data-v="0">Finished</button>';
+  press("handStage", HAND.stage);
+  $("#handKv").innerHTML = handNumbers(r);
+  $("#handNotes").innerHTML = `<li><span>${advText(r.why[0].toUpperCase() + r.why.slice(1))}</span></li>` + r.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
+  $("#handOrder").hidden = !r.ready; $("#handSteps").innerHTML = r.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("");
+  $("#handActs").hidden = !r.shims.length; $("#handSave").disabled = $("#handSend").disabled = !r.ready;
+}
+$("#handMother").addEventListener("click", (e) => {
+  const v = e.target.dataset?.v; if (!v || !S.scan || v === S.hand?.mother) return;
+  mark(null); S.hand = { ...S.hand, mother: v }; autosaveSoon(); handRender();
+  if (HAND.r) handAsk();
+});
+["#hand_t_mm", "#hand_layers"].forEach((id) => $(id).addEventListener("change", async (e) => {
+  const bad = badNumber(e.target), k = HAND_THICK[S.hand.mother];
+  if (bad) { toast(bad); handRender(); return; }
+  try { ADV.opt = await api("/api/advisor_limits", { limits: { [k]: +e.target.value } }); } catch (err) { toast(err.message); handRender(); return; }
+  advLimits();
+  if (ADV.r) await advAsk();
+  handRender(); handOpen();
+}));
+$("#handShow").onclick = handAsk;
+$("#handStage").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) { HAND.stage = +v; handRender(); } });
+$("#handApart").addEventListener("input", handPlace);
+$("#tHand").addEventListener("change", () => refresh({ keepHandle: true }));
+$("#handPanel").addEventListener("toggle", async (e) => { if (e.target.open && !ADV.opt) { try { await advOptions(); } catch (err) { return; } handRender(); } }); // the thickness is one of the limits
+const handSaved = (open) => api("/api/hand_shell", { hand: handSpec(), save: true, open });
+$("#handSave").onclick = () => withBusy("Saving the shims", async () => {
+  const r = await handSaved(true);
+  toast(r.open_parts.length ? `${r.open_parts.join(", ")} did not come out closed, so do not print ${r.open_parts.length === 1 ? "it" : "them"}. Move the cut a little and save again.`
+    : `Saved ${r.files[0]} (${advPlural(r.plates, "plate")}) and an STL for each shim. The folder is opening with it picked out.`, !r.open_parts.length, 9000);
+}, true);
+$("#handSend").onclick = () => sendShims();
+
 
 // ---- mold results: what really happened, kept by the engine in Documents
 const RES_FEW = 8;
@@ -4717,8 +4851,8 @@ function showTab(t) {
   drawSizer();
   if (S.T && (t === "scan" || was === "scan" || t === "mask" || was === "mask")) refresh({ keepHandle: true });
   maskVis();
-  if (t === "mold") { advOpen(); resOpen(); boxOpen(); twoRender(); twoOpen(); }
-  if (S.T && (t === "mold" || was === "mold") && (BOX.r?.previews || TWO.r?.previews)) refresh({ keepHandle: true });
+  if (t === "mold") { advOpen(); resOpen(); boxOpen(); twoRender(); twoOpen(); handRender(); handOpen(); }
+  if (S.T && (t === "mold" || was === "mold") && (BOX.r?.previews || TWO.r?.previews || HAND.r?.previews)) refresh({ keepHandle: true });
 }
 $$("#ptabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 function paintTabs() {
@@ -5628,7 +5762,7 @@ async function pollBuilds() {
 async function buildFinished(t) {
   const j = t.job, here = t.key === TABS.active && S.scan && S.scan.name === t.name && !busyNow();
   if (j.state === "failed") {
-    if (j.send) { toast(`${t.name}: the ${j.send === "box" ? "mold box was not" : j.send === "flange" ? "flange was not" : j.send === "shell" ? "shell was not" : j.send === "parts" ? "parts were not" : "test slices were not"} sent. ${j.error}`, false, 15000); return; }
+    if (j.send) { toast(`${t.name}: the ${j.send === "box" ? "mold box was not" : j.send === "flange" ? "flange was not" : j.send === "shims" ? "shims were not" : j.send === "shell" ? "shell was not" : j.send === "parts" ? "parts were not" : "test slices were not"} sent. ${j.error}`, false, 15000); return; }
     if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build did not finish. ${j.error}`); }
     return;
   }
@@ -5639,7 +5773,7 @@ async function buildFinished(t) {
 // what Send test slices did, in words
 function sentText(name, r) {
   if (!r) return `${name}: it was sent.`;
-  if (r.kind === "shell" || r.kind === "parts" || r.kind === "mold box" || r.kind === "flange") return shellSentText(name, r);
+  if (r.kind === "shell" || r.kind === "parts" || r.kind === "mold box" || r.kind === "flange" || r.kind === "shims") return shellSentText(name, r);
   const sizes = "for " + r.sizes.map((x) => `${x}`).join(" and ") + " mm tall";
   const n = r.prints.length;
   const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they did not fit on one plate)` : `${r.printer}'s queue`;
@@ -5654,10 +5788,19 @@ function shellSentText(name, r) {
   const n = r.prints.length;
   const where = r.prints.map((p) => `${n > 1 ? `plate ${p.plate} → ` : ""}${p.printer}${p.ready ? " (free now)" : p.ahead ? ` (behind ${p.ahead})` : ""}`).join(", ");
   const probs = r.prints.filter((p) => p.problem).map((p) => `${p.printer}: ${p.problem}`).join(" ");
-  return `${name}: the ${r.kind === "parts" ? "parts are" : r.kind === "mold box" ? "mold box is" : r.kind === "flange" ? "flange is" : "shell is"} in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
+  return `${name}: the ${r.kind === "parts" ? "parts are" : r.kind === "mold box" ? "mold box is" : r.kind === "flange" ? "flange is" : r.kind === "shims" ? "shims are" : "shell is"} in GnomeWork's queue${n > 1 ? `, ${n} plates` : ""}: ${where}. Sliced for the ${r.model} at ${r.layer_mm} mm with ${r.infill_pct}% adaptive cubic infill. ` +
     `Nothing starts by itself: press Start in GnomeWork's Print Queue and tick Bed is clear.${probs ? " GnomeWork says: " + probs : ""}`;
 }
 // Send shell to printers: the last build's plates, sliced and queued in the background
+async function sendShims() {
+  if (!hasToken()) return;
+  const tab = tabNow();
+  let r = null;
+  await withBusy("Saving the shims", async () => { r = await handSaved(false); }, true);
+  if (!r) return;
+  if (r.open_parts.length) { toast(`${r.open_parts.join(", ")} did not come out closed, so nothing was sent. Move the cut a little and try again.`); return; }
+  sendParts("shims", "shims", tab);
+}
 async function sendFlange() { // saved first, so what's sent is what is shown
   if (!hasToken()) return;
   const tab = tabNow();
@@ -7271,7 +7414,7 @@ var HID = new Set();
 var OL = { open: new Set(["shell", "split", "insert", "cut-scan", "cut-guides"]), closed: new Set(), sel: null };
 function applyHidden() {
   if (!HID) return;
-  skinVis(); boxVis(); twoVis(); marksVis();
+  skinVis(); boxVis(); twoVis(); handVis(); marksVis();
   if (HID.has("latex") && S.step === "cut") groups.latex.visible = false;
   for (const g of [groups.pieces, groups.slices]) g.children.forEach((m) => { m.visible = !HID.has(m.userData.name) && !boxHides(m.userData) && !twoHides(m.userData); });
   groups.plates.children.forEach((pl) => pl.children.forEach((m) => { if (m.userData.name) m.visible = !HID.has(m.userData.name); }));
@@ -7286,6 +7429,7 @@ const CUT_ROWS = [
   { id: "tSlices", name: "Test slices", kind: "test", box: true },
   { id: "tSeam", name: "Seam cards", kind: "seam", box: true },
   { id: "tTwo", name: "Two-piece skin", kind: "seam", box: true },
+  { id: "tHand", name: "Hand-laid mother mold", kind: "seam", box: true },
   { id: "tBox", name: "Mold box", kind: "holder", box: true },
   { id: "tMarks", name: "Mold findings", kind: "cut", box: true },
 ];
@@ -7332,7 +7476,7 @@ function builtTree() {
   return tree;
 }
 function cutTree() {
-  const rows = CUT_ROWS.filter((r) => (r.id !== "tSeam" || SEAM.cards.length) && (r.id !== "tBox" || BOX.r?.previews) && (r.id !== "tTwo" || TWO.r?.previews) && (r.id !== "tMarks" || ADV.r?.places) && r.id !== "tSkin").map((r) => ({ ...r })), sk = outMesh !== latexMesh ? [CUT_ROWS.find((r) => r.id === "tSkin")] : [];
+  const rows = CUT_ROWS.filter((r) => (r.id !== "tSeam" || SEAM.cards.length) && (r.id !== "tBox" || BOX.r?.previews) && (r.id !== "tTwo" || TWO.r?.previews) && (r.id !== "tHand" || HAND.r?.previews) && (r.id !== "tMarks" || ADV.r?.places) && r.id !== "tSkin").map((r) => ({ ...r })), sk = outMesh !== latexMesh ? [CUT_ROWS.find((r) => r.id === "tSkin")] : [];
   return [
     { id: "cut-scan", name: "Scan", folder: true, kids: [{ ...rows[0], name: S.scan?.file || S.scan?.name || "Latex scan" }, ...sk] },
     { id: "cut-guides", name: "Guides", folder: true, kids: rows.slice(1) },

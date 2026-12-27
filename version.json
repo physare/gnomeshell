@@ -1,4 +1,4 @@
 {
-  "version": "0.38.0",
-  "notes": "- Overhang now also counts surface hidden behind another part of the model, such as a chest behind an arm. The Mold advisor, its marks on the model and the Cuts tab give the same number for the same pieces.\n- Slice automatically and Suggest cuts take hidden surface into account.\n- On a flat relief, thin parts are those of the figure. A thin slab behind it no longer counts as a thin part.\n- Press Recommend a mold again on scans measured before. Mold results recorded earlier are marked, and Measure again compares the old and new numbers."
+  "version": "0.39.0",
+  "notes": "- New on the Mold tab: Hand-laid mother mold. It works out the pieces of a shell laid up in plaster bandage, plaster with fiber, troweled plastic or fiberglass, and the printed shims to lay them against, with keys and a point at each bolt hole.\n- Every piece is checked along its pull. One that catches is named and shown in red, and its shims are not saved.\n- The preview and the build sheet show the same pieces and shims, and are no longer marked Approximate for these.\n- Prices are unchanged and do not count the shims yet. No mother mold has been made this way yet, so try it on something small first."
 }

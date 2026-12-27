@@ -12,13 +12,14 @@ import re
 
 import advisor
 import estimate
+import handlaid
 import results
 
 CONFIRMED = "data sheet"  # what a source's `how` says once its full data sheet was read
 AGENT = re.compile(r"release agent|castor oil|separator|\bseal|\bsoak", re.I)
 OLD_BUILD = "Built before build sheets kept track of changes. Check the parts against this model."
 CHANGED = {"model": "the model", "skin": "the planned skin", "spouts": "the spouts", "cuts": "the cuts", "insert": "the insert",
-           "seam_cards": "the seam cards", "flap_room": "the room for the seam cards' flaps", "two_piece": "the two-piece skin", "settings": "the settings", "spec": "the box choices", "limits": "the limits"}
+           "seam_cards": "the seam cards", "flap_room": "the room for the seam cards' flaps", "two_piece": "the two-piece skin", "settings": "the settings", "spec": "the box choices", "mother": "the mother mold's material", "limits": "the limits"}
 SEAM_WHAT = {"glove": "in one piece", "slit": "along one seam"}
 
 
@@ -127,12 +128,14 @@ class _Sheet:
 
     def mother_pieces(self):
         """How many pieces this sheet's mother mold comes in, as the engine made it: counted on the
-        preview (mother_pieces: {"printed": n, "hand": n}), or on the printed shell as built. Never
-        the number of cuts, since one cut piece can take the shell in two places. None: not counted."""
-        printed = self.mother["id"] == "printed"
-        n = (self.c.get("mother_pieces") or {}).get("printed" if printed else "hand")
+        preview (mother_pieces: {"printed": n}), on the printed shell as built, or on the hand-laid
+        one with its shims. Never the number of cuts, since one cut piece can take the shell in two
+        places. None: not counted."""
+        if self.mother["id"] != "printed":
+            return self.hand["pieces"] if self.hand else None
+        n = (self.c.get("mother_pieces") or {}).get("printed")
         s = self.c.get("shell")
-        if not n and printed and s and s["standing"]["state"] == "current":
+        if not n and s and s["standing"]["state"] == "current":
             n = s.get("pieces")
         return n
 
@@ -155,6 +158,7 @@ class _Sheet:
         self.amt, self.own_thick = self.amount()
         self.box = self.c.get("box") if self.kind in ("poured", "rigid") else None
         self.shell = self.c.get("shell") if mother and mother["id"] == "printed" else None
+        self.hand = (self.c.get("hand") or {}).get(mother["id"]) if mother and self.kind == "brushed" else None
         self.listed = self.release()
         return {"method": {"id": self.x["id"], "name": self.x["name"], "verdict": self.x["verdict"]}, "name": self.c["name"],
                 "mother": mother and {"id": mother["id"], "name": mother["name"]},
@@ -168,8 +172,10 @@ class _Sheet:
         out = [self.row("Size", " × ".join(f"{v:g}" for v in m["dims"]) + " mm", dims=[float(v) for v in m["dims"]]), self.row("Method", x["name"]),
                self.row("Seam plan", "Two-piece skin, printed flange" if self.two() else x["seam"]["name"])]
         if self.mother:
-            n = self.mother_pieces()
-            out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them")))
+            n, h = self.mother_pieces(), self.hand
+            out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them") + (", not ready" if h and not h["ready"] else "")))
+            if h:
+                out.append(self.row("Shims", ", ".join([_n(len(h["shims"]), "printed shim")] + ([_n(h["keys"], "key")] if h["keys"] else []) + ([_n(h["bolts"], "bolt")] if h["bolts"] else [])) if h["shims"] else "None needed"))
         else:
             out.append(self.row("Mother mold", "None needed"))
         spot = (self.box or {}).get("pour") if self.kind == "poured" and (self.box or {}).get("kind") != "face" else None
@@ -271,6 +277,9 @@ class _Sheet:
                 add("Mother mold", mo["example"], None, f"The finished shell weighs about {_kg(w)}." if w else None)
             if mo["id"] == "plaster":
                 add("Glass fiber", None, None)
+        h = self.hand
+        if h and h["shims"]:
+            add("Mother mold hardware", None, [f"{_n(h['bolts'], 'bolt')} with nuts and washers for {h['hole_mm']:g} mm holes, longer than {h['bolt_mm']:g} mm" if h["bolts"] else "Clamps for the flanges", "Clay to hold the shims and fill the gaps"])
         if self.insert_on():
             add("Silicone for the insert", None, _l(self.c["insert"]["silicone_l"]), "No waste added.")
         b = self.box
@@ -318,7 +327,9 @@ class _Sheet:
         out.append(self.row("Set and dry" if self.kind == "rigid" else "Full cure" if self.x["id"] == "latex" else "Cure", *cure))
         mo = self.mother
         if mo and mo["id"] != "printed":
-            limit = mo["id"] == "plaster"
+            limit, h = mo["id"] == "plaster", self.hand
+            if h and mo["id"] == "bandage":  # its figure is in layers; the shell is worked out in mm
+                out.append(self.row("Mother mold wall", h["why"]))
             out.append(self.row("Mother mold thickness", mo["thickness"] and mo["thickness"] + (", set under Limits" if limit else ""),
                                 not limit and self.mark(mo["facts"]["thickness_mm"].get("source"))))
             out.append(self.row("Mother mold set", *self.fact("cure", facts=mo["facts"])))
@@ -379,6 +390,8 @@ class _Sheet:
         {"brushed": self._brushed, "poured": self._poured, "rigid": self._rigid}[self.kind](add)
         if self.kind == "rigid" and not (self.box and self.box["ready"]):
             return out  # nothing to pour in it
+        if self.hand and not self.hand["ready"]:
+            return out
         kg = self.cast()[1]
         add(f"Prepare the mold as listed for each cast, then pour the {self.casting['name'].lower()}" + (f": {_kg(kg)}." if kg is not None else "."))
         add("Let the cast set, take it out, and fill in the mold result.")
@@ -410,18 +423,41 @@ class _Sheet:
             add("Print the test slice, try it on the skin, then print the shell.")
             add("With the original still inside, close the shell pieces round the skin and hold them with bungee cord.")
         else:
-            n = self.mother_pieces() or 0
-            add(f"With the original still inside, release the skin and lay up the {mo['name'].lower()} mother mold by hand, one piece at a time, parted along the cuts.", n if 1 < n <= 40 else None)
-            add("Let the mother mold set.")
-        order = s and s["standing"]["state"] != "old" and s.get("order")
+            add("Leave the skin on the original.")
+            if not self._laid(add):
+                return
+        order = mo["id"] == "printed" and s and s["standing"]["state"] != "old" and s.get("order")
         off = f" Pieces come off in this order: {order}." if order else ""
         if sid in ("two_piece", "multi_piece"):
             how = "part the skin at its seams"
         else:
             how = "open the skin at its seam and take out the original" if sid == "slit" else "peel the skin off the original"
-        add(f"Take off the mother mold, then {how}.{off}")
+        add(f"Take off the mother mold, then {how}.{off}" if mo["id"] == "printed" else f"{how[0].upper()}{how[1:]}.")
         add("Put the skin back in, close the mother mold, and turn its opening up.")
         self._insert(add)
+
+    def _laid(self, add, second=None):
+        """A mother mold laid up by hand, up to where it is off again: whether it can be used. second: the steps for the second half of a skin."""
+        mo, h = self.mother, self.hand
+        if not h:
+            add(f"Lay up the {mo['name'].lower()} mother mold in pieces parted along the cuts. Show it under Hand-laid mother mold first, so GnomeShell can count its pieces and shims and list the work.")
+            if second:
+                add("Let the first half set.")
+                second()
+                add("Lay up the other half against it, with a release agent between the two.")
+            add("Let the mother mold set, then take it off.")
+            return True
+        if not h["ready"]:
+            add("Stop: this mother mold is not ready, for the reasons under Risks. Change the cuts, then make this sheet again.")
+            return False
+        if h["shims"]:
+            add(f"Print the {_n(len(h['shims']), 'shim')}.")
+        for t in h["steps"]:
+            if t == handlaid.SECOND and second:
+                second()
+            else:
+                add(t)
+        return True
 
     def _coats(self, add, what):
         a = self.amt
@@ -441,19 +477,23 @@ class _Sheet:
         add("Print the flange. Stand it against the original on the bench, keys toward the first half." + (f" Slide on the {_and(slid)}." if slid else "") + (" Tape its joints on the back." if n > 1 else ""))
         add("Fill any gap along the original with clay. Release the flange's face and keys.")
         self._coats(add, "the first half, over the original and out to the edge of the flange,")
-        half = "the first half of the shell" if printed else f"the first half of the {mo['name'].lower()} mother mold"
         if printed:
             add("Print the test slice and the shell.")
             add((f"Slide off the {_and(slid)}. " if slid else "") + "Set the first half of the shell on the first half of the skin, and lay both down on it.")
-        else:
-            add((f"Slide off the {_and(slid)}. " if slid else "") + f"Lay up {half} over the first half of the skin and its edge, and let it set.")
-        add(f"Draw the flange back off its keys and away{', one part at a time' if n > 1 else ''}. Leave the first half in place.")
-        add("Put release agent on the bare rubber edge and its sockets, or the halves bond.")
-        self._coats(add, "the second half, over the original and the rubber edge,")
-        add("Set the second half of the shell and tie it shut with bungee cord, so both rubber edges are clamped." if printed else
-            f"Release the first half's edge, lay up the second half of the {mo['name'].lower()} mother mold and let it set. Clamp the halves.")
-        order = s and s["standing"]["state"] != "old" and s.get("order")
-        add("Open the mother mold, part the skin at its edge and take out the original." + (f" Pieces come off in this order: {order}." if order else ""))
+        elif slid:
+            add(f"Slide off the {_and(slid)}. Leave the flange in place.")
+
+        def second():
+            add(f"Draw the flange back off its keys and away{', one part at a time' if n > 1 else ''}. Leave the first half in place.")
+            add("Put release agent on the bare rubber edge and its sockets, or the halves bond.")
+            self._coats(add, "the second half, over the original and the rubber edge,")
+        if printed:
+            second()
+            add("Set the second half of the shell and tie it shut with bungee cord, so both rubber edges are clamped.")
+        elif not self._laid(add, second):
+            return
+        order = printed and s and s["standing"]["state"] != "old" and s.get("order")
+        add(("Open the mother mold, part" if printed else "Part") + " the skin at its edge and take out the original." + (f" Pieces come off in this order: {order}." if order else ""))
         add("Put both halves of the skin back in the mother mold, keys into sockets, close it, and turn its opening up.")
         self._insert(add)
 
@@ -498,6 +538,8 @@ class _Sheet:
             out.append({"text": self.a["unknown"][0], "mark": False})
         if self.kind == "rigid" and self.box:
             out = [{"text": "Not ready. " + t if i == 0 else t, "mark": False, "stop": True} for i, t in enumerate(self.box["stop"])] + out
+        if self.hand:
+            out = [{"text": "Not ready. " + t if i == 0 else t, "mark": False, "stop": True} for i, t in enumerate(self.hand["stop"])] + out
         given = [r.get("v") for r in self.listed]
         for r in self.mat["risks"] + (self.mother["risks"] if self.mother else []):
             if r["text"] not in self.used:
@@ -509,6 +551,8 @@ class _Sheet:
             if self.box.get("lift_kg"):
                 out.append({"text": f"The {'wet plaster' if self.kind == 'rigid' else 'rubber'} can lift the original with up to {_kg(self.box['lift_kg'])}. Hold it down.", "mark": False})
             out += [{"text": t, "mark": False} for t in self.box["notes"]]
+        if self.hand:
+            out += [{"text": t, "mark": False} for t in self.hand["notes"]]
         seen, few = set(given), []
         for r in out:
             if r["text"] not in seen:
@@ -521,8 +565,7 @@ class _Sheet:
     def parts(self):
         boxed = self.kind in ("poured", "rigid")
         if not boxed and not (self.mother and self.mother["id"] == "printed"):
-            return {"title": "Parts", "by_hand": "The mother mold's parts are made by hand. GnomeShell cannot build them yet.", "list": [], "standing": None, "file": None,
-                    "extra": self._loose_cards()}
+            return self._shims()
         b = self.c.get("box_built") if boxed else self.shell
         title = "Printed box and dams" if self.kind == "rigid" and (not self.box or self.box["dams"]) else "Printed mold box" if boxed else "Printed mother mold"
         if not b:
@@ -543,6 +586,19 @@ class _Sheet:
             notes.append(f"Print with supports: {_and(air)}.")
         return {"title": title, "by_hand": None, "list": b["parts"], "standing": b["standing"], "built_at": b.get("built_at"), "file": b["file"],
                 "plates": b["plates"], "notes": notes, "extra": []}
+
+    def _shims(self):
+        """What is printed for a mother mold laid up by hand: only the shims, as saved or still to save."""
+        h, b = self.hand, self.c.get("hand_built")
+        b = b if b and b["hand"]["mother"] == self.mother["id"] else None
+        out = {"title": "Printed shims", "by_hand": None, "list": [], "standing": None, "file": None, "extra": self._loose_cards()}
+        if b:
+            return dict(out, list=b["parts"], standing=b["standing"], built_at=b.get("built_at"), file=b["file"], plates=b["plates"], notes=[])
+        if h and not h["ready"]:
+            return dict(out, none="Not saved: this mother mold is not ready.")
+        if h and not h["shims"]:
+            return dict(out, none="None needed. The mother mold is in one piece.")
+        return dict(out, none=f"Not saved yet: {_n(len(h['shims']), 'shim')}." if h else "Not counted yet. Show the mother mold under Hand-laid mother mold first.")
 
     def _loose_cards(self):
         cards = (self.c.get("seam_cards") or []) if self.kind == "brushed" else []
@@ -567,5 +623,6 @@ def make(advice, method, data, ctx):
         raise RuntimeError("Pick a method from the list.")
     S = _Sheet(advice, x, data, ctx)
     ids = [q["id"] for q in x["mothers"]]
-    start = ids.index("printed") if ctx.get("shell") and "printed" in ids else 0
+    laid = next((k for k in ids if k in (ctx.get("hand") or {})), None)  # the one shown or saved, when there is no printed shell
+    start = ids.index("printed") if ctx.get("shell") and "printed" in ids else ids.index(laid) if laid else 0
     return {"sheets": [S.make(q) for q in x["mothers"]] or [S.make()], "start": start}
