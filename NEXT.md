@@ -54,6 +54,9 @@ Done in 0.37.0: mold boxes for poured rubber: lap joints where a side or end is 
 
 Done in 0.37.1: the base of a mold box that is split for the printer lies edge to edge on the table with a glued strip in a channel over each joint (`split_base` in `engine/lap.py`), in the boxes for rubber and for plaster. Every part prints flat without supports.
 
+Done in 0.37.2: collapsed totals that leave out release agent and sealer say so. U.S. Composites states that its resin prices include the hardener (`polyesters.html` and `prices.html`, read 2026-12-27), so fiberglass totals have it. The two-part rubbers and the troweled plastic are priced by the unit, one price for the weight of both parts.
+
+
 In order:
 
 1. **Two-piece skins, checked at the bench.** Print a flange, brush both halves and pour a cast. Set the squeeze on the rubber edges, the key size and the gap to the model from results instead of judgment, and correct the order of work. Then: a parting line that steps or leans to follow the shape, more than one seam for skins that need three pieces, and the overhang on the Cuts tab counting the rubber edges too (now only the build says when a piece catches on them).
