@@ -373,7 +373,7 @@ class _Sheet:
             out.append({"text": text, "boxes": boxes, "names": names})
         add("Seal and release the original as listed.")
         {"brushed": self._brushed, "poured": self._poured, "rigid": self._rigid}[self.kind](add)
-        if self.kind == "rigid" and self.box and not self.box["ready"]:
+        if self.kind == "rigid" and not (self.box and self.box["ready"]):
             return out  # nothing to pour in it
         kg = self.cast()[1]
         add(f"Prepare the mold as listed for each cast, then pour the {self.casting['name'].lower()}" + (f": {_kg(kg)}." if kg is not None else "."))

@@ -84,7 +84,10 @@ class Plain(unittest.TestCase):
                             t = json.dumps(s, ensure_ascii=False)
                             for bad in ("None,", "None mm", "nan", "\u2014", "\u2013", "{kg:None"):
                                 self.assertNotIn(bad, t)
-                            self.assertGreater(len(s["steps"]), 4)
+                            if key == "plaster_piece":  # its pieces aren't counted here, so there is nothing to pour yet
+                                self.assertIn("Show the plaster pieces under Mold box", s["steps"][-1]["text"])
+                            else:
+                                self.assertGreater(len(s["steps"]), 4)
                             if x["verdict"] == "unsuitable":
                                 self.assertTrue(s["risks"][0]["text"].startswith("Unsuitable. "), t)
         self.assertGreater(n, 3000)
