@@ -26,7 +26,7 @@ Done in 0.28.0: a realistic 3D preview of the finished pieces for every method o
 
 Done in 0.29.0: the mother mold and its test slices leave room for the flap at each seam card on a planned skin, and gap webs and printer cuts go along when the model is turned or sized.
 
-Done in VERSION: the preview shows seam cards with their flaps and the build's own room for them, and compares two methods side by side.
+Done in 0.30.0: the preview shows seam cards with their flaps and the build's own room for them, and compares two methods side by side.
 
 In order:
 
