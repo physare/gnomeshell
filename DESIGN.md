@@ -55,7 +55,7 @@ Under 150 ms: a press dips, a list or dialog appears, a thumb grows. None of it 
 
 ## Logo and icons
 
-`web/logo.png`, `web/icon.png` and `gnomeshell.ico`. Interface icons are 24 px outlines, 1.8 thick, in `currentColor`, in `web/index.html` and `OL_ICON` in `web/app.js`. The search boxes have no magnifier yet: that icon waits for Nick's choice.
+`web/logo.png`, `web/icon.png` and `gnomeshell.ico`. Interface icons are 24 px outlines, 1.8 thick, in `currentColor`, in `web/index.html` and `OL_ICON` in `web/app.js`. The search boxes have no icon, by Nick's choice (December 27, 2026).
 
 ## Never
 
