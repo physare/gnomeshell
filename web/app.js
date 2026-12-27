@@ -3505,7 +3505,7 @@ const advGroup = (key, head, body, extra = "") => `<details class="group${extra}
 const usd = (v, exact) => (v == null ? null : `$${v.toLocaleString("en-US", v % 1 && (exact || v < 10) ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`);
 const usdSpan = ([a, b]) => (usd(Math.min(a, b)) === usd(Math.max(a, b)) ? usd(a) : `${usd(Math.min(a, b))} to ${usd(Math.max(a, b))}`);
 const estNone = '<span class="faint">Not available</span>';
-const estCost = (c) => (c.used == null ? "Cost not available" : `Cost ${usd(c.used)} used, ${usd(c.buy)} to buy${c.complete ? "" : ", incomplete"}`);
+const estCost = (c) => (c.used == null ? "Cost not available" : `Cost ${usd(c.used)} used, ${usd(c.buy)} to buy${c.complete ? ", without release agent or sealer" : ", incomplete"}`);
 const estReady = (t, whole) => (t ? `Ready in ${t}${whole ? "" : ", incomplete"}` : "Time not available");
 const priceDay = (d) => { const t = new Date(`${d}T12:00:00`); return isNaN(t) ? "date unknown" : t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 const priceFrom = (r) => (r.own ? `Your price${r.read ? `, ${priceDay(r.read)}` : ""}` : `${/^https?:/.test(r.url || "") ? `<a href="${maskEsc(r.url)}" target="_blank" rel="noopener">${maskEsc(r.seller || "Seller")}</a>` : maskEsc(r.seller || "Seller unknown")}, ${priceDay(r.read)}`);
@@ -3550,7 +3550,7 @@ function advProducts(x) {
   return advGroup(x.id + ":products", `<span>Product<span class="est-facts"><span>${maskEsc(now.name)}</span></span></span>`, `
     <ul class="adv-list">${x.product_why.map((r) => `<li><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("")}</ul>
     <div class="prods" role="radiogroup" aria-label="${maskEsc(x.name)}: product">${rows}</div>
-    <p class="adv-note">Prices are for one whole mold, in whole containers.</p>`);
+    <p class="adv-note">Prices are for one whole mold, in whole containers, without release agent or sealer.</p>`);
 }
 function advProduct(key, id) { // a product picked: the best match again is no choice of its own
   const x = ADV.r.methods.find((m) => m.id === key);
