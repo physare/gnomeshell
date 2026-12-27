@@ -3559,7 +3559,7 @@ function advMeasured(r) {
     ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
   if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
   rows.push(["Stretch to come off whole", `${m.stretch.toFixed(1)}×`], ["Closed gaps", m.gaps_cm2.length ? `${m.gaps_cm2.length} (${m.gaps_cm2.map((g) => `${g} cm²`).join(", ")})` : "none"],
-    ["Thin parts", m.thin_pct ? `${pc(m.thin_pct)} of the surface` : "none"], ["Thinnest", m.thinnest == null ? "unknown" : `${m.thinnest} mm`],
+    ["Thin parts", m.thin_pct ? `${pc(m.thin_pct)} of the surface` : "none"], [r.relief ? "Thinnest part of the figure" : "Thinnest", m.thinnest == null ? (r.relief ? "nothing stands free of the backing" : "unknown") : `${m.thinnest} mm`],
     ["Fine detail", m.detail_seen ? `${pc(m.detail_pct)} of the surface` : "unknown, the mesh is coarse"], ["Air pockets in the pour", m.air_pockets || "none"]);
   if (r.relief) rows.push(["Flat relief", `${b.depth} mm deep`]);
   return `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;

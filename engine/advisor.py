@@ -482,7 +482,7 @@ def _flexible(key, m, data, L, inp, amt):
         s = mat["facts"]["shrinkage_pct"]
         sc.add("shrink", (f"Its data sheet lists {s['value'][0]:g} to {s['value'][1]:g}% shrinkage while drying" if s["value"] else "Latex shrinks as it dries, and its maker gives no figure") +
                ", so it is the wrong choice when size has to be exact.", s["source"])
-    if m["thin_pct"] >= L["thin_share"] and not relief:  # a relief is thin all over, and lies on its back
+    if m["thin_pct"] >= L["thin_share"]:  # on a relief, only what stands free of its backing
         if (mat["facts"]["hardness_shore_a"]["value"] or 0) >= 40:
             sc.add("thin_stiff", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and firm rubber can snap thin parts coming off.", show={"what": "thin"})
         else:
