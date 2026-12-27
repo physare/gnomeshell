@@ -147,6 +147,22 @@ class Relief(Shown):
         self.assertAlmostEqual(co[:, 1].max(), model_co[:, 1].max(), delta=0.1)
         self.assertAlmostEqual(co[:, 1].min(), model_co[:, 1].min() - 40, delta=0.5)
 
+    def test_a_leaning_relief_opens_at_its_back_too(self):
+        o, _ = model("relief")
+        from mathutils import Matrix
+        turn = Matrix.Rotation(np.radians(30), 4, "Z") @ Matrix.Rotation(np.radians(62), 4, "X")
+        o.data.transform(Matrix.Translation((0, 0, 140)) @ turn)
+        o.data.update()
+        out = turn.to_3x3() @ Vector((0, 0, -1))
+        before = ms._world_tris(o)[0].copy()
+        J = pj.job(o, "plaster_piece", pj.measured(o), seam="one_piece", back=list(out))
+        q = by(pieces.make(o, J, pieces.ROUGH), "block")[0]
+        self.assertEqual(ms._open_edges(q["obj"].data), 0)
+        self.assertLess(float(Vector(q["pull"]).dot(out)), -0.999)
+        n = np.array(out)
+        self.assertAlmostEqual(float((ms._world_tris(q["obj"])[0] @ n).max()), float((before @ n).max()), delta=0.3)
+        self.assertLess(np.abs(ms._world_tris(o)[0] - before).max(), 1e-9)
+
 
 class Thickness(unittest.TestCase):
     def test_never_invented(self):

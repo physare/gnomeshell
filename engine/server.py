@@ -68,7 +68,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.34.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.34.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2753,7 +2753,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 3"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 4"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
@@ -3004,7 +3004,8 @@ def job_sheet(v):
         raise RuntimeError("Pick a method from the list.")
     built, dims = _built(STATE["folder"]), [round(q, 1) for q in latex.dimensions]
     ctx = {"name": STATE["name"], "skin": _skin(latex), "spouts": _spouts(latex), "webs": int(latex.get("webs", 0)), "webs_placed": int(v.get("webs") or 0),
-           "seam_cards": v.get("seam_cards") or [], "pieces": len((args or {}).get("pieces") or [])}
+           "seam_cards": v.get("seam_cards") or [], "pieces": len((args or {}).get("pieces") or []),
+           "mother_pieces": {k: n for k, n in (v.get("mother_pieces") or {}).items() if k in ("printed", "hand") and type(n) is int and 0 < n < 1000}}
     shell = built.get("shell")
     if shell and method in advisor.BRUSHED:
         had = (shell.get("inputs") or {}).get("seam_cards") or []
@@ -3691,7 +3692,7 @@ def _pieces_look(latex, a):
     J = _pieces_tools(dict(a, data=data, spouts=_spouts(latex), printer=_printer(s), back=None))
     if a.get("relief") and a["seam"] == "one_piece":
         co, tris = ms._world_tris(latex)
-        b = measure._flat_back(co, *ms._tri_data(co, tris))
+        b = measure._flat_back(co, *ms._tri_data(co, tris), flat=float(data["limits"]["relief_flat"]["value"]))
         J["back"] = None if b is None else [float(x) for x in b[2]]
     if a["method"] in moldbox.METHODS:
         J["box"] = moldbox.check(a.get("box"), data)

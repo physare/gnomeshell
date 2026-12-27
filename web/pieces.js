@@ -490,7 +490,8 @@ export function initPieces(root, ctx) {
   }
   function keepShot(p) { // for the build sheet: the pieces a little apart, seen at their best
     const cut = view.cut; view.cut = { way: "off", at: 0.5 };
-    try { shots[p.method] = { key: ctx.sheetKey(p.args), mother: p.args.mother, data: withKey(view.shoot([p.mold], 1300, 720, { s: 0.7 }), "", matsOf([p], 0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
+    const count = p.took.look.pieces.filter((q) => q.role === "shell").length;
+    try { shots[p.method] = { key: ctx.sheetKey(p.args), mother: p.args.mother, count, data: withKey(view.shoot([p.mold], 1300, 720, { s: 0.7 }), "", matsOf([p], 0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
     view.cut = cut; view.apply();
   }
   function stop(p) { p.seq++; clearTimeout(p.timer); if (p.state === "running") ctx.api("/api/pieces", { stop: true }).catch(() => {}); p.state = ""; }

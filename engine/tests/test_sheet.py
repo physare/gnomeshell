@@ -144,7 +144,7 @@ class Plain(unittest.TestCase):
     def test_choices_for_this_scan(self):
         cards = [{"point": [1, 2, 3], "out": [1, 0, 0], "top": 30}] * 2
         sp = [{"kind": "pour", "d": 20}, {"kind": "vent", "d": 6}, {"kind": "vent", "d": 6}]
-        s = next(s for s in sheets("latex", seam_cards=cards, webs=1, spouts=sp, insert={"silicone_l": 0.25}, pieces=3)[2]["sheets"] if s["mother"]["id"] == "printed")
+        s = next(s for s in sheets("latex", seam_cards=cards, webs=1, spouts=sp, insert={"silicone_l": 0.25}, pieces=3, mother_pieces={"printed": 3})[2]["sheets"] if s["mother"]["id"] == "printed")
         self.assertEqual(row(s, "facts", "Added")["v"], "2 seam cards, 1 gap web, 1 pour spout, 20 mm across, 2 vents, 6 mm across, silicone insert")
         self.assertIn("3 pieces", row(s, "facts", "Mother mold")["v"])
         self.assertEqual(numbers(item(s, "Silicone for the insert")), [("l", 0.25)])

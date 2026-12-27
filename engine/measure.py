@@ -14,6 +14,9 @@ import seam
 import web as gapweb
 
 THIN_RAYS = 4000
+# A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
+# molds confirm it: at 0.15 a real figure stayed at 2 pieces (17.7% catching) where 0.10 finds 6 (13.2%).
+CUT_GAIN = 0.10
 
 
 def signature(latex_obj):
@@ -43,7 +46,7 @@ def _cuts(latex_obj, pieces, draft_deg):
     first = {"id": 1, "parent": None, "point": p, "normal": n}
     cuts, parts = {2: [first]}, {2: [{"hs": halves[0]["hs"], "pull": n}, {"hs": halves[1]["hs"], "pull": [-x for x in n]}]}
     if pieces > 2 and curve[0][1] > 0.2:
-        more = ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2)
+        more = ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2, gain=CUT_GAIN)
         # the same two pieces can leave less when each comes off at its own best angle, which is what the Cuts tab counts
         if more["before_pct"] < curve[0][1]:
             curve[0][1] = more["before_pct"]
@@ -112,26 +115,68 @@ def _opened(o, cuts):
     return False
 
 
-def _flat_back(co, cen, nrm, area):
-    """The flattest side of the model: (share of its outline that is flat,
-    direction pointing out of the back, depth in front of it, width, length)."""
+def _faces_of_note(nrm, area, most=12):
+    """The directions most of the surface faces, biggest first: where a flat back that stands or leans would be."""
+    key = np.round(nrm * 6).astype(int) + 6
+    key = key[:, 0] * 169 + key[:, 1] * 13 + key[:, 2]
+    keys, at = np.unique(key, return_inverse=True)
+    out = []
+    for k in np.argsort(-np.bincount(at, area))[:3 * most]:
+        n = (nrm[at == k] * area[at == k, None]).sum(0)
+        for _ in range(2):  # settle on the middle of what faces nearly this way
+            n /= max(1e-12, float(np.linalg.norm(n)))
+            near = nrm @ n > 0.98
+            n = (nrm[near] * area[near, None]).sum(0) if near.any() else n
+        n /= max(1e-12, float(np.linalg.norm(n)))
+        if all(float(n @ m) < 0.98 for m in out):
+            out.append(n)
+        if len(out) == most:
+            break
+    return out
+
+
+def _widths(pts, n):
+    """(narrow, long) sides of the smallest rectangle round the model as seen along n."""
+    u = np.cross(n, (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0))
+    u /= np.linalg.norm(u)
+    p = pts @ np.array([u, np.cross(n, u)]).T
     best = None
-    lo, hi = co.min(0), co.max(0)
-    dims = hi - lo
-    for ax in range(3):
-        for sg in (-1.0, 1.0):
-            n = np.zeros(3)
-            n[ax] = sg
-            edge = lo[ax] if sg < 0 else hi[ax]
-            on = (nrm @ n > 0.98) & (np.abs(cen[:, ax] - edge) < 0.02 * dims[ax] + 0.2)
-            facing = nrm @ n
-            outline = float((area * np.clip(facing, 0, None)).sum())  # at least the outline seen from behind
-            share = float(area[on].sum()) / outline if outline > 0 else 0.0
-            a, b = [dims[i] for i in range(3) if i != ax]
-            r = (share, dims[ax] / max(1e-6, min(a, b)), n, float(dims[ax]), float(min(a, b)), float(max(a, b)))
-            # the flat side with the least depth in front of it
-            if share > 0.35 and (best is None or r[1] < best[1]):
-                best = r
+    for a in np.radians(np.arange(0, 90, 2)):
+        c, s = math.cos(a), math.sin(a)
+        w, h = float(np.ptp(p @ (c, s))), float(np.ptp(p @ (-s, c)))
+        if best is None or w * h < best[0]:
+            best = (w * h, min(w, h), max(w, h))
+    return best[1], best[2]
+
+
+def _flat_back(co, cen, nrm, area, flat=0.6):
+    """The flattest side of the model, whichever way it faces: (share of its
+    outline that is flat, depth against width, direction pointing out of the
+    back, depth in front of it, width, length). A side that is square to the
+    bench counts from 35% flat. One that leans has to be `flat` of the outline,
+    so a small flat spot on a full figure is never taken for a back."""
+    best = None
+    square = [np.eye(3)[ax] * sg for ax in range(3) for sg in (-1.0, 1.0)]
+    leaning = [n for n in _faces_of_note(nrm, area) if np.abs(n).max() < 0.9995]
+    pts = co[:: max(1, len(co) // 20000)]
+    for k, n in enumerate(square + leaning):
+        far = co @ n
+        edge, depth = float(far.max()), float(np.ptp(far))
+        facing = nrm @ n
+        on = (facing > 0.98) & (np.abs(cen @ n - edge) < 0.02 * depth + 0.2)
+        outline = float((area * np.clip(facing, 0, None)).sum())  # at least the outline seen from behind
+        share = float(area[on].sum()) / outline if outline > 0 else 0.0
+        if share <= 0.35 or (k >= len(square) and share < flat):
+            continue
+        if k < len(square):
+            a, b = [float(np.ptp(co[:, i])) for i in range(3) if i != k // 2]
+            a, b = min(a, b), max(a, b)
+        else:
+            a, b = _widths(pts, n)
+        r = (share, depth / max(1e-6, a), n, depth, a, b)
+        # the flat side with the least depth in front of it; a leaning one has to be clearly better than a square one
+        if best is None or r[1] < best[1] * (1.0 if k < len(square) else 0.98):
+            best = r
     return best
 
 
@@ -206,7 +251,7 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
         "volume_mm3": ms._tri_volume(co, tris), "area_mm2": total, "skin_mm2": float(area[~base].sum()),
         "base_mm2": float(area[base].sum()), "lift_pct": round(100 * lift / total, 2),
     }
-    back = _flat_back(co, cen, nrm, area)
+    back = _flat_back(co, cen, nrm, area, lim("relief_flat", 0.6))
     if back is not None:
         share, ratio, n, depth, wid, length = back
         on = (nrm @ n > 0.98) & (np.abs(cen @ n - float((co @ n).max())) < 0.02 * depth + 0.2)

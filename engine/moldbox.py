@@ -92,7 +92,7 @@ def quick(latex, L):
     base = (nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2)
     lift = 100 * ms._overhang_score(cen[~base], nrm[~base], area[~base], np.array([0.0, 0.0, 1.0]), -1e9, math.sin(math.radians(2.0))) / float(area.sum())
     m = {"lift_pct": lift, "stretch": 1.0 if lift < 1.0 else float(seam.suggest(latex)["ratio"]), "gaps_cm2": None}
-    b = measure._flat_back(co, cen, nrm, area)
+    b = measure._flat_back(co, cen, nrm, area, L["relief_flat"])
     if b is not None:
         m["back"] = {"flat": min(1.0, b[0]), "depth_ratio": float(b[1]), "way": [float(x) for x in b[2]], "depth": b[3]}
     return m
@@ -308,7 +308,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     m = measured or quick(latex, L)
     if measured and measured.get("back"):
         co_, tr_ = ms._world_tris(latex)
-        b = measure._flat_back(co_, *ms._tri_data(co_, tr_))
+        b = measure._flat_back(co_, *ms._tri_data(co_, tr_), flat=L["relief_flat"])
         m = dict(m, back=dict(m["back"], way=[float(x) for x in b[2]]))
     fit, start = suits(m, L, spouts)
     kind = spec["kind"] if spec["kind"] != "auto" else start
