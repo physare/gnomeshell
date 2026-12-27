@@ -67,7 +67,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.32.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.33.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2588,8 +2588,10 @@ def _limits_file():
 
 
 def _advisor_data():
+    """The facts and limits in use, with the products picked for the open scan."""
     own = _read_json(_limits_file(), {})
-    return advisor.load_data(own if isinstance(own, dict) else {})
+    kept = (_read_json(os.path.join(STATE["folder"], "advice.json"), {}) if STATE.get("folder") else None) or {}
+    return advisor.with_products(advisor.load_data(own if isinstance(own, dict) else {}), kept.get("picks"))
 
 
 def advisor_options():
@@ -2747,7 +2749,7 @@ def job_advise(inputs=None, peek=False, insert=None):
     c = _cast_of(latex)
     out = advisor.advise(dict(m, cast_mm3=c["cast_mm3"], fill_mm3=c["fill_mm3"]), inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
-        _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "given": moldlog.snapshot(out, data)})
+        _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "picks": out["picks"], "given": moldlog.snapshot(out, data)})
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data),
                     round(ins.silicone_ml(ins.spec_from(insert)) / 1000, 2) if insert else None)
     try:
@@ -2953,6 +2955,7 @@ def job_sheet(v):
             ctx["box"]["pours"] = _box_mix(ctx["box"]["pours_mm3"], mat, waste)
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
+    data = advisor.with_products(data, advice["picks"])
     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
                picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
                pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None, pieces_mother=v.get("pieces_mother"))

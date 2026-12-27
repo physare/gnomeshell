@@ -83,7 +83,8 @@ class Ranking(unittest.TestCase):
         self.assertEqual(best(model("figure"))["id"], "latex")
         self.assertEqual(best(model("bust"))["id"], "latex")
         self.assertEqual(best(model("bust"))["mothers"][0]["id"], "fiberglass")
-        self.assertEqual(best(model("intricate"))["id"], "silicone_pour")
+        self.assertEqual(best(model("intricate"), casting="resin")["id"], "silicone_pour")
+        self.assertEqual(best(model("intricate"))["id"], "urethane_pour")  # in concrete, which wears silicone, with a softer urethane for its thin parts
         self.assertEqual(best(model("dome"))["seam"]["id"], "glove")
 
     def test_size(self):
@@ -150,6 +151,47 @@ class Ranking(unittest.TestCase):
         self.assertIn("cannot", r["plaster_piece"]["support"]["text"])
 
 
+class Products(unittest.TestCase):
+    """Which product of a material: softer for undercuts and thin parts, firmer for wear."""
+
+    def pick(self, m, key, **inputs):
+        x = ranks(m, **inputs)[key]
+        self.assertEqual(x["product"], x["products"][0]["id"])
+        return x["product"]
+
+    def plain(self, **kw):
+        m = model("dome")
+        return dict(m, **kw)
+
+    def test_the_shape_and_the_work_decide_the_hardness(self):
+        m = self.plain()
+        self.assertEqual(self.pick(m, "urethane_brush"), "brushon50")
+        self.assertEqual(self.pick(m, "urethane_brush", casts=100), "brushon60")
+        self.assertEqual(self.pick(self.plain(stretch=2.5), "urethane_brush"), "brushon40")
+        self.assertEqual(self.pick(self.plain(stretch=2.5, thin_pct=20), "urethane_brush"), "brushon35")
+        self.assertEqual(self.pick(self.plain(stretch=2.5, thin_pct=20), "silicone_pour", casting="resin"), "moldstar15")
+        self.assertEqual(self.pick(m, "latex"), "hx974")
+
+    def test_a_choice_is_kept_and_carries_its_own_facts(self):
+        x = ranks(self.plain(), products={"urethane_brush": "brushon35", "latex": "rl451", "silicone_brush": "nonsense", "nothing": "x"})
+        self.assertEqual((x["urethane_brush"]["product"], x["urethane_brush"]["facts"]["hardness_shore_a"]["value"]), ("brushon35", 35))
+        self.assertEqual(x["urethane_brush"]["example"], "Brush-On 35")
+        self.assertEqual(x["silicone_brush"]["product"], x["silicone_brush"]["products"][0]["id"])
+        self.assertEqual(x["latex"]["amount"]["thickness_mm"], 6.4)
+
+    def test_changing_back_leaves_nothing_behind(self):
+        d = advisor.load_data()
+        once = advisor.with_products(d, {"urethane_brush": "brushon35"})
+        back = advisor.with_products(once, {"urethane_brush": "brushon50"})
+        self.assertEqual(back["materials"]["urethane_brush"]["facts"], d["materials"]["urethane_brush"]["facts"])
+
+    def test_every_product_can_be_worked_out(self):
+        for name in ("dome", "bust", "relief"):
+            for k, mat in advisor.load_data()["materials"].items():
+                for p in mat.get("products") or []:
+                    self.assertGreater(ranks(model(name), products={k: p["id"]})[k]["amount"]["kg"], 0, p["id"])
+
+
 class Data(unittest.TestCase):
     def test_facts_have_a_source_and_unknowns_stay_blank(self):
         d = advisor.load_data()
@@ -160,6 +202,12 @@ class Data(unittest.TestCase):
                         self.assertIsNone(f["source"], (k, name))
                     elif name != "coats":
                         self.assertIn(f["source"], d["sources"], (k, name))
+        for k, mat in d["materials"].items():
+            for p in mat.get("products") or []:
+                for name, f in p["facts"].items():
+                    self.assertIn(name, mat["facts"], (p["id"], name))
+                    self.assertEqual(f["value"] is None, f["source"] is None, (p["id"], name))
+                    self.assertTrue(f["source"] is None or f["source"] in d["sources"], (p["id"], name))
         for s in d["sources"].values():
             self.assertEqual(urlparse(s["url"]).scheme, "https")
             self.assertRegex(s["read"], r"^\d{4}-\d\d-\d\d$")
@@ -176,6 +224,6 @@ class Data(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "Ranking", "Data")], exit=False, verbosity=1).result.wasSuccessful()
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "Ranking", "Products", "Data")], exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)

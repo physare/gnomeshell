@@ -2,29 +2,63 @@
  "currency": "USD",
  "prices": {
   "latex": [
-   {"product": "HX-974 White Brushable Mold Making Latex", "size": "Quart, 2 lb", "net_kg": 0.907, "price": 25.53, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27"},
-   {"product": "HX-974 White Brushable Mold Making Latex", "size": "Gallon, 8 lb", "net_kg": 3.629, "price": 62.75, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27"},
-   {"product": "HX-974 White Brushable Mold Making Latex", "size": "5 gal pail, 40 lb", "net_kg": 18.144, "price": 182.09, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27"}
+   {"product": "HX-974 White Brushable Mold Making Latex", "size": "Quart, 2 lb", "net_kg": 0.907, "price": 25.53, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27", "for": "hx974"},
+   {"product": "HX-974 White Brushable Mold Making Latex", "size": "Gallon, 8 lb", "net_kg": 3.629, "price": 62.75, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27", "for": "hx974"},
+   {"product": "HX-974 White Brushable Mold Making Latex", "size": "5 gal pail, 40 lb", "net_kg": 18.144, "price": 182.09, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27", "for": "hx974"},
+   {"product": "NaturForm 60", "size": "5 gal pail", "price": 198.0, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 18.927, "for": "naturform60"}
   ],
   "urethane_brush": [
-   {"product": "Brush-On 50", "size": "Trial, 1.8 lb", "net_kg": 0.816, "price": 24.22, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27"},
-   {"product": "Brush-On 50", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 147.73, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27"},
-   {"product": "Brush-On 50", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 583.78, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27"}
+   {"product": "Brush-On 50", "size": "Trial, 1.8 lb", "net_kg": 0.816, "price": 24.22, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon50"},
+   {"product": "Brush-On 50", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 147.73, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon50"},
+   {"product": "Brush-On 50", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 583.78, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon50"},
+   {"product": "Brush-On 35", "size": "Trial, 1.9 lb", "net_kg": 0.862, "price": 31.0, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon35"},
+   {"product": "Brush-On 35", "size": "1 gal unit, 13.4 lb", "net_kg": 6.078, "price": 142.81, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon35"},
+   {"product": "Brush-On 35", "size": "5 gal unit, 75 lb", "net_kg": 34.019, "price": 615.95, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon35"},
+   {"product": "Brush-On 40", "size": "Trial, 1.8 lb", "net_kg": 0.816, "price": 25.16, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon40"},
+   {"product": "Brush-On 40", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 153.65, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon40"},
+   {"product": "Brush-On 40", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 607.3, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon40"},
+   {"product": "Brush-On 60", "size": "Trial, 1.8 lb", "net_kg": 0.816, "price": 25.16, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon60"},
+   {"product": "Brush-On 60", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 153.65, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon60"},
+   {"product": "Brush-On 60", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 607.02, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27", "for": "brushon60"}
   ],
   "silicone_brush": [
-   {"product": "Rebound 25", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 38.36, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27"},
-   {"product": "Rebound 25", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 247.58, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27"},
-   {"product": "Rebound 25", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 1027.03, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27"}
+   {"product": "Rebound 25", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 38.36, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27", "for": "rebound25"},
+   {"product": "Rebound 25", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 247.58, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27", "for": "rebound25"},
+   {"product": "Rebound 25", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 1027.03, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27", "for": "rebound25"},
+   {"product": "Rebound 40", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 38.22, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27", "for": "rebound40"},
+   {"product": "Rebound 40", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 248.92, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27", "for": "rebound40"},
+   {"product": "Rebound 40", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 1036.24, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27", "for": "rebound40"}
   ],
   "urethane_pour": [
-   {"product": "VytaFlex 40", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 23.83, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27"},
-   {"product": "VytaFlex 40", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 130.37, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27"},
-   {"product": "VytaFlex 40", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 514.01, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27"}
+   {"product": "VytaFlex 40", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 23.83, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex40"},
+   {"product": "VytaFlex 40", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 130.37, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex40"},
+   {"product": "VytaFlex 40", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 514.01, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex40"},
+   {"product": "VytaFlex 10", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 26.16, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex10"},
+   {"product": "VytaFlex 10", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 148.52, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex10"},
+   {"product": "VytaFlex 10", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 590.8, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex10"},
+   {"product": "VytaFlex 20", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 23.83, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex20"},
+   {"product": "VytaFlex 20", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 130.38, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex20"},
+   {"product": "VytaFlex 20", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 513.95, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex20"},
+   {"product": "VytaFlex 30", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 23.81, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex30"},
+   {"product": "VytaFlex 30", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 130.37, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex30"},
+   {"product": "VytaFlex 30", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 514.35, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex30"},
+   {"product": "VytaFlex 50", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 26.01, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex50"},
+   {"product": "VytaFlex 50", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 146.03, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex50"},
+   {"product": "VytaFlex 50", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 581.67, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex50"},
+   {"product": "VytaFlex 60", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 26.0, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex60"},
+   {"product": "VytaFlex 60", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 146.04, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex60"},
+   {"product": "VytaFlex 60", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 581.6, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27", "for": "vytaflex60"}
   ],
   "silicone_pour": [
-   {"product": "Mold Star 30", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 37.31, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27"},
-   {"product": "Mold Star 30", "size": "1 gal unit, 17.6 lb", "net_kg": 7.983, "price": 230.56, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27"},
-   {"product": "Mold Star 30", "size": "5 gal unit, 88 lb", "net_kg": 39.916, "price": 957.14, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27"}
+   {"product": "Mold Star 30", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 37.31, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar30"},
+   {"product": "Mold Star 30", "size": "1 gal unit, 17.6 lb", "net_kg": 7.983, "price": 230.56, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar30"},
+   {"product": "Mold Star 30", "size": "5 gal unit, 88 lb", "net_kg": 39.916, "price": 957.14, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar30"},
+   {"product": "Mold Star 15", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 36.77, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar15"},
+   {"product": "Mold Star 15", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 226.28, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar15"},
+   {"product": "Mold Star 15", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 935.05, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar15"},
+   {"product": "Mold Star 16 FAST", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 36.76, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar16"},
+   {"product": "Mold Star 16 FAST", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 226.36, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar16"},
+   {"product": "Mold Star 16 FAST", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 934.56, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27", "for": "moldstar16"}
   ],
   "plaster_piece": [
    {"product": "USG No. 1 Pottery Plaster", "size": "50 lb bag", "net_kg": 22.68, "price": 52.0, "seller": "Clay King", "url": "https://www.clay-king.com/product/pottery-plaster-no-1-50-lb-bag/", "read": "2026-12-27"}
@@ -54,6 +88,16 @@
    {"product": "SuperSeal", "size": "Pint, 0.8 lb", "net_kg": 0.363, "price": 20.46, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"},
    {"product": "SuperSeal", "size": "Gallon, 7 lb", "net_kg": 3.175, "price": 45.33, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"},
    {"product": "SuperSeal", "size": "5 gal, 30 lb", "net_kg": 13.608, "price": 185.73, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"}
+  ],
+  "fiberglass_resin": [
+   {"product": "816 General Purpose Boatyard Resin", "size": "1 gal", "price": 34.0, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 3.785},
+   {"product": "816 General Purpose Boatyard Resin", "size": "5 gal, hazardous-goods fee included", "price": 172.5, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 18.927}
+  ],
+  "fiberglass_mat": [
+   {"product": "1.5 oz chopped strand mat", "size": "1 yd, 50 in wide", "price": 4.0, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_kg": 0.532}
+  ],
+  "fiberglass_hardener": [
+   {"product": "MEKP hardener, clear", "size": "4 fl oz", "price": 5.3, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 0.118}
   ]
  }
 }

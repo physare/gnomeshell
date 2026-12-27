@@ -12,7 +12,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.32.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.33.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3467,7 +3467,7 @@ const ADV_VERDICT = { suited: ["Suited", ""], possible: ["Possible", " warn"], u
 const ADV_FACTS = {
   density_g_cc: ["Density", "g/cm³"], wet_density_g_cc: ["Density, wet", "g/cm³"], solids_pct: ["Solids", "%"], water_per_100: ["Water per 100 plaster", ""],
   hardness_shore_a: ["Hardness", "Shore A"], elongation_pct: ["Elongation", "%"], tear: ["Tear strength", ""], shrinkage_pct: ["Shrinkage", "%"],
-  thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"],
+  thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"], layer_mm: ["One layer", "mm"], glass_pct: ["Glass by weight", "%"], resin_g_cc: ["Resin density", "g/cm³"],
 };
 const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
 const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Design from the original", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
@@ -3524,14 +3524,42 @@ function readyBody(x) {
       <dt class="strong">Mold ready to use</dt><dd class="strong">${r.text ? maskEsc(r.text) + (r.complete ? "" : ", incomplete") : estNone}</dd></dl>
     <p class="adv-note">Temperature and humidity change it. Working and printing time not included.</p>`;
 }
+// ---- the products of one material, the best match first; the one picked is what the card's amounts are for
+function advProducts(x) {
+  if (!x.products.length) return "";
+  const say = (f, u) => { // a figure borrowed from another product (it has a note) is left to Material facts
+    if (f?.value == null || f.note?.includes("not ")) return null;
+    return [...new Set([].concat(f.value))].map((v) => v.toLocaleString("en-US") + (u === "%" ? "" : u)).join(" to ") + (u === "%" ? "%" : "");
+  };
+  const rows = x.products.map((p) => {
+    const F = p.facts, facts = [say(F.hardness_shore_a, "") && `Shore A ${say(F.hardness_shore_a, "")}`, say(F.elongation_pct, "%") && `Stretches ${say(F.elongation_pct, "%")}`, x.mothers.length && `${say(F.thickness_mm, " mm")} thick`].filter(Boolean);
+    return `<button type="button" class="prod" role="radio" aria-checked="${p.id === x.product}" data-prod="${p.id}" data-for="${x.id}"><span class="prod-name">${maskEsc(p.name)}${p.best && x.id !== "latex" ? '<span class="chip">Best match</span>' : ""}</span>
+      <span class="prod-cost">${p.cost.rubber ? `${usd(p.cost.buy)}${p.cost.complete ? "" : ", incomplete"}` : '<span class="faint">No price</span>'}</span>
+      <span class="prod-facts">${facts.join(" · ")}</span><span class="prod-use">${maskEsc(p.use)}</span></button>`;
+  }).join("");
+  const now = x.products.find((p) => p.id === x.product);
+  return advGroup(x.id + ":products", `<span>Product<span class="est-facts"><span>${maskEsc(now.name)}</span></span></span>`, `
+    <ul class="adv-list">${x.product_why.map((r) => `<li><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("")}</ul>
+    <div class="prods" role="radiogroup" aria-label="${maskEsc(x.name)}: product">${rows}</div>
+    <p class="adv-note">Prices are for one whole mold, in whole containers.</p>`);
+}
+function advProduct(key, id) { // a product picked: the best match again is no choice of its own
+  const x = ADV.r.methods.find((m) => m.id === key);
+  if (id === x.product) return;
+  ADV.picks = { ...ADV.picks }; delete ADV.picks[key];
+  if (!x.products.find((p) => p.id === id).best) ADV.picks[key] = id;
+  ADV.open.add(key);
+  advAsk().then(() => $(`#advOut [data-for="${key}"][data-prod="${id}"]`)?.focus({ preventScroll: true }));
+}
 function advCard(x) {
   const a = x.amount, reasons = x.reasons.map((r, i) => `<li class="${r.points <= -100 ? "stop" : r.good ? "good" : "less"}"><span>${advReason(x, r, i)}${r.source ? ` ${advSource(r.source)}` : ""}</span>${advPlace(x.id + "|" + i)}</li>`).join("");
   const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.${m.id === "plaster" ? " Glass fiber: amount unknown." : ""}</p></div>`).join("");
-  const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
+  const kv = [...(x.products.length ? [] : [["Example", maskEsc(x.example)]]), [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
   const body = `<button type="button" class="btn adv-look" data-pieces="${x.id}">${svgI(EYE)}Preview the pieces</button><div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
     ${ADV.sel?.key === x.id + "|seam" ? advPlace(x.id + "|seam") : ""}
     ${advSimilar(x.id)}
+    ${advProducts(x)}
     <ul class="adv-list">${reasons}</ul>
     <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
     ${advGroup(x.id + ":cost", "<span>Estimated cost</span>", costBody(x))}
@@ -3569,13 +3597,13 @@ function advRender() {
     ${advGroup("unknown", "<span>Not judged from the model</span>", `<ul class="adv-list">${r.unknown.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ul>`)}`;
 }
 function advReset() {
-  ADV.r = null; ADV.sel = null; ADV.seq++; ADV.open.clear(); advRender();
+  ADV.r = null; ADV.sel = null; ADV.picks = {}; ADV.seq++; ADV.open.clear(); advRender();
   if (curTab() === "mold") setTimeout(() => { advOpen(); resOpen(); }, 0);
 }
 function advShow(r) {
   const top = ADV.r?.methods[0].id, picked = ADV.sel;
-  ADV.r = r; ADV.sel = null; ADV.again = null;
-  if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); }
+  ADV.r = r; ADV.sel = null; ADV.again = null; ADV.picks = r.inputs.products || {};
+  if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); ADV.open.add(r.methods[0].id + ":products"); }
   $("#advCasting").value = r.inputs.casting; if (CAST) { CAST.casting = r.inputs.casting; showCast(); }
   $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
   advRender(); if (picked) refresh({ keepHandle: true });
@@ -3786,7 +3814,7 @@ async function sheetOpen(method) {
   }, true);
   if (!ok) win.close();
 }
-const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value });
+const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value, products: ADV.picks || {} });
 function advLimits() {
   const f = (u) => (advUS() ? { kg: 2.20462, l: 0.264172 }[u] || 1 : 1), un = (u) => (advUS() ? { kg: "lb", l: "gal" }[u] || u : { l: "L" }[u] || u);
   $("#advLimitList").innerHTML = ADV.opt.limits.map((l) => `<label for="lim_${l.id}">${maskEsc(l.label)}${l.unit ? ` (${un(l.unit)})` : ""}<input id="lim_${l.id}${l.unit === "mm" && !l.id.endsWith("_mm") ? "_mm" : ""}" data-lim="${l.id}" data-f="${f(l.unit)}" type="number" step="any" value="${+(l.value * f(l.unit)).toFixed(3)}"></label>`).join("");
@@ -3827,7 +3855,15 @@ $("#advGo").onclick = advAsk;
   if (ADV.r) advAsk();
 }));
 $("#advOut").addEventListener("toggle", (e) => { const k = e.target.dataset?.adv; if (k) ADV.open[e.target.open ? "add" : "delete"](k); }, true);
+$("#advOut").addEventListener("keydown", (e) => { // the arrow keys move along the products, Enter or Space picks one
+  const at = e.target.closest("[data-prod]"), way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (!at || !way) return;
+  e.preventDefault(); e.stopPropagation();
+  const all = [...at.parentElement.children]; all[(all.indexOf(at) + way + all.length) % all.length].focus();
+});
 $("#advOut").addEventListener("click", (e) => {
+  const prod = e.target.closest("[data-prod]");
+  if (prod) { advProduct(prod.dataset.for, prod.dataset.prod); return; }
   const use = e.target.closest("[data-resuse]")?.dataset.resuse, row = e.target.closest("[data-res]")?.dataset.res;
   if (use) { resNew(ADV.r.methods.find((m) => m.id === use)); return; }
   if (row) { resEdit(row); return; }

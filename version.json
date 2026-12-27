@@ -1,4 +1,4 @@
 {
-  "version": "0.32.0",
-  "notes": "- Finished cast, on the Scan and Mold tabs: what the piece weighs once it is out of the mold, in concrete, plaster, resin or wax. Only what is cast counts.\n- Corrected: a scan of a finished skin counted its rubber as part of the cast, so weights came out too high. The skin's thickness is now taken off, and pour spouts and vents too.\n- Plaster casts are weighed dry. The build sheet lists the wet plaster to pour."
+  "version": "0.33.0",
+  "notes": "- Choose the product: each mold material on the Mold tab lists the products to pick from, 20 in all, with hardness, stretch, thickness and what the whole mold comes to in each. For urethane and silicone, the best match for the shape, the casting material and the number of casts comes first, with the reasons.\n- The amounts, cost, time and build sheet follow the product you pick, and the choice is kept with the scan.\n- Fiberglass mother molds have a price: mat and resin for 4 layers, which you can change under Limits. Totals for big pieces are complete now.\n- Changed advice: a softer urethane is now considered for pieces with thin parts, so some small, intricate concrete pieces go to poured urethane instead of silicone."
 }

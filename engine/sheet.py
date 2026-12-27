@@ -241,7 +241,11 @@ class _Sheet:
                 add("Bungee cord", None, f"{_n(s['channels'], 'channel')}, {s['hole_d_mm']:g} mm" if s.get("channels") else f"{s['notches']} cord notch{'' if s['notches'] == 1 else 'es'}")
         elif mo:
             w, rm = mo["weight_kg"], self.mark((mo["facts"].get("density_g_cc") or {}).get("source"))
-            if mo["id"] == "paste":  # a plastic: what is mixed is what is left
+            if mo["id"] == "fiberglass":
+                mat, resin, l = estimate.laminate(mo, self.m, 1 + self.data["limits"]["waste_pct"]["value"] / 100)  # noqa: E741
+                add("Fiberglass mat", "1.5 oz chopped strand mat", _kg(mat), f"{self.data['limits']['fiberglass_layers']['value']:g} layers. {waste}.", rm)
+                add("Fiberglass resin", "Polyester resin and MEKP hardener", both(l, resin), f"{waste}. Hardener as the resin's label says.", rm)
+            elif mo["id"] == "paste":  # a plastic: what is mixed is what is left
                 add("Mother mold", mo["example"], _kg(w * (1 + self.data["limits"]["waste_pct"]["value"] / 100)), f"{waste}.", rm)
             else:
                 add("Mother mold", mo["example"], None, f"The finished shell weighs about {_kg(w)}." if w else None)

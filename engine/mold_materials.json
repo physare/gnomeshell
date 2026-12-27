@@ -1,6 +1,6 @@
 {
  "about": "Facts carry the source they were read from. An empty value was not found and shows as unknown. 'limits' and 'points' are our own judgment, not manufacturer data: change them as real molds teach otherwise. Limits can also be changed in the app, on the Mold tab.",
- "checked": "2026-12-26",
+ "checked": "2026-12-27",
  "sources": {
   "hx974": {
    "maker": "Smooth-On (Holden's)",
@@ -204,6 +204,48 @@
    "url": "https://cdn.shopify.com/s/files/1/0022/1052/9338/files/Gypsum_Cements_Properties_Comparison.pdf",
    "read": "2026-12-27",
    "how": "data sheet"
+  },
+  "rl461": {
+   "maker": "Silpak (Polytek)",
+   "title": "RL-461 brush-on latex, technical bulletin",
+   "url": "https://silpak.com/content/pdf/Silpak_RL-461_Brush-OnMoldingLatex_TDB.pdf",
+   "read": "2026-12-27",
+   "how": "data sheet"
+  },
+  "naturform": {
+   "maker": "Polytek",
+   "title": "NaturForm 60 and 74 latex, technical bulletin",
+   "url": "https://cdn.shopify.com/s/files/1/1335/1211/files/Polytek_TB_NaturForm_5-5-2021.pdf",
+   "read": "2026-12-27",
+   "how": "data sheet"
+  },
+  "pt_hard": {
+   "maker": "Polytek",
+   "title": "Mold rubber hardness",
+   "url": "https://polytek.com/tutorial/mold-making-mold-rubber-hardness",
+   "read": "2026-12-27",
+   "how": "web page"
+  },
+  "tap": {
+   "maker": "TAP Plastics",
+   "title": "Fiberglass laminate guide",
+   "url": "https://www.tapplastics.com/uploads/pdf/Laminate%20Guide.pdf",
+   "read": "2026-12-27",
+   "how": "guide"
+  },
+  "tapiso": {
+   "maker": "TAP Plastics",
+   "title": "Isophthalic polyester resin, technical data",
+   "url": "https://www.tapplastics.com/image/pdf/Tech_Data-_Isophthalic_Resin.pdf",
+   "read": "2026-12-27",
+   "how": "data sheet"
+  },
+  "usc_mat": {
+   "maker": "U.S. Composites",
+   "title": "Chopped strand mat",
+   "url": "https://uscomposites.com/mat.html",
+   "read": "2026-12-27",
+   "how": "web page"
   }
  },
  "materials": {
@@ -351,6 +393,232 @@
      "text": "Most originals need no sealer or release agent under latex. Test a spot first.",
      "source": "hx974"
     }
+   ],
+   "products": [
+    {
+     "id": "hx974",
+     "name": "HX-974",
+     "use": "Thin coats and the lightest skin.",
+     "facts": {}
+    },
+    {
+     "id": "naturform60",
+     "name": "NaturForm 60",
+     "use": "A thicker skin than HX-974, for a mold that is used often.",
+     "plan_mm": 6.4,
+     "facts": {
+      "density_g_cc": {
+       "value": 0.977,
+       "source": "naturform"
+      },
+      "solids_pct": {
+       "value": [
+        58,
+        62
+       ],
+       "source": "naturform"
+      },
+      "elongation_pct": {
+       "value": null,
+       "source": null
+      },
+      "tear": {
+       "value": null,
+       "source": null
+      },
+      "shrinkage_pct": {
+       "value": null,
+       "source": null
+      },
+      "thickness_mm": {
+       "value": [
+        6.4,
+        12.7
+       ],
+       "source": "naturform"
+      },
+      "coats": {
+       "value": [
+        15,
+        20
+       ],
+       "source": "naturform"
+      },
+      "recoat": {
+       "value": null,
+       "source": null
+      },
+      "cure": {
+       "value": "3 to 7 days",
+       "source": "naturform"
+      }
+     }
+    },
+    {
+     "id": "naturform74",
+     "name": "NaturForm 74",
+     "use": "More solids, so each coat adds more. No final cure step.",
+     "plan_mm": 6.4,
+     "facts": {
+      "density_g_cc": {
+       "value": 0.971,
+       "source": "naturform"
+      },
+      "solids_pct": {
+       "value": [
+        70,
+        74
+       ],
+       "source": "naturform"
+      },
+      "elongation_pct": {
+       "value": null,
+       "source": null
+      },
+      "tear": {
+       "value": null,
+       "source": null
+      },
+      "shrinkage_pct": {
+       "value": null,
+       "source": null
+      },
+      "thickness_mm": {
+       "value": [
+        6.4,
+        12.7
+       ],
+       "source": "naturform"
+      },
+      "coats": {
+       "value": [
+        15,
+        20
+       ],
+       "source": "naturform"
+      },
+      "recoat": {
+       "value": null,
+       "source": null
+      },
+      "cure": {
+       "value": null,
+       "source": null
+      }
+     }
+    },
+    {
+     "id": "rl451",
+     "name": "RL-451-80",
+     "use": "High solids and a published tear strength of 450 to 500 pli.",
+     "plan_mm": 6.4,
+     "facts": {
+      "density_g_cc": {
+       "value": 0.959,
+       "source": "rl451"
+      },
+      "solids_pct": {
+       "value": [
+        70,
+        74
+       ],
+       "source": "rl451"
+      },
+      "elongation_pct": {
+       "value": [
+        700,
+        800
+       ],
+       "source": "rl451"
+      },
+      "tear": {
+       "value": "450 to 500 pli (ASTM D624)",
+       "source": "rl451"
+      },
+      "shrinkage_pct": {
+       "value": null,
+       "source": null
+      },
+      "thickness_mm": {
+       "value": [
+        6.4,
+        12.7
+       ],
+       "source": "rl451"
+      },
+      "coats": {
+       "value": [
+        15,
+        20
+       ],
+       "source": "rl451"
+      },
+      "recoat": {
+       "value": null,
+       "source": null
+      },
+      "cure": {
+       "value": "3 to 7 days",
+       "source": "rl451"
+      }
+     }
+    },
+    {
+     "id": "rl461",
+     "name": "RL-461",
+     "use": "The most stretch published here, with a thinner skin than RL-451-80.",
+     "plan_mm": 3.2,
+     "facts": {
+      "density_g_cc": {
+       "value": [
+        0.977,
+        1.0
+       ],
+       "source": "rl461"
+      },
+      "solids_pct": {
+       "value": [
+        57,
+        62
+       ],
+       "source": "rl461"
+      },
+      "elongation_pct": {
+       "value": 900,
+       "source": "rl461"
+      },
+      "tear": {
+       "value": "280 pli",
+       "source": "rl461"
+      },
+      "shrinkage_pct": {
+       "value": null,
+       "source": null
+      },
+      "thickness_mm": {
+       "value": [
+        3.2,
+        6.4
+       ],
+       "source": "rl461"
+      },
+      "coats": {
+       "value": [
+        8,
+        20
+       ],
+       "source": "rl461"
+      },
+      "recoat": {
+       "value": "4 to 16 hours",
+       "source": "rl461"
+      },
+      "cure": {
+       "value": "1 to 2 weeks",
+       "source": "rl461"
+      }
+     }
+    }
    ]
   },
   "urethane_brush": {
@@ -492,6 +760,87 @@
      "text": "Brush the next coat while the last is still tacky, or the layers can separate.",
      "source": "brushtb"
     }
+   ],
+   "products": [
+    {
+     "id": "brushon50",
+     "name": "Brush-On 50",
+     "use": "Resists abrasion: made for concrete and hard plaster where little stretch is needed.",
+     "facts": {}
+    },
+    {
+     "id": "brushon35",
+     "name": "Brush-On 35",
+     "use": "The softest, for deep undercuts. Turns inside out as a glove.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 35,
+       "source": "brushtb"
+      },
+      "density_g_cc": {
+       "value": 1.29,
+       "source": "brushtb"
+      },
+      "elongation_pct": {
+       "value": 1000,
+       "source": "brushtb"
+      },
+      "tear": {
+       "value": "57 pli (Die C)",
+       "source": "brushtb"
+      },
+      "mix_ratio": {
+       "value": "1A:1B by volume, 100A:67B by weight",
+       "source": "brushtb"
+      }
+     }
+    },
+    {
+     "id": "brushon40",
+     "name": "Brush-On 40",
+     "use": "Soft enough to turn inside out as a glove, and firmer than 35.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 40,
+       "source": "brushtb"
+      },
+      "density_g_cc": {
+       "value": 1.17,
+       "source": "brushtb"
+      },
+      "elongation_pct": {
+       "value": 1000,
+       "source": "brushtb"
+      },
+      "tear": {
+       "value": "60 pli (Die C)",
+       "source": "brushtb"
+      }
+     }
+    },
+    {
+     "id": "brushon60",
+     "name": "Brush-On 60",
+     "use": "The firmest, for concrete and hard plaster where little stretch is needed.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 60,
+       "source": "brushtb"
+      },
+      "density_g_cc": {
+       "value": 1.18,
+       "source": "brushtb"
+      },
+      "elongation_pct": {
+       "value": 400,
+       "source": "brushtb"
+      },
+      "tear": {
+       "value": "80 pli (Die C)",
+       "source": "brushtb"
+      }
+     }
+    }
    ]
   },
   "silicone_brush": {
@@ -622,6 +971,37 @@
     {
      "text": "Silicone does not stick to most originals, so little preparation or release agent is needed.",
      "source": "reboundtb"
+    }
+   ],
+   "products": [
+    {
+     "id": "rebound25",
+     "name": "Rebound 25",
+     "use": "Soft, for deep undercuts.",
+     "facts": {}
+    },
+    {
+     "id": "rebound40",
+     "name": "Rebound 40",
+     "use": "Firmer, for shapes with few undercuts.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 40,
+       "source": "reboundtb"
+      },
+      "density_g_cc": {
+       "value": 1.14,
+       "source": "reboundtb"
+      },
+      "elongation_pct": {
+       "value": 324,
+       "source": "reboundtb"
+      },
+      "tear": {
+       "value": "106 pli (Die B)",
+       "source": "reboundtb"
+      }
+     }
     }
    ]
   },
@@ -757,6 +1137,141 @@
      "text": "Fix the original down and seal the mold box, or the rubber runs under it.",
      "source": null
     }
+   ],
+   "products": [
+    {
+     "id": "vytaflex40",
+     "name": "VytaFlex 40",
+     "use": "General production.",
+     "facts": {}
+    },
+    {
+     "id": "vytaflex10",
+     "name": "VytaFlex 10",
+     "use": "Very soft: stretches far, and tears and sags most easily.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 10,
+       "source": "vytatb"
+      },
+      "density_g_cc": {
+       "value": 1.0,
+       "source": "vytatb"
+      },
+      "elongation_pct": {
+       "value": 1000,
+       "source": "vytatb"
+      },
+      "tear": {
+       "value": "38 pli (Die C)",
+       "source": "vytatb"
+      },
+      "cure": {
+       "value": "24 hours",
+       "source": "vytatb"
+      }
+     }
+    },
+    {
+     "id": "vytaflex20",
+     "name": "VytaFlex 20",
+     "use": "Soft, for undercuts and thin parts.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 20,
+       "source": "vytatb"
+      },
+      "density_g_cc": {
+       "value": 1.0,
+       "source": "vytatb"
+      },
+      "elongation_pct": {
+       "value": 1000,
+       "source": "vytatb"
+      },
+      "tear": {
+       "value": "60 pli (Die C)",
+       "source": "vytatb"
+      }
+     }
+    },
+    {
+     "id": "vytaflex30",
+     "name": "VytaFlex 30",
+     "use": "Soft enough for undercuts, with twice the tear strength of 10.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 30,
+       "source": "vytatb"
+      },
+      "density_g_cc": {
+       "value": 1.02,
+       "source": "vytatb"
+      },
+      "elongation_pct": {
+       "value": 1000,
+       "source": "vytatb"
+      },
+      "tear": {
+       "value": "78 pli (Die C)",
+       "source": "vytatb"
+      }
+     }
+    },
+    {
+     "id": "vytaflex50",
+     "name": "VytaFlex 50",
+     "use": "Firm, for concrete with few undercuts. An hour to pour.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 50,
+       "source": "vytatb"
+      },
+      "density_g_cc": {
+       "value": 1.04,
+       "source": "vytatb"
+      },
+      "elongation_pct": {
+       "value": 400,
+       "source": "vytatb"
+      },
+      "tear": {
+       "value": "102 pli (Die C)",
+       "source": "vytatb"
+      },
+      "pot_life": {
+       "value": "60 minutes",
+       "source": "vytatb"
+      }
+     }
+    },
+    {
+     "id": "vytaflex60",
+     "name": "VytaFlex 60",
+     "use": "The firmest and hardest to tear, for flat, simple shapes.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 60,
+       "source": "vytatb"
+      },
+      "density_g_cc": {
+       "value": 1.04,
+       "source": "vytatb"
+      },
+      "elongation_pct": {
+       "value": 480,
+       "source": "vytatb"
+      },
+      "tear": {
+       "value": "136 pli (Die C)",
+       "source": "vytatb"
+      },
+      "pot_life": {
+       "value": "60 minutes",
+       "source": "vytatb"
+      }
+     }
+    }
    ]
   },
   "silicone_pour": {
@@ -884,6 +1399,84 @@
     {
      "text": "For concrete, use platinum silicone. Polytek advises against tin-cure silicone there.",
      "source": "pt_tin"
+    }
+   ],
+   "products": [
+    {
+     "id": "moldstar30",
+     "name": "Mold Star 30",
+     "use": "Firmer, for general production.",
+     "facts": {}
+    },
+    {
+     "id": "moldstar15",
+     "name": "Mold Star 15",
+     "use": "Soft, for undercuts and thin parts. 50 minutes to pour.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 15,
+       "source": "startb"
+      },
+      "density_g_cc": {
+       "value": 1.18,
+       "source": "startb"
+      },
+      "elongation_pct": {
+       "value": 440,
+       "source": "startb"
+      },
+      "tear": {
+       "value": "88 pli (Die B)",
+       "source": "startb"
+      },
+      "pot_life": {
+       "value": "50 minutes",
+       "source": "startb"
+      },
+      "cure": {
+       "value": "4 hours",
+       "source": "startb"
+      },
+      "mix_ratio": {
+       "value": "1A:1B by volume or weight",
+       "source": "startb"
+      }
+     }
+    },
+    {
+     "id": "moldstar16",
+     "name": "Mold Star 16 FAST",
+     "use": "Cures in 30 minutes, but leaves only 6 to mix and pour.",
+     "facts": {
+      "hardness_shore_a": {
+       "value": 16,
+       "source": "startb"
+      },
+      "density_g_cc": {
+       "value": 1.18,
+       "source": "startb"
+      },
+      "elongation_pct": {
+       "value": 440,
+       "source": "startb"
+      },
+      "tear": {
+       "value": "88 pli (Die B)",
+       "source": "startb"
+      },
+      "pot_life": {
+       "value": "6 minutes",
+       "source": "startb"
+      },
+      "cure": {
+       "value": "30 minutes",
+       "source": "startb"
+      },
+      "mix_ratio": {
+       "value": "1A:1B by volume or weight",
+       "source": "startb"
+      }
+     }
     }
    ]
   },
@@ -1102,11 +1695,32 @@
   },
   "fiberglass": {
    "name": "Fiberglass",
-   "example": null,
+   "example": "1.5 oz mat and polyester resin",
    "facts": {
     "density_g_cc": {
-     "value": null,
-     "source": null
+     "value": 1.44,
+     "source": "tap",
+     "note": "worked out from 9 oz of mat per square foot at 1/4 inch and 30% glass"
+    },
+    "layer_mm": {
+     "value": 1.04,
+     "source": "tap",
+     "note": "one layer of 1.5 oz mat"
+    },
+    "glass_pct": {
+     "value": [
+      30,
+      36
+     ],
+     "source": "tap"
+    },
+    "resin_g_cc": {
+     "value": [
+      1.1,
+      1.2
+     ],
+     "source": "tapiso",
+     "note": "liquid resin"
     },
     "thickness_mm": {
      "value": null,
@@ -1493,6 +2107,14 @@
    "max": 100,
    "basis": "judgment"
   },
+  "fiberglass_layers": {
+   "value": 4,
+   "unit": "",
+   "label": "Fiberglass shell: layers of 1.5 oz mat",
+   "min": 1,
+   "max": 20,
+   "basis": "judgment"
+  },
   "waste_pct": {
    "value": 15,
    "unit": "%",
@@ -1649,5 +2271,18 @@
   "many_urethane": 8,
   "many_silicone_concrete": -10,
   "many_latex": -3
+ },
+ "hardness": {
+  "about": "Our own judgment, from the direction Smooth-On (pourbrush) and Polytek (pt_hard) give: softer for undercuts and thin parts, firmer for abrasive casts, long runs and big molds. Shore A aimed for, and what moves it.",
+  "start": {
+   "urethane": 40,
+   "silicone": 30
+  },
+  "abrasive": 10,
+  "undercut": -10,
+  "thin": -10,
+  "many": 10,
+  "large": 5,
+  "short_pot_l": 1.0
  }
 }

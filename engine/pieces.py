@@ -254,6 +254,10 @@ def _hand_thickness(key, data):
     if key == "plaster":
         t = float(data["limits"]["plaster_shell_mm"]["value"])
         return t, f"{why} No thickness is published for it. Drawn {t:g} mm thick, the wall set under Limits."
+    if key == "fiberglass":
+        n, F = float(data["limits"]["fiberglass_layers"]["value"]), data["mothers"][key]["facts"]
+        t = n * float(F["layer_mm"]["value"])
+        return t, f"{why} Drawn {t:.1f} mm thick, for the {n:g} layers of mat set under Limits."
     return NEUTRAL_MM, f"{why} No thickness is known for {name}, so it is drawn {NEUTRAL_MM:g} mm thick. That is not advice."
 
 

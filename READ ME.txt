@@ -303,6 +303,13 @@ USE
          original sinks 1 mm into the base, so casts are 1 mm shorter; set
          that to 0 to keep the full height. No box has been printed and poured
          yet: try a small one first, and test the joints with water.
+       - Product (Mold tab, on every rubber method): which latex, or how firm
+         a urethane or silicone. Undercuts and thin parts call for a softer
+         one; concrete, long runs and big pieces for a firmer one. How much
+         each counts is our judgment, in the direction the makers give. The
+         best match comes first; press another to use it. The price beside
+         each is for the whole mold. Latex makers publish no hardness, so
+         latex isn't ranked: it starts on HX-974.
        - Estimated cost and time (Mold tab, on every method): what the mold
          takes in materials, and how long until it's ready to use. "Used" is
          the share of each container that goes in; "to buy" is whole

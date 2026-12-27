@@ -152,9 +152,35 @@ class Cost(unittest.TestCase):
         self.assertEqual(c["lines"][1]["missing"], "price")
         c = made(prices={})["latex"]["estimate"]["cost"]
         self.assertEqual((c["used"], c["buy"], c["per_cast"], c["complete"]), (None, None, None, False))
-        x = made(shape(1000))["latex"]  # no thickness or density for fiberglass: a price alone doesn't help
+        x = made(shape(1000), prices={k: v for k, v in ALL.items() if k != "fiberglass_resin"})["latex"]
         self.assertEqual(x["mothers"][0]["id"], "fiberglass")
-        self.assertEqual((x["estimate"]["cost"]["lines"][1]["missing"], x["estimate"]["cost"]["complete"]), ("amount", False))
+        self.assertEqual((x["estimate"]["cost"]["lines"][2]["missing"], x["estimate"]["cost"]["complete"]), ("price", False))
+
+    def test_a_fiberglass_shell_is_mat_and_resin(self):
+        m = shape(1000)
+        x = made(m)["latex"]
+        c, F = x["estimate"]["cost"], DATA["mothers"]["fiberglass"]["facts"]
+        mat, resin = c["lines"][1:3]
+        self.assertEqual((mat["key"], resin["key"], c["complete"]), ("fiberglass_mat", "fiberglass_resin", True))
+        kg = m["skin_mm2"] * DATA["limits"]["fiberglass_layers"]["value"] * F["layer_mm"]["value"] / 1e6 * F["density_g_cc"]["value"] * 1.15
+        self.assertAlmostEqual(mat["kg"] + resin["kg"], kg, places=6)
+        self.assertTrue(0.3 <= mat["kg"] / kg <= 0.36)
+        self.assertIn("fiberglass_hardener", [r["key"] for r in c["extras"]])
+
+    def test_each_product_has_its_own_price(self):
+        real, got = E.load_prices(), advisor.advise(shape(), None, DATA)
+        for x in E.add_to(got, DATA, real, S)["methods"]:
+            for p in x["products"]:
+                again = advisor.advise(shape(), {"products": {x["id"]: p["id"]}}, DATA)
+                y = next(q for q in E.add_to(again, DATA, real, S)["methods"] if q["id"] == x["id"])
+                self.assertEqual((y["product"], y["estimate"]["cost"]["buy"]), (p["id"], p["cost"]["buy"]))
+                bought = [c["product"] for b in y["estimate"]["cost"]["buys"] if b["key"] == x["id"] for c in b["containers"]]
+                self.assertEqual(bool(bought), p["cost"]["rubber"])
+                self.assertTrue(all(r.get("for") == p["id"] for r in real[x["id"]] if r["product"] in bought))
+
+    def test_a_price_of_ones_own_stands_for_every_product(self):
+        x = made(prices=E.load_prices({"latex": {"product": "Mine", "amount": 5, "unit": "gal", "price": 90}}))["latex"]
+        self.assertTrue(all(p["cost"]["rubber"] for p in x["products"]))
         c = made(shape(closed=False))["urethane_pour"]["estimate"]["cost"]  # a mesh with holes has no volume to go by
         self.assertFalse(c["complete"])
 
