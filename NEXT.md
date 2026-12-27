@@ -58,7 +58,9 @@ Done in 0.37.2: collapsed totals that leave out release agent and sealer say so.
 
 Done in 0.38.0: overhang also counts surface hidden behind another part along the pull, in the advisor, the marks on the model, the Cuts tab, Slice automatically and two-piece skins (`Hidden` and `Catching` in `engine/mold_shell.py`, and their twin `web/hidden.js`: change both). The advisor and the Cuts tab now pick each piece's pull the same way, so the same pieces give the same percentage. A relief's thin parts are those of its figure, never the slab behind it. This raised `VERSION` to 2, so scans are measured afresh and recorded results offer to be measured again.
 
-Done in 0.39.0: mother molds laid up by hand (`engine/handlaid.py`): real pieces over the skin with flanges, keys and bolt holes, printed shims split for the printer, a check of every piece along its pull, a panel on the Mold tab, and the same geometry and counts in the preview, the saved shims and the build sheet. A mother mold with a piece that catches is never called ready, and its shims are not saved. The estimated cost does not count the shims yet.
+Done in 0.39.0: mother molds laid up by hand (`engine/handlaid.py`): real pieces over the skin with flanges, keys and bolt holes, printed shims split for the printer, a check of every piece along its pull, a panel on the Mold tab, and the same geometry and counts in the preview, the saved shims and the build sheet. A mother mold with a piece that catches is never called ready, and its shims are not saved.
+
+Done in 0.39.1: the estimated cost of a mother mold laid up by hand goes by its own shell, flanges included, and counts the printed shims, once they were shown or saved (`hand` in `_printed_now`, `engine/server.py`). Before that it is the model's surface times the thickness, as it was.
 
 In order:
 
