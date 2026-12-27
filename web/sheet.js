@@ -1,6 +1,6 @@
 // The build sheet's page. The engine puts the sheet in window.SHEET; this lays
 // it out, in the units GnomeShell shows.
-import { LEN, convText, kgText, lText } from "./units.js";
+import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const D = window.SHEET, Q = new URLSearchParams(location.search);
@@ -9,8 +9,8 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const txt = (t) => esc(convText(t, U)).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? kgText : lText)(+v, U === "in").replace(" ", "\u00a0"));
 const star = (r) => (r.mark ? "*" : "");
 const NONE = '<span class="none">Not published<i></i></span>';
-const val = (r) => (r.v == null ? NONE : txt(r.v) + star(r));
-const rows = (list, cls) => `<dl class="${cls}">${list.map((r) => `<div><dt>${txt(r.k)}</dt><dd>${val(r)}</dd></div>`).join("")}</dl>`;
+const val = (r) => (r.v == null ? NONE : r.dims ? sizeText(r.dims, U) : txt(r.v) + star(r));
+const rows = (list, cls) => `<dl class="${cls}">${list.map((r) => `<div><dt>${txt(r.k)}</dt><dd>${val(r)}${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</dd></div>`).join("")}</dl>`;
 const when = (t, opt) => { const d = t ? new Date(t) : new Date(); return isNaN(d) ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", ...opt }); };
 const sq = '<span class="sq"></span>';
 

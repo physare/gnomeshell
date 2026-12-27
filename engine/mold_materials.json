@@ -190,6 +190,13 @@
    "url": "https://www.quikrete.com/athome/castconcreteborders.pdf",
    "read": "2026-12-26",
    "how": "guide"
+  },
+  "bodydouble": {
+   "maker": "Smooth-On",
+   "title": "Body Double, technical bulletin",
+   "url": "https://www.smooth-on.com/tb/files/BODY_DOUBLE.pdf",
+   "read": "2026-12-26",
+   "how": "data sheet"
   }
  },
  "materials": {
@@ -394,6 +401,15 @@
     "mix_ratio": {
      "value": "1A:1B by volume, 100A:125B by weight",
      "source": "brushtb"
+    },
+    "mold_life": {
+     "value": {
+      "concrete": [
+       250,
+       1000
+      ]
+     },
+     "source": "pt_life"
     }
    },
    "casting": {
@@ -526,6 +542,15 @@
     "mix_ratio": {
      "value": "1A:1B by volume or weight",
      "source": "reboundtb"
+    },
+    "mold_life": {
+     "value": {
+      "resin": [
+       50,
+       300
+      ]
+     },
+     "source": "pt_life"
     }
    },
    "casting": {
@@ -641,6 +666,15 @@
     "mix_ratio": {
      "value": "1A:1B by volume or weight",
      "source": "vytatb"
+    },
+    "mold_life": {
+     "value": {
+      "concrete": [
+       250,
+       1000
+      ]
+     },
+     "source": "pt_life"
     }
    },
    "casting": {
@@ -766,6 +800,15 @@
     "mix_ratio": {
      "value": "1A:1B by volume, 100A:96B by weight",
      "source": "startb"
+    },
+    "mold_life": {
+     "value": {
+      "resin": [
+       50,
+       300
+      ]
+     },
+     "source": "pt_life"
     }
    },
    "casting": {
@@ -883,8 +926,9 @@
      "source": null
     },
     "cure": {
-     "value": "sets in 14 to 24 minutes, then dry to a constant weight",
-     "source": "usg1"
+     "value": "dry to a constant weight (the maker gives no time)",
+     "source": "usg1",
+     "set": "14 to 24 minutes"
     }
    },
    "casting": {
@@ -981,6 +1025,11 @@
      "value": "3 to 4 layers",
      "source": "accucast",
      "note": "no maker's figure in mm"
+    },
+    "cure": {
+     "value": "15 minutes",
+     "source": "bodydouble",
+     "note": "Gypsona bandages, to dry"
     }
    },
    "risks": [
@@ -1496,6 +1545,54 @@
    "label": "Mold box: brace walls deeper than",
    "min": 50,
    "max": 2000,
+   "basis": "judgment"
+  },
+  "flange_key_mm": {
+   "value": 4,
+   "unit": "mm",
+   "label": "Two-piece skin: key height, least",
+   "min": 2,
+   "max": 12,
+   "basis": "judgment"
+  },
+  "flange_key_gap_mm": {
+   "value": 60,
+   "unit": "mm",
+   "label": "Two-piece skin: between keys, least",
+   "min": 15,
+   "max": 500,
+   "basis": "judgment"
+  },
+  "flange_squeeze_mm": {
+   "value": 0.3,
+   "unit": "mm",
+   "label": "Two-piece skin: each rubber edge squeezed by",
+   "min": 0,
+   "max": 3,
+   "basis": "judgment"
+  },
+  "flange_relief_mm": {
+   "value": 1.5,
+   "unit": "mm",
+   "label": "Two-piece skin: extra room where the edge leaves the skin",
+   "min": 0,
+   "max": 10,
+   "basis": "judgment"
+  },
+  "flange_fill_mm": {
+   "value": 3,
+   "unit": "mm",
+   "label": "Two-piece skin: largest gap to fill with clay",
+   "min": 0,
+   "max": 15,
+   "basis": "judgment"
+  },
+  "flange_fit_mm": {
+   "value": 0.25,
+   "unit": "mm",
+   "label": "Two-piece skin: room in the feet and clips",
+   "min": 0.05,
+   "max": 1,
    "basis": "judgment"
   }
  },

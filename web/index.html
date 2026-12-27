@@ -65,8 +65,10 @@
       <label for="tPieces"><input id="tPieces" type="checkbox" checked> Piece colors</label>
       <label for="tPour"><input id="tPour" type="checkbox" checked> Pour collar</label>
       <label for="tSlices"><input id="tSlices" type="checkbox" checked> Test slices<kbd>T</kbd></label>
+      <label for="tTwo" id="tTwoRow" hidden><input id="tTwo" type="checkbox" checked> Two-piece skin</label>
       <label for="tBox" id="tBoxRow" hidden><input id="tBox" type="checkbox" checked> Mold box</label>
       <label for="tSeam"><input id="tSeam" type="checkbox" checked> Seam cards</label>
+      <label for="tMarks" id="tMarksRow" hidden><input id="tMarks" type="checkbox" checked> Mold findings</label>
       <label for="tMaskArea"><input id="tMaskArea" type="checkbox" checked> Paint mask area</label>
       <label for="tMask"><input id="tMask" type="checkbox" checked> Built paint mask</label>
       </div>
@@ -74,6 +76,7 @@
     <div class="tgrp" id="doneTools" hidden>
       <button type="button" data-show="shell" class="on">Shell</button>
       <button type="button" data-show="latex">With latex</button>
+      <button type="button" data-show="flange" hidden>Flange</button>
       <button type="button" data-show="slices">Test slices</button>
       <button type="button" data-show="plates">Plates</button>
     </div>
@@ -124,6 +127,7 @@
         <div class="leg-row" id="legSlice" hidden><i class="sw" style="background:var(--plan)"></i><span>Where the test slices are cut</span><span class="leg-n mono" id="legSliceN"></span></div>
       </div>
       <div class="labels" id="labels"></div>
+      <div class="labels" id="markLabels"></div>
       <div class="toolbar tr ins-bar" id="insViewBar" hidden>
         <span><span class="strong">Insert view</span> <span class="muted">· pull the dots to size it · Esc to go back</span></span>
         <button type="button" class="btn sm" id="insViewBack">Back to the cuts</button>
@@ -217,7 +221,7 @@
         <div class="scroll">
           <div class="scan-warn clean-warn" id="cleanWarn" role="status" hidden>
             <p>This scan still has the floor it was scanned on, and maybe other things that were round it. Clean up keeps just the latex mold, closed flat underneath. If it misses a bench or table, use Keep box to pick the part to keep.</p>
-            <div class="inline"><button type="button" class="btn sm" data-prep="cleanup">Clean up scan</button><button type="button" class="btn sm" data-keepbox>Keep box</button></div>
+            <div class="inline"><button type="button" class="btn sm" data-prep="cleanup">Clean up scan</button><button type="button" class="btn sm" data-keepbox>Keep box</button><button type="button" class="btn sm" id="cleanWarnOff" title="This scan doesn't need cleaning up: hide this tip for it. Clean up scan and Keep box stay in the Scan tab.">Dismiss</button></div>
           </div>
           <div class="keep-box" id="keepBox" role="region" aria-label="Keep box" hidden>
             <p><b>Keep box.</b> Drag the green dots so the box holds just the latex mold. Bring the bottom up to just above the bench or table it sits on. Drag a ring in the middle to turn or tilt the box, say to match a sloping bench (Shift: 15&deg; steps); a tilted bottom ends up level. What's outside the box shows in red and is cut away; the cut is closed flat. Shift+drag turns the view. Esc cancels.</p>
@@ -232,8 +236,12 @@
             <p id="scanWarnText"></p>
             <button type="button" class="btn sm" id="scanWarnFix" data-prep="repair">Repair mesh</button>
           </div>
+          <div class="model-size">
+            <span id="modelSize"></span>
+            <div class="pills" role="group" aria-label="Show sizes in"><button type="button" data-units="mm">mm</button><button type="button" data-units="cm">cm</button><button type="button" data-units="in">inches</button></div>
+          </div>
           <details class="group pnl" id="prepBox" data-in="scan" data-pnl="size" open>
-            <summary><span>Size</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Or drag a gold corner of the box round the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span><span class="sum-meta mono" id="sizeSum"></span></summary>
+            <summary><span>Size</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Or drag a gold corner of the box round the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span></summary>
             <div class="group-body">
               <div class="small faint" id="sizeLoaded"></div>
               <div class="fields size3">
@@ -371,7 +379,7 @@
             </div>
           </details>
           <details class="group pnl" data-in="scan" data-pnl="seam">
-            <summary><span>Seam card</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A thin card that stands straight out from the model, its inner edge shaped to sit against it, from the bottom up. Latex over it to get a flap that opens to pull the skin off. Click Place by clicking, then click the model where the card's top should be; it shows in purple. Click again to add another card. Suggest a spot checks whether the skin needs one and puts it up the plainest side.">?</span></summary>
+            <summary><span>Seam card</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A thin card that stands straight out from the model, its inner edge shaped to sit against it, from the bottom up. Latex over it to get a flap that opens to pull the skin off. Click Place by clicking, then click the model where the card's top should be; it shows in purple. Click again to add another card. Suggest a spot checks whether the skin needs one and puts it up the plainest side. Lean tips a card over to follow an arm or a leg, up to level; Turn swings it round the line where it meets the model.">?</span></summary>
             <div class="group-body">
               <div class="fields">
                 <label for="seam_w_mm" title="How far the card stands out past the furthest part of the model">Sticks out (mm)<input id="seam_w_mm" data-set type="number" step="1" min="5" max="300"></label>
@@ -448,7 +456,7 @@
           </details>
 
           <div class="mold-pane" data-in="mold">
-            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. The rules are guidance: test on something small first.">?</span></div>
+            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. A reason with an eye can be pressed to show the place on the model. Seams and cuts shown there are suggestions. The rules are guidance: test on something small first.">?</span></div>
             <div class="fields">
               <label for="advCasting">Casting material<select id="advCasting"></select></label>
               <label for="advCasts">Casts planned<input id="advCasts" type="number" step="1" min="1" max="10000" value="10"></label>
@@ -456,6 +464,41 @@
             </div>
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
+            <details class="group" id="twoPanel">
+              <summary><span>Two-piece skin</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A brushed skin in two halves. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Keys on the flange make the halves line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
+              <div class="group-body">
+                <div class="row-label">Skin</div>
+                <div class="pills" role="group" aria-label="Skin" id="twoOn"><button type="button" data-v="0">One piece</button><button type="button" data-v="1">Two halves</button></div>
+                <div id="twoBody" class="box-out" hidden>
+                  <div id="twoModel" class="box-out" hidden>
+                    <ul class="adv-list"><li class="stop"><span>The flange is made against the original, and this model is set as a finished skin.</span></li></ul>
+                    <button type="button" class="btn slice-go" id="twoOrig">Set the model to original</button>
+                  </div>
+                  <div class="row-label">Parting cut</div>
+                  <div class="pills" role="group" aria-label="Parting cut" id="twoCut"></div>
+                  <button type="button" class="btn" id="twoSuggest">Suggest a parting cut</button>
+                  <div class="fields">
+                    <label for="flange_w_mm">Flange width (mm)<input id="flange_w_mm" data-set type="number" step="0.5" min="15" max="120"></label>
+                    <label for="flange_t_mm">Flange thickness (mm)<input id="flange_t_mm" data-set type="number" step="0.1" min="2" max="10"></label>
+                    <label for="flange_gap_mm">Gap to model (mm)<input id="flange_gap_mm" data-set type="number" step="0.05" min="0" max="3"></label>
+                  </div>
+                  <ul class="adv-list" id="twoWhy" role="status"></ul>
+                  <button type="button" class="btn slice-go" id="twoShow">Show the flange</button>
+                  <div id="twoOut" class="box-out" hidden>
+                    <div class="row-label">Show</div>
+                    <div class="pills" role="group" aria-label="Show" id="twoStage"><button type="button" data-v="1">Flange</button><button type="button" data-v="2">First half</button><button type="button" data-v="3">Both halves</button></div>
+                    <label class="slider" for="twoApart">Pull apart<input id="twoApart" type="range" min="0" max="150" step="1" value="0"><span class="mono" id="twoApartV">0 mm</span></label>
+                    <dl class="kv" id="twoKv"></dl>
+                    <ul class="adv-list" id="twoNotes"></ul>
+                    <details class="group" id="twoOrder"><summary><span>Order of work</span></summary><div class="group-body"><ol class="adv-list steps-list" id="twoSteps"></ol></div></details>
+                    <div class="btn-grid">
+                      <button type="button" class="btn primary" id="twoSave">Save flange files</button>
+                      <button type="button" class="btn" id="twoSend">Send flange to printers</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
             <details class="group" id="boxPanel">
               <summary><span>Mold box</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="A printed box to pour rubber in, round the original as loaded (a planned skin isn't used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
               <div class="group-body">
@@ -494,6 +537,13 @@
             <div class="small muted" id="resCount" role="status"></div>
             <div class="res-list" id="resList"></div>
             <button type="button" class="btn sm" id="resMore" hidden>Show more</button>
+            <details class="group" id="priceBox">
+              <summary><span>Prices</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="What the cost estimates use, in US dollars. A built-in price shows its seller and the day it was read. Your own price replaces it for that material, is kept for every scan and stays through updates. Reset goes back to the built-in one.">?</span></summary>
+              <div class="group-body">
+                <div id="priceList" class="box-out"></div>
+                <button type="button" class="btn sm" id="priceReset" disabled>Reset all prices</button>
+              </div>
+            </details>
             <details class="group" id="advLimits">
               <summary><span>Limits</span><span class="help" tabindex="0" role="img" aria-label="Help" data-tip="These numbers are our judgment, not manufacturer data. Change them as your own molds show better. They are kept for every scan.">?</span></summary>
               <div class="group-body">
@@ -632,7 +682,7 @@
           <h2 class="settings-head" data-in="settings">Settings</h2>
           <div class="units-row" data-in="settings">
             <span>Show sizes in</span>
-            <div class="seg" role="group" aria-label="Units shown">
+            <div class="pills" role="group" aria-label="Units shown">
               <button type="button" data-units="mm">mm</button>
               <button type="button" data-units="cm">cm</button>
               <button type="button" data-units="in">inches</button>

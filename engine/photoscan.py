@@ -91,6 +91,9 @@ class Scans:
         self.cancel = threading.Event()
         self.proc = None
         self.worker = None
+        self.held = False     # an update is restarting GnomeShell: take nothing new from the phone
+        self.sending = 0      # phone requests being written now
+        self.sent_at = 0.0    # when the last one finished
         self.settings = self._load_settings()
 
     # ---- settings: the pairing code and the detail level
@@ -222,6 +225,10 @@ class Scans:
 
     def busy(self):
         return self.current is not None or bool(self.queue)
+
+    def receiving(self):
+        """A phone is sending photos, or did a moment ago (the next one is likely on its way)."""
+        return self.sending > 0 or time.time() - self.sent_at < 30
 
     def shutdown(self):
         self.cancel.set()
@@ -1127,6 +1134,13 @@ def make_phone_handler(scans, app_version):
             if not self._paired():
                 self._body(MAX_PHOTO)
                 return self._send(403, {"error": "Wrong code. Type the code shown in GnomeShell under Phone scans."})
+            with scans.lock:
+                held = scans.held
+                if not held:
+                    scans.sending += 1
+            if held:
+                self._body(MAX_PHOTO)
+                return self._send(503, {"error": "GnomeShell is restarting to update. Try again in a moment."})
             try:
                 if how == "POST" and p == "/phone/scans":
                     d = json.loads(self._body(10000) or b"{}")
@@ -1151,6 +1165,10 @@ def make_phone_handler(scans, app_version):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(500, {"error": str(e)})
+            finally:
+                with scans.lock:
+                    scans.sending -= 1
+                    scans.sent_at = time.time()
     return PhoneHandler
 
 

@@ -407,6 +407,12 @@ def _loft_volume(s, by, inset, h):
     return h / 6 * (area(ring(s, by, 0)) + 4 * area(ring(s, by, inset / 2)) + area(ring(s, by, inset)))
 
 
+def displaced_mm3(s):
+    """What the insert takes up inside the cast, mm³: no concrete goes there."""
+    L = layout(s, (0, 0, 0, 200, 200, 200))
+    return _loft_volume(s, 0, L["out_in"], s["h"])
+
+
 def silicone_ml(s):
     L = layout(s, (0, 0, 0, 200, 200, 200))
     outer = _loft_volume(s, 0, L["out_in"], s["h"])
@@ -574,12 +580,14 @@ def cup_matrix(s, box):
 
 # ------------------------------------------------------------ checks
 
-def clearances(s, box, R, latex_obj, skin_mm=0.0):
+def clearances(s, box, R, latex_obj, skin_mm=0.0, outer_obj=None):
     """Thinnest concrete between the insert and the latex (mm, negative if the
     insert pokes through), the same with the holder turned back to unlock,
     and the least plastic around each twist-lock slot. skin_mm: how far the
     shell's surface sits from latex_obj, when that is the original; the
-    concrete stops at the original, the plastic at the skin round it."""
+    concrete stops at the original, the plastic at the skin round it.
+    outer_obj: the outside of the skin itself, when it has more on it than that
+    (the edges of a two-piece skin)."""
     from mathutils.bvhtree import BVHTree
     import mold_shell as ms
     co, tris = ms._world_tris(latex_obj)
@@ -623,6 +631,10 @@ def clearances(s, box, R, latex_obj, skin_mm=0.0):
     locked = thinnest(0.0)
     turning = min((thinnest(-L["theta"] * f) for f in (0.5, 1.0)), key=lambda b: b[0])
     lock_room = []
+    if outer_obj is not None:
+        co2, tris2 = ms._world_tris(outer_obj)
+        cz2 = co2[tris2][:, :, 2].max(1)
+        bvh, skin_mm = BVHTree.FromPolygons(co2.tolist(), tris2[cz2 > z0w + 0.5].tolist()), 0.0
     for px, py in L["pegs"]:
         q = R @ Vector((px, py, L["z0"] + (L["pocket_lo"] - L["z0"] + L["pocket_hi"] - L["z0"]) / 2))
         hit = bvh.find_nearest(q)
