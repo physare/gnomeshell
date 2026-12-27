@@ -132,7 +132,8 @@ public class MainActivity extends Activity {
                             + "You can still take scans now and send them later.";
                 } else if (!h.optBoolean("paired")) {
                     line = "Found " + h.optString("name", "your PC");
-                    sub = "Enter the 6-digit code from GnomeShell's Phone scans panel (on the Load scan screen).";
+                    sub = h.optBoolean("locked") ? "Too many wrong codes. Wait 10 minutes, or press New code in GnomeShell under Phone scans."
+                            : "Enter the 6-digit code from GnomeShell's Phone scans panel (on the Load scan screen).";
                     needCode = true;
                 } else {
                     line = "Connected to " + h.optString("name", "your PC");

@@ -8,6 +8,7 @@ with Blender. Only your own computer can reach it.
 """
 
 import base64
+import functools
 import io
 import json
 import math
@@ -66,7 +67,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.31.2"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.31.3"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -249,11 +250,9 @@ def check_settings(s):
 
 def load_settings():
     s = dict(DEFAULT_SETTINGS)
-    try:
-        with open(SETTINGS_FILE, encoding="utf-8") as f:
-            s.update({k: v for k, v in json.load(f).items() if k in DEFAULT_SETTINGS})
-    except (OSError, ValueError):
-        pass
+    own = _read_json(SETTINGS_FILE, {})
+    if isinstance(own, dict):
+        s.update({k: v for k, v in own.items() if k in DEFAULT_SETTINGS})
     for k in LIMITS:  # a value saved by an older version that it shouldn't have taken
         if bad_setting(k, s.get(k)):
             s[k] = DEFAULT_SETTINGS[k]
@@ -277,14 +276,23 @@ def load_settings():
 
 def save_settings(s):
     os.makedirs(OUT_ROOT, exist_ok=True)
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump({k: s[k] for k in DEFAULT_SETTINGS if k in s}, f, indent=2)
+    _write_json(SETTINGS_FILE, {k: s[k] for k in DEFAULT_SETTINGS if k in s})
 
 
-def safe_name(name):
-    base = os.path.splitext(os.path.basename(name or "scan"))[0]
-    keep = "".join(c if c.isalnum() or c in " -_()." else "_" for c in base).strip(" .")
-    return keep or "scan"
+# Folder names Windows keeps for itself, and the one in Mold Shells that isn't a scan
+TAKEN_NAMES = {"con", "prn", "aux", "nul", "phone scans"} | {f"{x}{k}" for x in ("com", "lpt") for k in range(1, 10)}
+
+
+def folder_name(name):
+    """A scan's name as its folder has it. Any dot in it stays ("gnome v1.5"):
+    this is for a name GnomeShell already gave, safe_name for a file's."""
+    keep = "".join(c if c.isalnum() or c in " -_()." else "_" for c in str(name or "")).strip(" .")
+    return (keep + " scan" if keep.split(".")[0].strip().lower() in TAKEN_NAMES else keep) or "scan"
+
+
+def safe_name(filename):
+    """The name of the scan in a file: the file's own, without its extension."""
+    return folder_name(os.path.splitext(os.path.basename(filename or "scan"))[0])
 
 
 def progress(msg):
@@ -300,11 +308,34 @@ def _read_json(path, default=None):
         return default
 
 
+FILES_LOCK = threading.RLock()  # held while one of the person's files is read, changed and written back
+
+
 def _write_json(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, path)
+    """Written whole beside the file, which it then replaces, so it's never left half written."""
+    tmp = f"{path}.{threading.get_ident()}.tmp"  # requests run side by side: each has its own
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        for left in range(9, -1, -1):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows won't replace a file another request is reading just now
+                if not left:
+                    raise
+                time.sleep(0.05)
+    finally:
+        _drop_file(tmp)
+
+
+def _one_at_a_time(fn):
+    """Two requests at once can't both read a file and then write over each other's change."""
+    @functools.wraps(fn)
+    def locked(*a, **k):
+        with FILES_LOCK:
+            return fn(*a, **k)
+    return locked
 
 
 def recent():
@@ -335,11 +366,12 @@ TABS_FILE = os.path.join(OUT_ROOT, "tabs.json")
 
 def tabs_load():
     t = _read_json(TABS_FILE, {}) or {}
-    names = [n for n in (t.get("tabs") or []) if isinstance(n, str) and os.path.isfile(os.path.join(OUT_ROOT, safe_name(n), "scan.stl"))]
+    names = [n for n in (t.get("tabs") or []) if isinstance(n, str) and os.path.isfile(os.path.join(OUT_ROOT, folder_name(n), "scan.stl"))]
     active = t.get("active") if t.get("active") in names else (names[0] if names else None)
     return {"tabs": names, "active": active}
 
 
+@_one_at_a_time
 def tabs_save(data):
     names = []
     for n in data.get("tabs") or []:
@@ -441,6 +473,17 @@ def job_load(stl_bytes, filename, resave=True, prepared=False):
         raise
 
 
+MASK_FILES = " - paint mask"  # the paint mask's STL and 3MF: "<name> - paint mask.stl"
+
+
+def _shell_file(f):
+    """Whether a file in a scan's folder is one the shell's build makes, and so
+    replaces. The scan and what the other tools saved there are not."""
+    low = f.lower()
+    return low.endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not low.endswith((" - model.stl", MASK_FILES + ".stl", MASK_FILES + ".3mf")) \
+        and " - part " not in f and " - seam card" not in f and FLANGE_FILES not in f and not f.startswith(BOX_FILES)
+
+
 SKIN_FILE = "skin.json"  # what the loaded model is, and the skin planned for an original
 
 
@@ -469,10 +512,10 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     os.makedirs(folder, exist_ok=True)
     src = os.path.join(folder, "scan.stl")
     prep_stl = os.path.join(folder, "prepared.stl")
+    another = False
     if resave:
         with open(src, "rb") if os.path.isfile(src) else io.BytesIO() as f:
-            if f.read() != stl_bytes:  # another file by the same name may be the skin this time: ask again
-                _drop_file(os.path.join(folder, SKIN_FILE))
+            another = f.read() != stl_bytes
         if os.path.isfile(src):
             shutil.copyfile(src, src + ".last")  # the last good scan, in case this one won't open
         with open(src, "wb") as f:
@@ -483,6 +526,8 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
         latex = bpy.context.selected_objects[0] if bpy.context.selected_objects else None
         if latex is None or latex.type != "MESH" or not len(latex.data.polygons):
             raise RuntimeError("empty")
+        if min(latex.dimensions) <= 0:
+            raise RuntimeError("flat")
     except Exception:
         if new_folder:
             shutil.rmtree(folder, ignore_errors=True)
@@ -492,6 +537,8 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
                            "Save the scan as an STL again from your scan software and load that.")
     if os.path.isfile(src + ".last"):
         os.remove(src + ".last")
+    if another:  # another file by the same name may be the skin this time: ask again
+        _drop_file(os.path.join(folder, SKIN_FILE))
     if not use_prep and os.path.isfile(prep_stl):
         os.remove(prep_stl)  # starting over from the scan itself
     latex.name = "LATEX"
@@ -592,6 +639,11 @@ def _m4(R=None, t=None):
 def _xf(M, co):
     """4x4 M applied to points co (n x 3)."""
     return np.asarray(co, float) @ M[:3, :3].T + M[:3, 3]
+
+
+def part_letters(k):
+    """A to Z, then AA, AB and on: the letter of a piece's k-th part."""
+    return (part_letters(k // 26 - 1) if k > 25 else "") + chr(65 + k % 26)
 
 
 def part_label(name):
@@ -1112,7 +1164,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             if sp.fits((fx, fy, float(np.ptp(co[:, 2]))), vol)[0]:
                 continue
             progress(f"Splitting {o.name.replace('SHELL_', 'piece ')} to fit your printer")
-            cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]))
+            cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]), peg_out=float(settings["peg_len_mm"]))
             if not cuts:
                 continue
             ms.mend_closed(o)  # a flaw in the piece would carry into every part
@@ -1126,7 +1178,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             base = o.name
             ms._remove(o)
             for k, q in enumerate(parts):
-                q.name = q.data.name = f"{base}{chr(65 + k)}"
+                q.name = q.data.name = base + part_letters(k)
                 for kk, vv in props.items():
                     q[kk] = vv
             split_pieces.append({"piece": base, "parts": len(parts), "pegs": rep.get("pegs", 0), "nudged_mm": rep.get("nudged_mm", 0)})
@@ -1140,7 +1192,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     folder = STATE["folder"]
     holder = insert_info = None
     for f in os.listdir(folder):
-        if f.lower().endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not f.endswith(" - model.stl") and " - part " not in f and " - seam card" not in f and FLANGE_FILES not in f and not f.startswith(BOX_FILES):
+        if _shell_file(f):
             os.remove(os.path.join(folder, f))
     paths = ms.export_pieces(folder, units="MM", latex_obj=None, bed_mm=settings["bed_mm"])
     extras, seam_files = [], []
@@ -1263,7 +1315,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         dims = [round(float(x), 1) for x in allco.max(0) - allco.min(0)]
     files = sorted(
         ({"name": f, "size": os.path.getsize(os.path.join(folder, f))}
-         for f in os.listdir(folder) if f.lower().endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not f.endswith(" - model.stl") and " - part " not in f and " - seam card" not in f and FLANGE_FILES not in f and not f.startswith(BOX_FILES)),
+         for f in os.listdir(folder) if _shell_file(f)),
         key=lambda f: (not (f["name"].startswith("test_slices") or "_TEST" in f["name"]), f["name"]))
     if not insert_info:
         files = [f for f in files if not f["name"].startswith(("holder", "insert_cup"))]
@@ -1442,13 +1494,13 @@ def job_box_build(spec, settings):
 
 
 def job_load_recent(name):
-    folder = os.path.join(OUT_ROOT, safe_name(name))
+    folder = os.path.join(OUT_ROOT, folder_name(name))
     src = os.path.join(folder, "scan.stl")
     if not os.path.isfile(src):
         raise RuntimeError("That scan's file is gone from its folder.")
     with open(src, "rb") as f:
         data = f.read()
-    info = job_load(data, safe_name(name) + ".stl", resave=False, prepared=True)
+    info = job_load(data, folder_name(name) + ".stl", resave=False, prepared=True)
     info["last_build"] = last_build(folder)
     return info
 
@@ -1884,11 +1936,11 @@ def _outer(latex):
     original with the planned skin on it, made once and kept until the model or
     the skin changes."""
     d = _skin_mm(latex)
-    if not d:
-        return latex, _spouts(latex)
     M = latex.matrix_world
     f = M.median_scale  # a test slice at a second size grows the model without touching its mesh
     sps = [dict(x, top=list(M @ Vector(x["top"])), d=float(x["d"]) * f) for x in _spouts(latex)]
+    if not d:
+        return latex, sps
     co, tris = ms._world_tris(latex)
     key = f"{zlib.crc32(co.tobytes())}|{zlib.crc32(np.asarray(tris).tobytes())}|{d}|{json.dumps(sps)}"
     had = bpy.data.objects.get(skin.NAME)
@@ -2148,11 +2200,35 @@ def _scan_push(snap):
 
 
 def job_prep(op, value=None):
-    import bmesh
     if op in ("undo", "redo"):
         return _scan_hist(op)
     latex = _latex()
     snap = _scan_snap(latex)
+    try:
+        return _prep(op, value, latex, snap)
+    except Exception:
+        if op not in ("skin", "reset"):  # those two put things back themselves
+            _prep_undo(latex, snap)
+        raise
+
+
+def _prep_undo(latex, snap):
+    """A change that failed half way is taken back whole, so the engine never
+    works on a model the screen doesn't show."""
+    try:
+        latex.modifiers.clear()
+        co, tris = _scan_put(latex, snap)
+        path = os.path.join(STATE["folder"], "prepared.stl")
+        if os.path.isfile(path):
+            ms._write_stl(path, co, tris)
+        if STATE.get("scan_undo") and STATE["scan_undo"][-1] is snap:
+            STATE["scan_undo"].pop()
+    except Exception:
+        traceback.print_exc()  # what went wrong first is what the person needs to hear
+
+
+def _prep(op, value, latex, snap):
+    import bmesh
     STATE["moved"] = Matrix.Identity(4)
     if op == "skin":  # what the model is: the mesh itself stays as it is
         _set_skin(latex, skin.check(value))
@@ -2191,6 +2267,9 @@ def job_prep(op, value=None):
     elif op == "trim_base":
         mm_ = float(value)
         co, _ = ms._world_tris(latex)
+        tall = float(np.ptp(co[:, 2]))
+        if not 0 < mm_ < tall:
+            raise RuntimeError(f"The model is {tall:.1f} mm tall, so trim more than 0 and less than that.")
         zc = float(co[:, 2].min()) + mm_
         bm = bmesh.new()
         bm.from_mesh(latex.data)
@@ -2308,6 +2387,8 @@ def job_prep(op, value=None):
         return info
     else:
         raise RuntimeError(f"Unknown tool: {op}")
+    if not len(latex.data.polygons):
+        raise RuntimeError("Nothing would be left of the model, so it stays as it was.")
     _settle(latex)
     # keep the prepared scan, so it opens this way next time
     co, tris = ms._world_tris(latex)
@@ -2324,6 +2405,7 @@ def job_prep(op, value=None):
     return info
 
 
+@_one_at_a_time
 def layouts_op(data):
     """The cut layouts for the open scan: the one you're working on ("auto",
     brought back when you open the scan again) and any you saved by name."""
@@ -2422,7 +2504,7 @@ def _mask_saved(latex):
 
 def job_mask_save(nv, field, name=None, splits=""):
     """Keep the chosen area with the scan, so it comes back next time."""
-    folder = os.path.join(OUT_ROOT, safe_name(name)) if name else STATE["folder"]
+    folder = os.path.join(OUT_ROOT, folder_name(name)) if name else STATE["folder"]
     if not folder or not os.path.isdir(folder):
         return {}
     with open(os.path.join(folder, "paint_mask.json"), "w", encoding="utf-8") as f:
@@ -2469,7 +2551,7 @@ def job_paint_mask(nv, field_b64, settings, splits_b64=""):
                                   lip_t_mm=float(settings.get("mask_lip_t_mm", 1.6)))
     job_mask_save(nv, field_b64, splits=splits_b64)
     progress("Saving the paint mask")
-    folder, name = STATE["folder"], STATE["name"] + " - paint mask"
+    folder, name = STATE["folder"], STATE["name"] + MASK_FILES
     M = paint_mask.print_pose(V, F, info.get("layer_corners"))
     P = V @ M[:3, :3].T + M[:3, 3]
     ms._write_stl(os.path.join(folder, name + ".stl"), P, F)
@@ -2480,7 +2562,7 @@ def job_paint_mask(nv, field_b64, settings, splits_b64=""):
     dims = P.max(0) - P.min(0)
     info.update(files=[{"name": name + ".3mf", "size": os.path.getsize(os.path.join(folder, name + ".3mf"))},
                        {"name": name + ".stl", "size": os.path.getsize(os.path.join(folder, name + ".stl"))}],
-                print_mm=[round(float(x), 1) for x in dims], fits_plate=bool(max(dims[:2]) <= float(settings["bed_mm"])),
+                print_mm=[round(float(x), 1) for x in dims], fits_plate=sp.fits([float(x) for x in dims], _printer(settings))[0],
                 url=f"/api/preview/MASK.stl?rev={STATE['mask_rev']}", seconds=round(time.time() - t0, 1))
     return info
 
@@ -2489,8 +2571,8 @@ def _printer(settings):
     return (float(settings["bed_mm"]), float(settings.get("bed_d_mm") or settings["bed_mm"]), float(settings["bed_h_mm"]))
 
 
-def _parts_report(co, cuts, vol):
-    parts = sp.part_sizes(co, cuts, vol)
+def _parts_report(co, cuts, vol, peg_out=0.0):
+    parts = sp.part_sizes(co, cuts, vol, peg_out)
     for p in parts:
         p["fits"], p["over"] = sp.fits(p["dims"], vol)
     return parts
@@ -2596,6 +2678,7 @@ def advisor_options():
             "limits": [dict(v, id=k) for k, v in d["limits"].items()]}
 
 
+@_one_at_a_time
 def advisor_limits(v):
     """Change limits ({id: number}), or put them all back with {"reset": true}."""
     if v.get("reset"):
@@ -2625,6 +2708,7 @@ def _own_prices():
     return own if isinstance(own, dict) else {}
 
 
+@_one_at_a_time
 def mold_prices(v=None):
     """Every price in use. v: {"set": {"key", "product", "amount", "unit", "price"}},
     {"reset": key} to go back to the built-in price, or {"reset": true} for all of them."""
@@ -3047,14 +3131,15 @@ def job_split_plan(cuts=None, suggest=False):
     latex = _latex()
     settings = load_settings()
     vol = _printer(settings)
-    co, _ = ms._world_tris(latex)
+    co, tris = ms._world_tris(latex)
+    peg_out = float(settings["peg_len_mm"]) if settings.get("pegs_on", True) and settings.get("peg_style") != "dowel" else 0.0
     if suggest:
         progress("Finding cuts that fit your printer")
-        cuts = sp.suggest(latex, vol, float(settings["peg_d_mm"]))
+        cuts = sp.suggest(latex, vol, float(settings["peg_d_mm"]), peg_out=peg_out)
     cuts = cuts or []
     dims = [round(float(x), 1) for x in np.ptp(co, axis=0)]
     fit, over = sp.fits(dims, vol)
-    return {"cuts": cuts, "parts": _parts_report(co, cuts, vol) if cuts else [], "dims": dims, "fits": fit, "over": over,
+    return {"cuts": cuts, "parts": _parts_report(sp.edge_points(co, tris), cuts, vol, peg_out) if cuts else [], "dims": dims, "fits": fit, "over": over,
             "printer": list(vol), "lo": [round(float(x), 1) for x in co.min(0)], "hi": [round(float(x), 1) for x in co.max(0)]}
 
 
@@ -3098,7 +3183,7 @@ def job_split(cuts, open_folder=False, save=True):
                            peg_count=int(settings.get("peg_count", 1)), peg_style=str(settings.get("peg_style", "round")))
     folder = STATE["folder"]
     for f in os.listdir(folder) if save else []:
-        if " - part " in f and f.lower().endswith((".stl", ".3mf")):
+        if f.startswith(STATE["name"] + " - part ") and f.lower().endswith((".stl", ".3mf")):  # "Gnome - part 2" is a name too
             os.remove(os.path.join(folder, f))
     # bottom part first, then up
     parts.sort(key=lambda o: (round(float(ms._world_tris(o)[0][:, 2].min()) / 5), float(ms._world_tris(o)[0][:, 0].min())))
@@ -3283,6 +3368,21 @@ def build_cancel(bid):
         else:  # finished: the window has seen it, forget it
             BUILDS["jobs"].remove(j)
     return {"ok": True}
+
+
+def builds_stop():
+    """The build running now goes with this engine: left on its own, it would write
+    into the scan's folder beside the engine that takes over."""
+    for j in list(BUILDS["jobs"]):
+        proc = j.get("proc")
+        if j["state"] == "running":
+            j["cancel"] = True
+            if proc is not None:
+                try:
+                    proc.kill()
+                    proc.wait(5)
+                except Exception:
+                    traceback.print_exc()
 
 
 def _worker_cmd(job_path):
@@ -3575,7 +3675,7 @@ def pieces_picture(v):
         raise RuntimeError("There's no picture to save.")
     if not STATE.get("folder") or v.get("scan") != STATE["name"]:
         raise RuntimeError("Another scan is open now. Go back to its tab, then save the picture.")
-    base = safe_name(f"{STATE['name']} - {v.get('title') or 'mold pieces'}")
+    base = folder_name(f"{STATE['name']} - {v.get('title') or 'mold pieces'}")
     path, k = os.path.join(STATE["folder"], base + ".png"), 1
     while os.path.exists(path):
         k += 1
@@ -3674,7 +3774,7 @@ def _download_update(info):
         names = {}
         for n in z.namelist():
             parts = n.replace("\\", "/").split("/")[1:]  # drop the "gnomeshell-main/" (or tag) folder
-            if not parts or not parts[-1] or ".." in parts or parts[0] in SKIP_ON_UPDATE:
+            if not parts or not parts[-1] or ".." in parts or ":" in n or parts[0] in SKIP_ON_UPDATE:
                 continue
             names["/".join(parts)] = n
         if "engine/server.py" not in names or "web/index.html" not in names:
@@ -3889,6 +3989,24 @@ class Handler(BaseHTTPRequestHandler):
         return origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
 
     def do_GET(self):
+        try:
+            self._get()
+        except ConnectionError:
+            pass  # the window was closed or reloaded before its answer
+        except Exception as e:
+            traceback.print_exc()
+            self._send(500, {"error": str(e) or e.__class__.__name__})
+
+    def _body(self):
+        """What was sent, or None when it didn't all arrive (the window closed, say)."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        body = self.rfile.read(n) if n > 0 else b""
+        return body if len(body) == n else None
+
+    def _get(self):
         if not self._local_only():
             return self._send(403, {"error": "local only"})
         p = unquote(self.path.split("?")[0])
@@ -3948,7 +4066,7 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/sheet/"):
             return self._send(200, sheet_page(os.path.basename(p)), "text/html; charset=utf-8")
         if p.startswith("/api/scan/"):
-            return self._file(os.path.join(OUT_ROOT, safe_name(p.rsplit("/", 1)[1]), "scan.stl"))
+            return self._file(os.path.join(OUT_ROOT, folder_name(p.rsplit("/", 1)[1]), "scan.stl"))
         rel = "index.html" if p in ("/", "") else p.lstrip("/")
         full = os.path.normpath(os.path.join(WEB, rel))
         if not (full == WEB or full.startswith(WEB + os.sep)):
@@ -3965,8 +4083,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/quit":  # a newer GnomeShell is starting and wants this port
             STATE["quit"] = True
             return self._send(200, {"ok": True})
-        n = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(n) if n else b""
+        body = self._body()
+        if body is None:
+            return self._send(400, {"error": "That didn't all arrive. Try again."})
         if p in ("/api/update_check", "/api/update_install"):
             return self._command(p, body)
         with GATE:  # counted, so an update's restart waits for it; none starts once the restart has
@@ -4100,15 +4219,16 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(dict(DEFAULT_SETTINGS))
                 return self._send(200, load_settings())
             if p == "/api/settings":
-                s = load_settings()
-                s.update({k: data[k] for k in DEFAULT_SETTINGS if k in data})
-                save_settings(check_settings(s))
+                with FILES_LOCK:
+                    s = load_settings()
+                    s.update({k: data[k] for k in DEFAULT_SETTINGS if k in data})
+                    save_settings(check_settings(s))
                 return self._send(200, s)
             if p.startswith("/api/phone/"):
                 return self._send(200, self._phone(p, data))
             if p == "/api/open":
-                folder = os.path.join(OUT_ROOT, safe_name(data["name"])) if data.get("name") else STATE["folder"] or OUT_ROOT  # name: a tab's scan
-                target = os.path.join(folder, os.path.basename(folder) + " - paint mask.3mf") if data.get("what") == "mask" else \
+                folder = os.path.join(OUT_ROOT, folder_name(data["name"])) if data.get("name") else STATE["folder"] or OUT_ROOT  # name: a tab's scan
+                target = os.path.join(folder, os.path.basename(folder) + MASK_FILES + ".3mf") if data.get("what") == "mask" else \
                     os.path.join(folder, "shell.3mf") if data.get("what") == "bambu" else \
                     os.path.join(folder, BOX_FILES + ".3mf") if data.get("what") == "box" else \
                     os.path.join(folder, "test_slices.3mf") if data.get("what") == "slices" else folder
@@ -4234,6 +4354,9 @@ def _ask_to_quit(port):
         return False  # engines before 0.4.1 can't be asked; they quit on their own once their window closes
 
 
+ASLEEP_S = 30.0  # the main loop comes round twice a second; this long without a job means the computer slept
+
+
 def main():
     os.makedirs(OUT_ROOT, exist_ok=True)
     # already running? open another window onto it, but only if it's this same version.
@@ -4268,9 +4391,12 @@ def main():
     url = f"http://127.0.0.1:{port}/"
     print(f"\n  GnomeShell is running at {url}\n  Files are saved in {OUT_ROOT}\n", flush=True)
     window = open_window(url)
-    started = time.time()
+    started = turn = time.time()
     while True:  # Blender work happens here, on the main thread
         now = time.time()
+        if now - max(turn, STATE["job_end"]) > ASLEEP_S:  # the computer was asleep: the window needs a moment to check in again
+            STATE["job_end"] = now
+        turn = now
         if window is not None and window.poll() is not None and now - started < 10:
             window = None  # handed straight to an Edge window that was already open; go by the page's pings
         closed = window is not None and window.poll() is not None
@@ -4292,6 +4418,7 @@ def main():
                 traceback.print_exc()
             print("  Window closed, quitting." if not STATE["quit"] else "  A newer GnomeShell took over, quitting.", flush=True)
             pieces_stop()  # nobody is left to look at it
+            builds_stop()
             shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
             if PHONE is not None:
                 PHONE.close()
@@ -4304,7 +4431,7 @@ def main():
             box["result"] = fn(*args)
         except Exception as e:
             traceback.print_exc()
-            box["error"] = str(e)
+            box["error"] = str(e) or e.__class__.__name__
             STATE["progress"] = ""
         STATE["job_end"] = time.time()
         box["done"].set()

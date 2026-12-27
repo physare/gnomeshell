@@ -1,4 +1,4 @@
 {
-  "version": "0.31.2",
-  "notes": "- The Mold advisor's figures are now checked against the makers' own documents, and many blanks are filled: time between coats, working time, mix ratio, cure and drying times, and which release agent or sealer to use.\n- Time until a mold is ready is now complete for more methods. Where no maker publishes a time, it still says so.\n- How many casts to expect from urethane and silicone molds is included in the cost."
+  "version": "0.31.3",
+  "notes": "- Many faults fixed. A scan with a dot in its name (gnome v1.5) opens again from Recent, building a shell no longer deletes a saved paint mask, and a change that fails leaves the model as it was.\n- Suggested cuts leave room for the pegs, so every part fits the printer with its pegs on.\n- The insert's thinnest concrete is right on tall models.\n- Phone scans: a dropped connection no longer keeps half a photo or holds up updates, and an old code on one phone no longer locks out the others."
 }

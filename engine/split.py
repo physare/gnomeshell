@@ -205,6 +205,25 @@ def _footprint(co, angle_steps=18, vol=None):
     return fit or best
 
 
+def edge_points(co, tris):
+    """The mesh's points and more along its long edges, so what lies between two
+    cuts has a size even where the model has no points of its own (a plain post
+    has them only at its two ends)."""
+    co, tris = np.asarray(co, float), np.asarray(tris)
+    if not len(tris):
+        return co
+    step = max(1.5, float(np.ptp(co, axis=0).max()) / 300.0)
+    e = np.unique(np.sort(np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)
+    n = np.ceil(np.linalg.norm(co[e[:, 0]] - co[e[:, 1]], axis=1) / step).astype(int)
+    e, n = e[n > 1], n[n > 1]
+    if not len(e):
+        return co
+    k = np.repeat(np.arange(len(e)), n - 1)
+    t = (np.arange(len(k)) - np.repeat(np.cumsum(n - 1) - (n - 1), n - 1) + 1) / n[k]
+    a, b = co[e[k, 0]], co[e[k, 1]]
+    return np.vstack([co, a + (b - a) * t[:, None]])
+
+
 def _is_shape(c):
     """A cut drawn on the view (free line, box or ellipse): everything inside
     the outline, straight through the model the way the view looked, is cut out."""
@@ -370,28 +389,44 @@ def _applies(c, pts, levels, cuts):
     return True
 
 
-def part_sizes(co, cuts, vol=None):
-    """Rough size of each part the cuts make (by sorting points into them)."""
-    groups = [np.ones(len(co), bool)]
+def part_sizes(co, cuts, vol=None, peg_out=0.0):
+    """Rough size of each part the cuts make (by sorting points into them).
+    peg_out: how far the pegs stand out of a cut; they count, since the part
+    prints with them on."""
+    groups = [(np.ones(len(co), bool), [])]  # the part's points, and the ends of its pegs
     levels = _levels(cuts)
     for k in _order(cuts):
         c = cuts[k]
         p, n = np.array(c["point"], float), np.array(c["normal"], float)
-        side = in_shape(c, co) if _is_shape(c) else (co - p) @ n >= 0
+        n = n / (np.linalg.norm(n) or 1.0)
+        d = (co - p) @ n
+        side = in_shape(c, co) if _is_shape(c) else d >= 0
         new = []
-        for g in groups:
+        for g, pegs in groups:
             if not _applies(c, co[g], levels, cuts):
-                new.append(g)  # an upright cut kept to another part
+                new.append((g, pegs))  # an upright cut kept to another part
                 continue
-            for s in (side, ~side):
-                m = g & s
-                if m.sum() > 10:
-                    new.append(m)
+            two = [g & s for s in (side, ~side)]
+            for m, up in zip(two, (True, False)):
+                if m.sum() <= 10:
+                    continue
+                if _is_shape(c):
+                    new.append((m, pegs))
+                    continue
+                got = [q for q in pegs if ((q - p) @ n >= 0) == up]
+                if not up and peg_out > 0 and two[0].sum() > 10:  # the peg is on the - side, in the middle of the cut
+                    dm = d[m]
+                    mid = co[m][dm >= dm.max() - 1.0].mean(0)
+                    got.append(mid + n * (peg_out - (mid - p) @ n))
+                new.append((m, got))
         groups = new
     out = []
-    for m in groups:
+    for m, pegs in groups:
         pts = co[m]
-        fx, fy = _footprint(pts[::max(1, len(pts) // 20000)], vol=vol)
+        flat = pts[::max(1, len(pts) // 20000)]
+        if pegs:
+            pts, flat = np.vstack([pts, pegs]), np.vstack([flat, pegs])
+        fx, fy = _footprint(flat, vol=vol)
         out.append({"dims": [round(fx, 1), round(fy, 1), round(float(np.ptp(pts[:, 2])), 1)],
                     "z": [round(float(pts[:, 2].min()), 1), round(float(pts[:, 2].max()), 1)],
                     "x0": float(pts[:, 0].min())})
@@ -399,8 +434,9 @@ def part_sizes(co, cuts, vol=None):
     return out
 
 
-def suggest(obj, vol, peg_d=8.0, margin=4.0):
-    """Cuts so every part fits the printer: level cuts for height (each placed,
+def suggest(obj, vol, peg_d=8.0, margin=4.0, peg_out=0.0):
+    """Cuts so every part fits the printer, the pegs that stand peg_out proud
+    of a cut included: level cuts for height (each placed,
     within what still fits, where the cut is one solid island with room for a
     peg), then upright cuts if a part is still too wide."""
     W, D, H = [float(x) for x in vol]
@@ -408,6 +444,7 @@ def suggest(obj, vol, peg_d=8.0, margin=4.0):
     tris = np.asarray(tris)
     z0, z1 = float(co[:, 2].min()), float(co[:, 2].max())
     tall = z1 - z0
+    margin = min(max(margin, peg_out + 1.0), 0.5 * min(W, D, H))
     room = H - margin
     cuts = []
     if tall > H:
@@ -438,7 +475,8 @@ def suggest(obj, vol, peg_d=8.0, margin=4.0):
     # that already fits isn't cut up for nothing
     levels = [c["point"][2] for c in cuts]
     edges = [-1e9] + levels + [1e9]
-    cz = co[:, 2]
+    pts = edge_points(co, tris)
+    cz = pts[:, 2]
     tz = co[tris][:, :, 2].mean(1)
     for b in range(len(edges) - 1):
         m = (cz >= edges[b]) & (cz < edges[b + 1])
@@ -446,7 +484,7 @@ def suggest(obj, vol, peg_d=8.0, margin=4.0):
             continue
         sel = (tz >= edges[b]) & (tz < edges[b + 1])
         band = b if levels else None
-        first = _axis_cuts(co[m], co, tris[sel], W, D, margin, peg_d, band, None, len(cuts), max(W, D))
+        first = _axis_cuts(pts[m], co, tris[sel], W, D, margin, peg_d, band, None, len(cuts), max(W, D))
         cuts += first
         # a part along the first cuts still too big: cut that part only, the other way
         if first:
@@ -454,13 +492,13 @@ def suggest(obj, vol, peg_d=8.0, margin=4.0):
             at = [-1e9] + [c["point"][axis] for c in first] + [1e9]
             idx = list(range(len(cuts) - len(first), len(cuts)))
             for j in range(len(at) - 1):
-                inp = m & (co[:, axis] >= at[j]) & (co[:, axis] < at[j + 1])
+                inp = m & (pts[:, axis] >= at[j]) & (pts[:, axis] < at[j + 1])
                 tc = co[tris][:, :, axis].mean(1)
                 within = ([[idx[j - 1], 1]] if j > 0 else []) + ([[idx[j], -1]] if j < len(idx) else [])
-                cuts += _axis_cuts(co[inp], co, tris[sel & (tc >= at[j]) & (tc < at[j + 1])], W, D, margin, peg_d, band,
+                cuts += _axis_cuts(pts[inp], co, tris[sel & (tc >= at[j]) & (tc < at[j + 1])], W, D, margin, peg_d, band,
                                    within, len(cuts), min(W, D), axis=1 - axis)
         else:
-            cuts += _axis_cuts(co[m], co, tris[sel], W, D, margin, peg_d, band, None, len(cuts), min(W, D), short=True)
+            cuts += _axis_cuts(pts[m], co, tris[sel], W, D, margin, peg_d, band, None, len(cuts), min(W, D), short=True)
     return cuts
 
 
@@ -856,12 +894,12 @@ def split_closed(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None
     parts. report gets "nudged_mm" (how far the cuts moved, 0 if not) and
     "open_parts" (how many parts still aren't closed)."""
     report = report if report is not None else {}
-    co, _ = ms._world_tris(obj)
+    co = edge_points(*ms._world_tris(obj))
     co = co[::max(1, len(co) // 20000)]
     best = None
     for off in (0.0,) + tuple(nudges):
         moved = _nudged(cuts, off) if off else cuts
-        if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol)):
+        if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol, peg_len)):
             continue  # moved this far, a part wouldn't fit the printer any more
         if off and progress:
             progress(f"A part didn't come out closed; moving the cut {abs(off):g} mm and cutting again")
@@ -983,13 +1021,13 @@ def split_model(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None,
     pins, see _add_pegs), "no_room", "too_thin", "joined", "nudged_mm" and
     "open_parts"."""
     report = report if report is not None else {}
-    co, _ = ms._world_tris(obj)
+    co = edge_points(*ms._world_tris(obj))
     co = co[::max(1, len(co) // 20000)]
     flat = all(not _is_shape(c) for c in cuts)
     best = None
     for off in (0.0,) + (tuple(nudges) if flat else ()):
         moved = _nudged(cuts, off) if off else cuts
-        if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol)):
+        if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol, peg_len if pegs_on and peg_style != "dowel" else 0.0)):
             continue  # moved this far, a part wouldn't fit the printer any more
         if off and progress:
             progress(f"A part didn't come out closed; moving the cuts {abs(off):g} mm and cutting again")

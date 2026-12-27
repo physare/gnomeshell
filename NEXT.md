@@ -34,6 +34,8 @@ Done in 0.31.0: built-in estimated prices for the mold materials, filament, rele
 
 Done in 0.31.2: the Mold advisor's figures checked against the makers' own documents, with the blanks filled where a maker publishes them: times between coats, to set and to cure, working time, mix ratio, mold life and release agents.
 
+Done in 0.31.3: a hunt for bugs in the engine, the server, the updater and the phone scans, with tests for what was fixed (`engine/tests/test_server.py`, `test_photoscan.py`, `test_tools.py`).
+
 In order:
 
 1. **Two-piece skins, checked at the bench.** Print a flange, brush both halves and pour a cast. Set the squeeze on the rubber edges, the key size and the gap to the model from results instead of judgment, and correct the order of work. Then: a parting line that steps or leans to follow the shape, more than one seam for skins that need three pieces, and the overhang on the Cuts tab counting the rubber edges too (now only the build says when a piece catches on them).
