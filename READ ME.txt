@@ -450,10 +450,14 @@ USE
          that would come out in separate bits: a small bit joins the piece
          next to it, a big one becomes a piece of its own. Untick "Split shell pieces that don't fit the printer" on
          the Settings tab to stop that.
-       - Concrete to fill (Scan tab, Units & clean-up): how much concrete the
-         mold takes, by volume and weight: the model with its spouts and webs,
-         once the scan is closed. Pick liters, cm³, US gallons, US quarts, cubic
-         inches or cubic feet beside it.
+       - Finished cast (Scan and Mold tabs): what the piece weighs once it is
+         out of the mold. Pick Concrete, Plaster, Resin or Wax. Only what is
+         cast counts: not the rubber, the mother mold, the pour spouts and
+         vents, or a silicone insert. A finished skin has its thickness taken
+         off all round first (3.2 mm for latex, 1.6 mm on a small piece, or
+         type your own). An original is weighed as it is. The volume is beside
+         it in liters, cm³, US gallons, US quarts, cubic inches or cubic feet.
+         Webs in a gap count, but weigh next to nothing.
        - Pour spout (Scan tab): set the Diameter and Height (the same two
          numbers as Pour spout diameter and height further down, so changing
          either changes both), pick Straight up

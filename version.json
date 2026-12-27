@@ -1,4 +1,4 @@
 {
-  "version": "0.31.2",
-  "notes": "- The Mold advisor's figures are now checked against the makers' own documents, and many blanks are filled: time between coats, working time, mix ratio, cure and drying times, and which release agent or sealer to use.\n- Time until a mold is ready is now complete for more methods. Where no maker publishes a time, it still says so.\n- How many casts to expect from urethane and silicone molds is included in the cost."
+  "version": "0.32.0",
+  "notes": "- Finished cast, on the Scan and Mold tabs: what the piece weighs once it is out of the mold, in concrete, plaster, resin or wax. Only what is cast counts.\n- Corrected: a scan of a finished skin counted its rubber as part of the cast, so weights came out too high. The skin's thickness is now taken off, and pour spouts and vents too.\n- Plaster casts are weighed dry. The build sheet lists the wet plaster to pour."
 }

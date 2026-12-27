@@ -197,6 +197,13 @@
    "url": "https://www.smooth-on.com/tb/files/BODY_DOUBLE.pdf",
    "read": "2026-12-26",
    "how": "data sheet"
+  },
+  "usgcomp": {
+   "maker": "USG",
+   "title": "Gypsum cements, properties comparison",
+   "url": "https://cdn.shopify.com/s/files/1/0022/1052/9338/files/Gypsum_Cements_Properties_Comparison.pdf",
+   "read": "2026-12-27",
+   "how": "data sheet"
   }
  },
  "materials": {
@@ -1133,12 +1140,14 @@
   "plaster": {
    "name": "Plaster",
    "density_g_cc": {
-    "value": [
-     1.65,
-     1.794
-    ],
-    "source": "fgr",
-    "note": "Hydrocal FGR 95"
+    "value": 1.627,
+    "source": "usgcomp",
+    "note": "Hydrocal FGR 95, dry"
+   },
+   "wet_density_g_cc": {
+    "value": 1.794,
+    "source": "usgcomp",
+    "note": "Hydrocal FGR 95, wet"
    },
    "cure": {
     "value": "45 to 75 minutes to set",
@@ -1179,7 +1188,8 @@
     ],
     "source": "aardvark",
     "note": "Aardvark Cone 06 casting slip"
-   }
+   },
+   "hollow": true
   }
  },
  "originals": {

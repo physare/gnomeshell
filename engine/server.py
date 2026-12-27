@@ -53,6 +53,7 @@ import paint_mask  # noqa: E402
 import measure  # noqa: E402
 import advisor  # noqa: E402
 import estimate  # noqa: E402
+import casting  # noqa: E402
 import moldbox  # noqa: E402
 import pieces as moldpieces  # noqa: E402
 import results as moldlog  # noqa: E402
@@ -66,7 +67,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.31.2"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.32.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -441,6 +442,7 @@ def job_load(stl_bytes, filename, resave=True, prepared=False):
         raise
 
 
+CAST_FILE = "cast.json"  # what the piece is cast in, and how thick a finished skin is
 SKIN_FILE = "skin.json"  # what the loaded model is, and the skin planned for an original
 
 
@@ -473,6 +475,7 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
         with open(src, "rb") if os.path.isfile(src) else io.BytesIO() as f:
             if f.read() != stl_bytes:  # another file by the same name may be the skin this time: ask again
                 _drop_file(os.path.join(folder, SKIN_FILE))
+                _drop_file(os.path.join(folder, CAST_FILE))
         if os.path.isfile(src):
             shutil.copyfile(src, src + ".last")  # the last good scan, in case this one won't open
         with open(src, "wb") as f:
@@ -1974,11 +1977,10 @@ def _scan_info(latex):
     co_, tris = ms._world_tris(latex)
     ms._write_stl(path, co_, tris)
     STATE["latex_rev"] = STATE.get("latex_rev", 0) + 1
-    # what it holds, spouts and webs included: the concrete it takes (only when it's closed)
+    # what it encloses, spouts and webs included (only when it's closed); job_cast says what the finished cast weighs
     volume = ms._tri_volume(co_, tris) if open_edges == 0 else None
     return {
         "volume_mm3": None if volume is None else round(volume),
-        "concrete_kg": None if volume is None else round(advisor.cast_kg(volume, "concrete", advisor.load_data()), 3),
         "name": STATE["name"],
         "dims": [round(x, 1) for x in latex.dimensions],
         "triangles": len(latex.data.polygons),
@@ -1989,6 +1991,7 @@ def _scan_info(latex):
         "loaded_dims": (_read_json(os.path.join(STATE["folder"], "prep.json"), {}) or {}).get("loaded_dims"),
         "stl_url": f"/api/preview/LATEX.stl?rev={STATE['latex_rev']}",
         "skin": _skin_info(latex),
+        "cast": job_cast(),
     }
 
 
@@ -2162,7 +2165,7 @@ def job_prep(op, value=None):
             _set_skin(latex, snap[3])
             raise
         _scan_push(snap)
-        return {"skin": info}
+        return {"skin": info, "cast": job_cast()}
     if op == "rotate":
         axis, deg = value["axis"], float(value["deg"])
         co, _ = ms._world_tris(latex)
@@ -2675,6 +2678,51 @@ def _measured(latex):
     return kept["measures"] if kept.get("measures") and kept.get("key") == _advice_key(latex, load_settings(), lim) else None
 
 
+def _cast_choice():
+    """What this scan's piece is cast in, and the thickness given for a finished skin (None: the usual one)."""
+    v = _read_json(os.path.join(STATE["folder"], CAST_FILE), {})
+    v = v if isinstance(v, dict) else {}
+    mm = v.get("rubber_mm")
+    return {"casting": v["casting"] if v.get("casting") in _advisor_data()["castings"] else advisor.DEFAULTS["casting"],
+            "rubber_mm": float(mm) if isinstance(mm, (int, float)) and not isinstance(mm, bool) and 0 <= mm <= casting.RUBBER_MAX_MM else None}
+
+
+def _cast_of(latex, given=None):
+    """The finished cast: its volume without rubber, spouts and vents, and what fills the mold with them (None when the mesh is open)."""
+    finished = _skin(latex)["model"] != skin.ORIGINAL
+    usual = advisor.skin_thickness("latex", max(latex.dimensions), _advisor_data())
+    given = _cast_choice()["rubber_mm"] if given is None else given
+    mm = (usual if given is None else given) if finished else 0.0
+    out = {"finished": finished, "rubber_mm": mm, "rubber_usual": usual, "cast_mm3": None, "fill_mm3": None}
+    if _open_edge_count(latex):
+        return out
+    co, tris = ms._world_tris(latex)
+    sps = _spouts(latex)
+    key = f"{zlib.crc32(co.tobytes())}|{zlib.crc32(np.asarray(tris).tobytes())}|{mm}|{json.dumps(sps)}"
+    if STATE.get("cast_made", {}).get("key") != key:
+        STATE["cast_made"] = {"key": key, "mm3": casting.volume_mm3(co, tris, sps, mm)}
+    v = STATE["cast_made"]["mm3"]
+    return dict(out, cast_mm3=v, fill_mm3=v + casting.spouts_mm3(casting.inside(sps, mm)))
+
+
+def job_cast(v=None):
+    """What the finished cast weighs in each casting material, for the whole
+    cast: the screen takes a silicone insert off. v changes the choice:
+    {"casting": id, "rubber_mm": number, or null for the usual thickness}."""
+    latex, data, v = _latex(), _advisor_data(), v or {}
+    now = _cast_choice()
+    if "casting" in v:
+        now["casting"] = advisor.check_inputs(data, {"casting": v["casting"]})["casting"]
+    if "rubber_mm" in v:
+        now["rubber_mm"] = casting.check_rubber(v["rubber_mm"])
+    if v:
+        _write_json(os.path.join(STATE["folder"], CAST_FILE), now)
+    c = _cast_of(latex, now["rubber_mm"])
+    kg = lambda k: None if c["cast_mm3"] is None or data["castings"][k].get("hollow") else advisor.cast_kg(c["cast_mm3"], k, data)  # noqa: E731
+    return dict(c, casting=now["casting"], materials=[{"id": k, "name": m["name"], "kg": kg(k), "hollow": bool(m.get("hollow")), "density": m["density_g_cc"]["value"],
+                                                       "note": m["density_g_cc"].get("note")} for k, m in data["castings"].items()])
+
+
 def job_advise(inputs=None, peek=False, insert=None):
     """The ways to mold the loaded model, best first. With peek, only if it was
     measured before and hasn't changed since (else no methods)."""
@@ -2688,13 +2736,16 @@ def job_advise(inputs=None, peek=False, insert=None):
     same = kept.get("key") == key and kept.get("measures")
     if peek and not same:
         return {"methods": []}
-    inp = advisor.check_inputs(data, inputs or kept.get("inputs"))
+    inp = advisor.check_inputs(data, inputs or dict(kept.get("inputs") or {}, casting=_cast_choice()["casting"]))
+    if inputs and inp["casting"] != _cast_choice()["casting"]:  # one choice, wherever it is changed
+        _write_json(os.path.join(STATE["folder"], CAST_FILE), dict(_cast_choice(), casting=inp["casting"]))
     if same:
         m, places = kept["measures"], kept.get("places") or {}
     else:
         m = measure.measure(latex, s, lim, progress, _gaps_of(latex))
         places = m.pop("places")
-    out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
+    c = _cast_of(latex)
+    out = advisor.advise(dict(m, cast_mm3=c["cast_mm3"], fill_mm3=c["fill_mm3"]), inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
         _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "given": moldlog.snapshot(out, data)})
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data),
@@ -4011,6 +4062,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_seam_preview, data.get("cards") or []))
             if p == "/api/advise":
                 return self._send(200, self._busy(job_advise, data.get("inputs"), bool(data.get("peek")), data.get("insert")))
+            if p == "/api/cast":
+                return self._send(200, self._busy(job_cast, data))
             if p == "/api/sheet":
                 return self._send(200, self._busy(job_sheet, data))
             if p == "/api/sheet_pdf":
