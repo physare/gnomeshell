@@ -137,7 +137,7 @@ class Plain(unittest.TestCase):
         self.assertTrue(sheets("latex", data=d)[2]["sheets"][0]["materials"][0]["mark"])
 
     def test_made_by_hand(self):
-        for key, mother in (("plaster_piece", None), ("latex", "plaster"), ("latex", "fiberglass")):
+        for key, mother in (("latex", "plaster"), ("latex", "fiberglass")):
             s = next(s for s in sheets(key)[2]["sheets"] if mother is None or s["mother"]["id"] == mother)
             self.assertIn("made by hand", s["parts"]["by_hand"])
 

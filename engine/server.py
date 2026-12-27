@@ -3005,7 +3005,7 @@ def _built(folder):
     if last and not last.get("slices_only"):
         kind = "box" if last.get("box") else "shell"
         if (had.get(kind) or {}).get("built_at", "") < last.get("built_at", ""):
-            skip = ("rubber", "original", "insert", "pour")
+            skip = ("rubber", "plaster", "catch", "original", "insert", "pour")
             had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
                          "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
                          "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}

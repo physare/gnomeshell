@@ -238,7 +238,7 @@ class _Sheet:
             if b:  # from the pieces themselves
                 rows = [(each(p["kg"], p["water_kg"]), f"Piece{'s' if len(k) > 1 else ''} {_and([str(q) for q in k])}") for p, k in zip(b["pours"], b["pour_pieces"])]
                 rows = rows + [(each(sum(p["kg"] for p in b["pours"]), sum(p["water_kg"] for p in b["pours"])), "Total")] if len(rows) > 1 else [(rows[0][0], None)]
-                note = f"For the plaster pieces as {'built' if b['built'] else 'shown, not built yet'}. {waste}."
+                note = f"For the plaster pieces as {'built' if b['built'] else 'shown, not built yet' if b['ready'] else 'shown, which are not ready to use'}. {waste}."
             else:
                 rows, note = [(_kg(a["kg"]), "Dry plaster"), (_kg(a["kg"] * wp["value"] / 100), "Water")], f"Estimate from the model's surface. {waste}."
             add("Plaster", self.mat["example"], rows, f"{note} {wp['value']:g} parts water to 100 plaster by weight.", rho)
@@ -373,14 +373,16 @@ class _Sheet:
             out.append({"text": text, "boxes": boxes, "names": names})
         add("Seal and release the original as listed.")
         {"brushed": self._brushed, "poured": self._poured, "rigid": self._rigid}[self.kind](add)
+        if self.kind == "rigid" and self.box and not self.box["ready"]:
+            return out  # nothing to pour in it
         kg = self.cast()[1]
         add(f"Prepare the mold as listed for each cast, then pour the {self.casting['name'].lower()}" + (f": {_kg(kg)}." if kg is not None else "."))
         add("Let the cast set, take it out, and fill in the mold result.")
         return out
 
-    def _gaps(self, add):
+    def _gaps(self, add, what="rubber"):
         if self.gaps:
-            add(f"Fill the {_n(self.gaps, 'closed gap')} in the original with a thin web, so the rubber cannot lock through.")
+            add(f"Fill the {_n(self.gaps, 'closed gap')} in the original with a thin web, so the {what} cannot lock through.")
 
     def _brushed(self, add):
         x, mo, s, c = self.x, self.mother, self.shell, self.c
@@ -467,14 +469,15 @@ class _Sheet:
             add(t)
 
     def _rigid(self, add):
-        self._gaps(add)
         b = self.box
         if not b:
+            self._gaps(add, "plaster")
             add("Show the plaster pieces under Mold box, so GnomeShell can count them and list the pours.")
             return
         if not b["ready"]:
-            add("Stop: this mold is not ready. A piece would lock, as listed under Risks. Change the cuts, then make this sheet again.")
-        add("Print the box and the dams." if b["dams"] else "Print the box.") if b["built"] else add("Build and print the box and the dams." if b["dams"] else "Build and print the box.")
+            add("Stop: this mold is not ready, for the reasons under Risks. Change the cuts, then make this sheet again.")
+            return
+        add(("Print the box" if b["built"] else "Build and print the box") + (f" and the dam{'s' if len(b['dams']) > 1 else ''}." if b["dams"] else "."))
         for t in b["steps"]:
             add(t)
 

@@ -113,7 +113,7 @@ class _Pull:
     """The model's surface, to follow a rigid piece along its way off."""
 
     def __init__(self, co, tris, floor, tol):
-        self.tree = moldbox._tree(co, tris)
+        self.tree, self.co, self.tris = moldbox._tree(co, tris), co, tris
         self.tol, self.size = tol, float(np.ptp(co, axis=0).max())
         a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
         cr = np.cross(b - a, c - a)
@@ -124,7 +124,7 @@ class _Pull:
         pts = a[k] * (1 - r1)[:, None] + b[k] * (r1 * (1 - r2))[:, None] + c[k] * (r1 * r2)[:, None]
         on = pts[:, 2] > floor + 0.02  # what the box's base covers isn't molded
         self.each = float(ar.sum()) / 2 / SAMPLES
-        self.pts, self.nrm, self.tri = pts[on], (cr[k] / ar[k][:, None])[on], k[on]
+        self.pts, self.nrm = pts[on], (cr[k] / ar[k][:, None])[on]
 
     def deep(self, p, d):
         """How deep in the model a point gets on its way from p along d, and where that is."""
@@ -164,7 +164,18 @@ class _Pull:
             w, q = self.deep(p, d)
             if w > worst:
                 worst, at = w, np.array(q)
-        return {"mm": worst, "at": None if at is None else [float(x) for x in at], "cm2": len(bad) * self.each / 100, "tris": np.unique(self.tri[mine][bad]) if bad else np.zeros(0, int)}
+        return {"mm": worst, "at": None if at is None else [float(x) for x in at], "cm2": len(bad) * self.each / 100}
+
+    def patch(self, cells, d, floor, most=20000):
+        """Every triangle of the model on which a piece catches, to show where: their corners."""
+        co, tris = self.co, self.tris
+        a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
+        mid, n = (a + b + c) / 3, np.cross(b - a, c - a)
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+        go = np.nonzero(_in(cells, mid, 0.02) & (mid[:, 2] > floor) & (n @ d < -1e-3))[0]
+        go = go[:: len(go) // most + 1]
+        bad = [i for i in go if self.deep(mid[i] + n[i] * 0.01, d)[0] > self.tol]
+        return co[tris[bad]] if bad else np.zeros((0, 3, 3))
 
 
 def _ways_off(given, walls, dirs):
@@ -200,8 +211,21 @@ def _best_pull(pull, mine, given, walls):
         quick = pull.check(mine, dirs[j], full=False)
         tried.append((quick["mm"], dirs[j], None))
     tried.sort(key=lambda t: (max(t[0], pull.tol), -float(t[1] @ given)))
-    d = tried[0][1]
-    return d, tried[0][2] or pull.check(mine, d)
+    d, got = tried[0][1], tried[0][2] or pull.check(mine, tried[0][1])
+    # the ways tried are a few degrees apart: settle on the exact one, along the faces it only just rubs on
+    fine = d.copy()
+    for _ in range(40):
+        s = N @ fine
+        rub = s < -1e-5
+        if not rub.any():
+            break
+        worst = N[int(np.argmin(s))]
+        n = _unit(N[rub & (N @ worst > 0.998)].sum(0))
+        fine = _turned(fine - min(0.0, float(fine @ n)) * n, walls)
+        if fine is None or float(fine @ d) < 0.99:
+            return d, got
+    better = pull.check(mine, fine)
+    return (fine, better) if better["mm"] <= got["mm"] else (d, got)
 
 
 # ------------------------------------------------------------ the cuts as faces between pieces
@@ -425,7 +449,8 @@ def _laid(latex, L):
     b = measure._flat_back(co, *ms._tri_data(co, tris), flat=L["relief_flat"])
     if b is None or b[2][2] < -0.9999:
         return None
-    return Vector(b[2]).rotation_difference(Vector((0, 0, -1))).to_matrix().to_4x4()
+    R = Vector(b[2]).rotation_difference(Vector((0, 0, -1))).to_matrix()
+    return Matrix.Translation((0, 0, -float((co @ np.array(R).T)[:, 2].min()))) @ R.to_4x4()
 
 
 def _open_at(P, cells, k):
@@ -521,10 +546,7 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     if plug and not one:  # the plaster goes round the plug as well
         q = moldbox._copy(latex, "ms_tmp_plugged")
         for r in plug:
-            long = r["z"] - floor
-            c = moldbox._cone((*r["at"], floor), ez, r["d"] / 2 + long * math.tan(math.radians(moldbox.PLUG_DEG)), r["d"] / 2, long + 1.0)
-            ms._fast_bool(q, c, "UNION")
-            ms._remove(c)
+            _with_plug(q, r, floor, tree)
         solid = tuple(np.asarray(x) for x in ms._world_tris(q))
         ms._remove(q)
     pull = _Pull(solid[0], solid[1], floor, L["plaster_catch_mm"])
@@ -543,7 +565,9 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
         pieces.append({"spec": k, "pull": d, "order": order[k], "turned": off if off > 1.0 else 0.0, "catch": None})
         if got["mm"] > pull.tol:
             pieces[-1]["catch"] = {"mm": round(got["mm"], 2), "cm2": round(got["cm2"], 1), "at": got["at"]}
-            P["marks"][k] = solid[0][solid[1][got["tris"]]]
+            P["marks"][k] = pull.patch(cells[k], d, floor)
+            if not len(P["marks"][k]):  # so small that no triangle's middle catches: the one it is on
+                P["marks"][k] = pull.co[pull.tris[[pull.tree.find_nearest(Vector(got["at"]))[2]]]]
     # --- keys, and dams for what isn't poured yet
     say("Placing the keys")
     P["keys"], loose = [], []
@@ -586,6 +610,31 @@ def ready(P, rep=None):
 
 # ------------------------------------------------------------ solids
 
+def _bool(target, other, op):
+    """The quick boolean on triangles only: a big flat face with a key's hole in
+    it can come back with the hole closed over by a film of no thickness."""
+    me = target.data
+    n = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_total", n)
+    if len(n) and n.max() > 3:
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+        bm.to_mesh(me)
+        bm.free()
+        me.update()
+    return ms._fast_bool(target, other, op)
+
+
+def _with_plug(obj, r, floor, tree, below=0.0):
+    """The pour plug on the box's base joined to the original, as moldbox.py makes it: the plaster goes round both."""
+    up, rad, long, t = Vector((0, 0, 1)), r["d"] / 2, r["z"] - floor, math.tan(math.radians(moldbox.PLUG_DEG))
+    high = long + moldbox._sink(tree, Vector((*r["at"], r["z"])), up, rad)
+    c = moldbox._cone((*r["at"], floor - below), up, rad + (high + below) * t, rad, high + below)
+    _bool(obj, c, "UNION")
+    ms._remove(c)
+
+
 def _hs(c):
     return [(Vector(p), Vector(n)) for p, n in c]
 
@@ -596,7 +645,7 @@ def _join(objs, name):
     if not objs:
         return None
     for o in objs[1:]:
-        ms._fast_bool(objs[0], o, "UNION")
+        _bool(objs[0], o, "UNION")
         ms._remove(o)
     objs[0].name = objs[0].data.name = name
     return objs[0]
@@ -713,7 +762,7 @@ def build(latex, P, preview=False, progress=None):
             cs = [_hs(c) for c in cells[k]]
             room = ms._region(cs[0], lo, hi) if len(cs) == 1 else ms._region_union(cs, lo, hi)
             if room is not None:
-                ms._fast_bool(o, room, "INTERSECT")
+                _bool(o, room, "INTERSECT")
                 ms._remove(room)
         mine[k] = _bits(o, CRUMB_MM3)
         if not mine[k]:
@@ -727,10 +776,7 @@ def build(latex, P, preview=False, progress=None):
         round_ = moldbox._copy(original, "ms_tmp_round")
         for r in P["rods"]:
             if r["kind"] == "pour" and not r.get("own"):  # the plug stands there too
-                long = r["z"] - P["face"]
-                c = moldbox._cone((*r["at"], P["face"] - 1.0), (0, 0, 1), r["d"] / 2 + long * math.tan(math.radians(moldbox.PLUG_DEG)), r["d"] / 2, long + 2.0)
-                ms._fast_bool(round_, c, "UNION")
-                ms._remove(c)
+                _with_plug(round_, r, P["face"], moldbox._tree(*ms._world_tris(original)), 1.0)
         size = float(max(round_.dimensions))
         grown = ms._offset_solid(round_, L["plaster_dam_gap_mm"], max(0.4, size / 450.0), "ms_look_grown", merge=0.05)
         ms._remove(round_)
@@ -756,18 +802,18 @@ def build(latex, P, preview=False, progress=None):
                     tab = _loft([Vector(x + m * 1.5) for x in poly], [Vector(x - m * TAB) for x in poly], "ms_tmp_tab")
                     big = _wider(poly, m, g)
                     slot = _loft([Vector(x + m * 1.0) for x in big], [Vector(x - m * (TAB + g)) for x in big], "ms_tmp_slot")
-                    ms._fast_bool(body, tab, "UNION")
-                    ms._fast_bool(walls[i]["obj"], slot, "DIFFERENCE")
+                    _bool(body, tab, "UNION")
+                    _bool(walls[i]["obj"], slot, "DIFFERENCE")
                     ms._remove(tab)
                     ms._remove(slot)
             for s in whole:
                 ms._remove(s)
             for E in made.get(j, []):  # two dams of one piece meet at a corner: the later one stops short
                 for s in _slab(P, E, lo, hi, dam, wide=g, top=L["box_rim_mm"] + 5):
-                    ms._fast_bool(body, s, "DIFFERENCE")
+                    _bool(body, s, "DIFFERENCE")
                     ms._remove(s)
             made.setdefault(j, []).append(D)
-            ms._fast_bool(body, grown, "DIFFERENCE")
+            _bool(body, grown, "DIFFERENCE")
             bits = _bits(body, 100 * DAM_LEAST * dam)
             if not bits:
                 continue
@@ -776,7 +822,7 @@ def build(latex, P, preview=False, progress=None):
                     on = _holds(bits, np.array(q["at"]) + n * min(1.0, dam / 2))
                     if on is not None:
                         s = _clipped(q, cav, lo, hi)
-                        ms._fast_bool(on, s, "UNION")
+                        _bool(on, s, "UNION")
                         ms._remove(s)
             for o_ in bits:
                 m = len(dams) + 1
@@ -791,8 +837,8 @@ def build(latex, P, preview=False, progress=None):
         if a is None or b is None:
             continue
         s = _clipped(q, cav, lo, hi)
-        ms._fast_bool(b, s, "DIFFERENCE")
-        ms._fast_bool(a, s, "UNION")
+        _bool(b, s, "DIFFERENCE")
+        _bool(a, s, "UNION")
         ms._remove(s)
     for q in P["pours"]:
         if q["from"] in (None, "top"):
@@ -806,7 +852,7 @@ def build(latex, P, preview=False, progress=None):
                 if len(s.data.polygons):
                     on = obj or _holds(mine[k], _middle(s) + m * (w / 2 + 0.4))
                     if on is not None:
-                        ms._fast_bool(on, s, op)
+                        _bool(on, s, op)
                 ms._remove(s)
 
     # --- what it all comes to
@@ -861,15 +907,13 @@ def _clipped(q, cav, lo, hi):
     s = key_solid(q)
     if q["kind"] == "ridge":
         r = ms._region(_hs(cav[:4]), lo, hi, "ms_tmp_clip")
-        ms._fast_bool(s, r, "INTERSECT")
+        _bool(s, r, "INTERSECT")
         ms._remove(r)
     return s
 
 
 def _patch(tris, thick=0.6):
     """Some of the model's triangles as thin closed plates on its surface, to show where something catches."""
-    if len(tris) > 6000:
-        tris = tris[:: len(tris) // 6000 + 1]
     bm = bmesh.new()
     for a, b, c in tris:
         n = np.cross(b - a, c - a)

@@ -673,6 +673,12 @@ def _key(p, r, sink=0.0, grow=0.0):
     return _cone((p[0], p[1], -sink), (0, 0, 1), r + sink * s + grow, 0.6 * r + grow, h + sink + grow, 40)
 
 
+def _sink(tree, tip, up, rad):
+    """How far a printed plug or vent goes on into the original, so the two are one."""
+    thick = tree.ray_cast(tip + up * 0.3, up)
+    return min(rad * 1.5 + 1.0, 0.5 * thick[3] if thick[0] is not None else 1.0)
+
+
 def build(latex, P, preview=False, progress=None):
     """The solids of the box, in the scan's own coordinates. Returns
     (parts, looks, report): parts to print, and the rubber and the original
@@ -698,8 +704,7 @@ def build(latex, P, preview=False, progress=None):
         tip = at(r, r["z"])
         long = r["z"] - face
         rad = r["d"] / 2
-        thick = mtree.ray_cast(tip - down * 0.3, -down)
-        sink = 0.0 if r.get("own") else min(rad * 1.5 + 1.0, 0.5 * thick[3] if thick[0] is not None else 1.0)
+        sink = 0.0 if r.get("own") else _sink(mtree, tip, -down, rad)
         solo = r["kind"] == "vent" and not r.get("own") and (halves or long > STUB)
         r["late"] = bool(solo and halves and tip.z < -(rad + 0.5))  # under the parting plane: goes in for the second pour
         more = 0.0 if r.get("own") or r["kind"] == "vent" else long * math.tan(math.radians(PLUG_DEG))
