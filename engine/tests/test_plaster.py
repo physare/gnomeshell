@@ -324,6 +324,8 @@ class Engine(_Engine):
         self.assertTrue(b["fits_plate"])
         self.assertEqual(b["open_pieces"], [])
         self.assertIn("Dam 1", [q["piece"] for q in b["split_pieces"]])  # too big for this printer
+        base = next(q for q in b["split_pieces"] if q["piece"] == "Base")  # the same strips over its joints as in a rubber box
+        self.assertEqual(len([p for p in b["previews"] if p["name"].startswith("BOX_BASE_STRIP_")]), base["strips"])
         self.assertEqual(len([f for f in b["files"] if f["name"].endswith(".stl")]), b["pieces"])
         on = [it["name"] for p in b["plates"] for it in p["items"]]
         self.assertEqual(sorted(on), sorted(p["name"] for p in b["previews"] if p["kind"] in ("box", "dam")))

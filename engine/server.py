@@ -70,7 +70,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.36.1"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.37.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -571,7 +571,11 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     if not use_prep:
         prep = {"loaded_dims": [round(x, 2) for x in latex.dimensions]}
         _write_json(os.path.join(folder, "prep.json"), prep)
+    # how the model was turned, sized and moved since the scan was loaded: what is placed on it is kept in the loaded scan's own place
+    STATE["frame"] = _frame_of(prep) if use_prep else Matrix.Identity(4)
     if grow != 1 and use_prep:
+        STATE["frame"] = Matrix.Scale(grow, 4) @ STATE["frame"]
+        _frame_keep()
         co, tris = ms._world_tris(latex)
         ms._write_stl(prep_stl, co, tris)
     info = _scan_info(latex)
@@ -1557,7 +1561,7 @@ def _box_info(P, rep=None):
         return _plaster_info(P, rep)
     data = _advisor_data()
     mat = data["materials"][P["spec"]["method"]]
-    out = {"spec": P["spec"], "kind": P["kind"], "suggest": P["suggest"], "fit": P["fit"], "notes": (rep or P)["notes"], "material": mat["name"],
+    out = {"spec": P["spec"], "kind": P["kind"], "suggest": P["suggest"], "fit": P["fit"], "notes": (rep or P)["notes"], "pour": P.get("pour"), "material": mat["name"],
            "waste_pct": P["L"]["waste_pct"]}
     if rep is None:
         return out
@@ -1624,7 +1628,7 @@ def job_box_build(spec, settings):
     vol = _printer(settings)
     split_pieces = []
     if settings.get("split_big_pieces", True):
-        parts, split_pieces = moldbox.split_big(parts, vol, settings, progress)
+        parts, split_pieces = moldbox.split_big(parts, vol, settings, progress, P["L"]["box_rim_mm"])
     open_pieces = [q["label"] for q in parts if ms.mend_closed(q["obj"])]
     progress("Saving files")
     folder, stamp = STATE["folder"], int(time.time())
@@ -2192,6 +2196,19 @@ def _settle(latex):
     _apply_matrix(latex, Matrix.Translation((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2])))
 
 
+def _frame_of(prep):
+    try:
+        M = Matrix(prep["frame"])
+        return M if len(M) == 4 and len(M[0]) == 4 and abs(M.determinant()) > 1e-9 else Matrix.Identity(4)
+    except (KeyError, TypeError, ValueError):  # prepared before 0.37.0
+        return Matrix.Identity(4)
+
+
+def _frame_keep():
+    path = os.path.join(STATE["folder"], "prep.json")
+    _write_json(path, dict(_read_json(path, {}) or {}, frame=[list(r) for r in STATE["frame"]]))
+
+
 def _scan_info(latex):
     import bmesh
     bm = bmesh.new()
@@ -2215,6 +2232,7 @@ def _scan_info(latex):
         "open_edges": open_edges,
         "center": [float(x) for x in (co.min(0) + co.max(0)) / 2],
         "size": [round(float(x), 3) for x in latex.dimensions],
+        "frame": [list(r) for r in STATE.get("frame") or Matrix.Identity(4)],
         "loaded_dims": (_read_json(os.path.join(STATE["folder"], "prep.json"), {}) or {}).get("loaded_dims"),
         "stl_url": f"/api/preview/LATEX.stl?rev={STATE['latex_rev']}",
         "skin": _skin_info(latex),
@@ -2337,7 +2355,7 @@ def _scan_snap(latex):
     """The scan's mesh, spouts and planned skin as plain data, so a later Ctrl+Z can put
     them back (Blender's own data is wiped when a scan is reloaded)."""
     co, tris = ms._world_tris(latex)
-    return (co.copy(), tris.copy(), latex.get("spouts", "[]"), _skin(latex), int(latex.get("webs", 0)))
+    return (co.copy(), tris.copy(), latex.get("spouts", "[]"), _skin(latex), int(latex.get("webs", 0)), (STATE.get("frame") or Matrix.Identity(4)).copy())
 
 
 def _scan_hist(op):
@@ -2347,13 +2365,14 @@ def _scan_hist(op):
     latex = _latex()
     STATE.setdefault(dst, []).append(_scan_snap(latex))
     co, tris = _scan_put(latex, STATE[src].pop())
+    _frame_keep()
     ms._write_stl(os.path.join(STATE["folder"], "prepared.stl"), co, tris)
     return _scan_info(latex)
 
 
 def _scan_put(latex, snap):
     """Put a snapshot from _scan_snap back on the scan. Returns (co, tris)."""
-    co, tris, spouts, plan, webs = snap
+    co, tris, spouts, plan, webs, STATE["frame"] = snap
     me = bpy.data.meshes.new("LATEX")
     me.from_pydata(co.tolist(), [], tris.tolist())
     me.update()
@@ -2568,6 +2587,8 @@ def _prep(op, value, latex, snap):
     if not len(latex.data.polygons):
         raise RuntimeError("Nothing would be left of the model, so it stays as it was.")
     _settle(latex)
+    STATE["frame"] = STATE["moved"] @ (STATE.get("frame") or Matrix.Identity(4))
+    _frame_keep()
     # keep the prepared scan, so it opens this way next time
     co, tris = ms._world_tris(latex)
     ms._write_stl(os.path.join(STATE["folder"], "prepared.stl"), co, tris)
