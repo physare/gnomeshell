@@ -53,6 +53,7 @@ SCREW_IN = 8.0        # least plastic-free room round a screw in the original's 
 BED_CLEAR = 0.4       # room between the original and the printed bed
 KEY_ROOM = 2.5        # least rubber round a key
 GUIDE_D, GUIDE_W = 1.5, 5.0   # the raised line that shows where to cut a block
+THROAT, THROAT_MIN = 0.75, 0.35  # share of the pour opening that has to meet the model: under the first it's worth a word, under the second it won't do
 FIN = 3.0             # the bed fills in under an overhang where the filling is at least this thick
 
 
@@ -77,6 +78,15 @@ def check(v, data):
         if not math.isfinite(x) or not lo <= x <= hi:
             raise RuntimeError(f"{label} must be from {lo:g} to {hi:g} mm.")
         out[k] = round(x, 3)
+    at = v.get("pour_at")
+    if at is not None:  # the pour opening placed by hand: a point on the model. Not there at all when it's the suggested one
+        try:
+            at = [round(float(x), 2) for x in at]
+        except (TypeError, ValueError):
+            at = []
+        if len(at) != 3 or not all(math.isfinite(x) for x in at):
+            raise RuntimeError("The pour opening's place could not be read. Place it on the model again.")
+        out["pour_at"] = at
     return out
 
 
@@ -313,6 +323,95 @@ def _spots(co, tris, z, most=4):
     return got
 
 
+def _cm3(mm3):
+    v = mm3 / 1000
+    return f"{v:.0f} cm³" if v >= 10 else f"{max(v, 0.1):.1f} cm³"
+
+
+def _cone_points(at, z, d, face):
+    """Points on the side of a pour plug from z down to the face it stands on, its top left out: [(point, which way is out)]."""
+    out, r = [], d / 2
+    for h in np.linspace(face, max(face, z - r), 8):
+        for a in np.linspace(0, 2 * math.pi, 13)[:-1]:
+            c, s = math.cos(a), math.sin(a)
+            q = r + (z - h) * math.tan(math.radians(PLUG_DEG))
+            out.append((Vector((at[0] + q * c, at[1] + q * s, float(h))), Vector((c, s, 0))))
+    return out
+
+
+def _hand_rod(P, tree, hand, d):
+    """The pour plug at the place chosen by hand, or why it can't go there."""
+    x, y, z = hand
+    up, r, t = Vector((0, 0, 1)), d / 2, P["spec"]["wall_mm"]
+    under = lambda a, b: tree.ray_cast(Vector((a, b, -1000.0)), up)[0]  # noqa: E731
+    P["pour"]["bad"] = True  # until it's known to work
+    h = under(x, y)
+    if h is None or abs(h.z - z) > 1.5:
+        inside = tree.ray_cast(Vector((x, y, z - 0.3)), -up)
+        if h is None or h.z > z or inside[0] is not None and inside[1].z < 0:
+            raise Unsuited("The pour opening is on a side that faces away from the base. Casts are poured in through the base, so choose a place that faces it.", P)
+        raise Unsuited("Another part of the model is between this place and the base, so a straight pour opening cannot reach it. Choose a place with a clear way to the base.", P)
+    z = float(h.z)
+    ring = [(0.0, 0.0)] + [(q * math.cos(a), q * math.sin(a)) for q in (0.35 * r, 0.65 * r, 0.92 * r) for a in np.linspace(0, 2 * math.pi, 17)[:-1]]
+    hits = [under(x + a, y + b) for a, b in ring]
+    share = sum(1 for q in hits if q is not None and -r <= q.z - z <= 1.2 * r) / len(ring)
+    if share < THROAT_MIN:
+        raise Unsuited(f"The model is too narrow here for a {d:g} mm pour opening. Choose a wider place, or set a smaller pour spout under Air vents on the Scan tab.", P)
+    if share < THROAT:
+        P["notes"].append(f"Only about {5 * round(20 * share)}% of the pour opening meets the model here, so casts fill slowly. Move it in from the edge.")
+    side = [p for p, _ in _cone_points((x, y), z, d, 0.0)] if z > r + KEY_ROOM else []
+    within = sum(1 for p in side if (h := tree.ray_cast(p, up))[0] is not None and h[1].z > 0)
+    if within > 0.05 * len(side):
+        raise Unsuited("The pour opening would run into another part of the model here, because it widens on its way out. Choose a place with more room around it.", P)
+    if any(tree.find_nearest(p)[3] < KEY_ROOM for p in side):
+        P["notes"].append("The pour opening runs close beside another part of the model, so the rubber between them is thin and may tear.")
+    P["pour"]["bad"] = False
+    return {"kind": "pour", "at": [float(x), float(y)], "z": z, "d": d}
+
+
+def _hand_fits(P, tree, co):
+    """Whether the plug placed by hand stays inside the box's sides, and for two
+    halves, whether the cast's sprue comes out of the rubber with the cast."""
+    x, y, z = P["pour"]["at"]
+    q, face, (x0, y0, z0, x1, y1, z1) = P["frame"].inverted() @ Vector((x, y, z)), P["face"], P["cav"]
+    root = P["pour"]["d"] / 2 + (z - face) * math.tan(math.radians(PLUG_DEG))
+    free = min(q.y - y0, y1 - q.y, q.z - z0, z1 - q.z) if P["kind"] == "halves" else min(q.x - x0, x1 - q.x, q.y - y0, y1 - q.y)
+    if free < root + 1.0:
+        P["pour"]["bad"] = True
+        raise Unsuited("The pour opening would run into the side of the box here, because it widens on its way out. Choose a place nearer the middle, or a thicker rubber wall.", P)
+    if P["kind"] != "halves":
+        return
+    n = P["normal"]
+    side = [(p, o.dot(n)) for p, o in _cone_points((x, y), z, P["pour"]["d"], face) if abs(o.dot(n)) > 0.3]
+    # each half leaves along n, the second one the other way: is the model in the way of the rubber on the sprue?
+    caught = sum(1 for p, o in side if tree.ray_cast(p, n if o > 0 else -n)[0] is not None)
+    if caught > 0.1 * len(side):
+        P["notes"].append("The cast's sprue is caught in the rubber at this place, because another part of the model is in the way. Cut the rubber beside it, or choose a place nearer the parting line.")
+
+
+def _vents(co, tris, tree, rods, face, vent_d, vmin, place=True, shut=False):
+    """The rods with a vent added for each pocket of air that a straight one
+    reaches (unless place is False), and how big the pockets are that stay (mm³).
+    shut: the base is closed, so air leaves through the rods alone."""
+    rods = list(rods)
+    have = [{"kind": r["kind"], "top": [*r["at"], face], "dir": (0, 0, -1), "d": r["d"], "h": r["z"] - face} for r in rods]
+    info, stuck = pour.air_traps(co, tris, have, "base", shut=shut), []
+    for p in info["pockets"]:
+        if p["volume"] < vmin:
+            continue
+        q = np.array(p["top"], float)
+        if any(np.hypot(*(q[:2] - r["at"])) < 1.5 * vent_d + r["d"] / 2 for r in rods if r["kind"] == "vent" or not r.get("own")):
+            continue
+        ring = [(0, 0)] + [(math.cos(a) * vent_d / 2, math.sin(a) * vent_d / 2) for a in np.linspace(0, 2 * math.pi, 9)[:-1]]
+        clear = place and q[2] > face + 1 and tree.ray_cast(Vector((q[0], q[1], q[2] - 0.6)), Vector((0, 0, -1)), q[2] - face)[0] is None and all(
+            (h := tree.ray_cast(Vector((q[0] + a, q[1] + b, q[2] - vent_d)), Vector((0, 0, -1)), max(0.1, q[2] - vent_d - face)))[0] is None for a, b in ring)
+        if clear:
+            rods.append({"kind": "vent", "at": [float(q[0]), float(q[1])], "z": float(q[2]), "d": vent_d})
+        else:
+            stuck.append(p["volume"])
+    return rods, stuck
+
+
 def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
     """The rods the rubber goes round (the pour opening and the vents, all down
     through the base), how high the box's floor is, and the screws that hold the
@@ -329,8 +428,8 @@ def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
     elif kind != "face":
         info = pour.air_traps(co, tris, (), "base")
         P["open_mm2"] = info["open_area"]
-        if info["open_area"] < math.pi * (pour_d / 2) ** 2:
-            face = -t
+        hand, small = spec.get("pour_at"), info["open_area"] < math.pi * (pour_d / 2) ** 2
+        if small:
             if line:  # on the parting plane, so each half lets go of it
                 nn, u, v = sp._basis(tuple(line[1]))
                 segs = sp._section_segs(co, tris, np.array(line[0]), nn, u, v)
@@ -341,26 +440,31 @@ def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
                 sug, _ = pour.suggest(co, tris, (), "base", vent_d, 20.0, 1e12, pour_d, t)
                 at = np.array(next(s for s in sug if s["kind"] == "pour")["point"])
             rods.append({"kind": "pour", "at": [float(at[0]), float(at[1])], "z": float(at[2]), "d": pour_d})
+        if hand:
+            P["pour"] = {"by": "hand", "at": hand, "d": pour_d, "closed": not small}
+            usual, rods = rods, [_hand_rod(P, tree, hand, pour_d)]
+            P["pour"]["at"] = [round(v, 3) for v in (*rods[0]["at"], rods[0]["z"])]
+        elif small:
+            P["pour"] = {"by": "suggested", "at": [*rods[0]["at"], rods[0]["z"]], "d": pour_d}
+        if small or hand:
+            face = -t
     P["face"] = face
-    if kind != "face" and spec["vents"]:
-        have = [{"kind": r["kind"], "top": [*r["at"], face], "dir": (0, 0, -1), "d": r["d"], "h": r["z"] - face} for r in rods]
-        info = pour.air_traps(co, tris, have, "base")
-        stuck = 0
-        for p in info["pockets"]:
-            if p["volume"] < vmin:
-                continue
-            q = np.array(p["top"], float)
-            if any(np.hypot(*(q[:2] - r["at"])) < 1.5 * vent_d + r["d"] / 2 for r in rods if r["kind"] == "vent" or not r.get("own")):
-                continue
-            ring = [(0, 0)] + [(math.cos(a) * vent_d / 2, math.sin(a) * vent_d / 2) for a in np.linspace(0, 2 * math.pi, 9)[:-1]]
-            clear = q[2] > face + 1 and tree.ray_cast(Vector((q[0], q[1], q[2] - 0.6)), Vector((0, 0, -1)), q[2] - face)[0] is None and all(
-                (h := tree.ray_cast(Vector((q[0] + a, q[1] + b, q[2] - vent_d)), Vector((0, 0, -1)), max(0.1, q[2] - vent_d - face)))[0] is None for a, b in ring)
-            if clear:
-                rods.append({"kind": "vent", "at": [float(q[0]), float(q[1])], "z": float(q[2]), "d": vent_d})
-            else:
-                stuck += 1
-        if stuck:
-            P["notes"].append(f"{_count(stuck, 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
+    if kind != "face":
+        P.setdefault("pour", {"by": "spouts" if spouts else "base"})
+        by_hand, vents = P["pour"]["by"] == "hand", spec["vents"]
+        if vents or by_hand:
+            rods, stuck = _vents(co, tris, tree, rods, face, vent_d, vmin, vents, by_hand)
+            worse = False
+            if by_hand and stuck:
+                _, was = _vents(co, tris, tree, usual, -t if usual else L["box_seat_mm"], vent_d, vmin, vents, bool(usual))
+                worse = sum(stuck) > sum(was) + vmin
+                if worse:
+                    P["notes"].append(f"This place for the pour opening traps air: {_count(len(stuck), 'pocket')}, about {_cm3(sum(stuck))}, "
+                                      f"{'where no straight vent reaches' if vents else 'without air vents'}. The suggested place leaves {_cm3(sum(was)) if was else 'none'}.")
+            if stuck and vents and not worse:
+                P["notes"].append(f"{_count(len(stuck), 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
+        if spouts and spec.get("pour_at"):
+            P["notes"].append("The model has its own spouts, so the pour opening placed by hand is not used.")
     P["rods"] = rods
     # --- screws up into the original
     P["screws"] = []
@@ -441,9 +545,16 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     else:
         P["cav"] = [lo[0] - t, lo[1] - t, face, hi[0] + t, hi[1] + t, top + depth]
     P["cav"] = [float(x) for x in P["cav"]]
+    if (P.get("pour") or {}).get("by") == "hand":
+        _hand_fits(P, tree, co)
     # --- where a block is cut open
     P["guide"] = None
-    if kind == "block" and (spec["cut"] == "side" or spec["cut"] == "auto" and m["stretch"] > L["block_whole"]):
+    closed = kind == "block" and (P.get("pour") or {}).get("closed")  # rubber under a base that would have been open
+    if closed:
+        P["fit"]["block"]["why"] = "The base is closed around the pour opening, so the block is cut down one side after it cures."
+        if spec["cut"] == "none":
+            P["notes"].append("The base is closed around the pour opening. Without a cut, the original cannot come out of the block.")
+    if kind == "block" and (closed and spec["cut"] != "none" or spec["cut"] == "side" or spec["cut"] == "auto" and m["stretch"] > L["block_whole"]):
         s = seam.suggest(latex, 1.0001)
         if s.get("needed"):
             out = P["frame"].to_3x3().transposed() @ Vector(s["out"])
@@ -454,6 +565,11 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
             a0, a1 = (y0, y1) if on == "x" else (x0, x1)
             P["guide"] = {"on": on, "side": 1 if (out.x if on == "x" else out.y) > 0 else 0,
                           "at": min(max(along, a0 + 8), a1 - 8), "top": min(s["top"] + 10.0, z1 - depth / 2)}
+        elif closed:  # nothing on the model says where: the side nearest the opening, all the way up
+            q = P["frame"].inverted() @ Vector(P["pour"]["at"])
+            x0, y0, _, x1, y1, z1 = P["cav"]
+            _, on, side, at = min((q.x - x0, "x", 0, q.y), (x1 - q.x, "x", 1, q.y), (q.y - y0, "y", 0, q.x), (y1 - q.y, "y", 1, q.x))
+            P["guide"] = {"on": on, "side": side, "at": float(at), "top": top}
         elif spec["cut"] == "side":
             P["notes"].append("Nothing on this model needs a cut: it slides out of the block.")
     deep = (max(P["cav"][5], -P["cav"][2]) if kind == "halves" else P["cav"][5] - face)
@@ -469,7 +585,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
 
 
 class Unsuited(RuntimeError):
-    """This kind of box doesn't suit the model; plan has what does."""
+    """This kind of box, or the place for its pour opening, doesn't suit the model; plan has what does."""
 
     def __init__(self, why, plan_):
         super().__init__(why)
@@ -1114,7 +1230,8 @@ def steps(P, rep):
     out.append("Pour the rubber in one low corner up to the fill line and let it cure.")
     out.append(("Pull out the vent rods. " if rods else "") + "Take off the ends, then the sides, then the base.")
     if P.get("guide"):
-        out.append("Cut the rubber along the raised line, in to the original, and open it to take the original out.")
+        across = " and across the base to the pour opening" if any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]) else ""
+        out.append(f"Cut the rubber along the raised line, in to the original{across}, and open it to take the original out.")
         out.append("Set the sides back round the block to hold the cut shut for each cast.")
     else:
         out.append("Peel the rubber off the original." if kind == "face" else "Turn the block over and work the original out.")
