@@ -43,6 +43,7 @@ LIMITS = ("hand_", "bandage_shell", "plaster_shell", "fiberglass_layers", "flang
 # the other limits in mold_materials.json ("Hand-laid mother mold: ...").
 POINT_R, POINT_H = 2.5, 2.0   # the point on a shim that marks a bolt hole: its radius and height
 NUT = 8.0                     # clear round a bolt hole, for a nut and washer
+SECOND = "Draw the printed flange off its keys and away, then brush the second half of the skin against the edge of the first and let it cure."  # the build sheet has this in full
 CRUMB_MM3 = 500.0             # a loose bit of shell smaller than this is left out
 SHIM_LEAST = 1.0              # a bit of shim smaller than this, cm², is filled with clay instead
 SAMPLES = 2500                # points over a finished piece for the last check
@@ -353,7 +354,7 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
     if loose:  # a key lets go one way only, so those pieces come off one after the other
         for i, k in enumerate(off, 1):
             pieces[k]["order"] = i
-    P.update(pieces=pieces, lay=lay, off=off, fill_mm=round(fill, 1))
+    P.update(pieces=pieces, lay=lay, off=off, second=next((i for i, k in enumerate(lay) if second[k]), None), fill_mm=round(fill, 1))
     return P
 
 
@@ -404,6 +405,11 @@ def _boss(q, t):
     return pl.key_solid(more, sink=-0.5 * t)
 
 
+def _edge(outer, P, short=0.0):
+    """The skin grown to the outer edge of the flanges. That far out it is smooth, so a coarser grid gives the same edge and takes a tenth of the time."""
+    return ms._offset_solid(outer, P["reach"] - short, max(1.5, float(np.max(P["hi"] - P["lo"])) / 300.0), "ms_look_wide")
+
+
 def _shell(outer, P, say):
     """The shell's pieces, before the keys and holes: {piece: [solids, biggest first]}."""
     t, reach, z0 = P["t"], P["reach"], P["z0"]
@@ -411,7 +417,7 @@ def _shell(outer, P, say):
     span = float(np.max(P["hi"] - P["lo"]))
     voxel = max(0.4, span / 450.0)
     say("Shaping the shell round the skin")
-    wall, wide = ms._offset_solid(outer, t, voxel, "ms_look_wall"), ms._offset_solid(outer, reach, voxel, "ms_look_wide") if P["faces"] else None
+    wall, wide = ms._offset_solid(outer, t, voxel, "ms_look_wall"), _edge(outer, P) if P["faces"] else None
     low = _sunk(outer, z0)
     ends = None
     if P["spouts"]:
@@ -518,7 +524,7 @@ def _shims(outer, P, plates, say):
             on = lambda at: tree.find_nearest(Vector(np.array(at) + n * min(1.0, T / 2)))[3] is not None and pl._inside(tree, np.array(at) + n * min(1.0, T / 2))  # noqa: B023, E731
             for r in P["keys"]:
                 if (r["male"], r["female"]) == (face["later"], face["earlier"]) and _on(r, face) and on(r["at"]):
-                    s = _key(r, P)
+                    s = pl.key_solid(r, sink=min(1.5, T / 2))
                     pl._bool(o, s, "UNION")
                     ms._remove(s)
             for r in P["bolts"]:
@@ -537,35 +543,27 @@ def _on(r, face):
     return abs(float(np.array(r["n"]) @ n)) > 0.99999 and abs(float((np.array(r["at"]) - np.array(face["M"].F.translation)) @ n)) < 0.02
 
 
-def _key(q, P):
-    """A key's solid; a ridge goes no further than the flange."""
-    s = pl.key_solid(q, sink=min(1.5, P["shim"] / 2))
-    return s
-
-
 def build(outer, P, plates=(), progress=None):
     """The solids, in the scan's own coordinates. outer: the skin the plan was
     made for, or a lighter copy of it. plates: the printed flange's plates as
     solids, for a skin in two halves. Returns (shims, shells, report): what to
     print, and the shell's pieces with what shows where one catches."""
     say = progress or (lambda t: None)
-    t, reach = P["t"], P["reach"]
+    t = P["t"]
     mine = _shell(outer, P, say)
     lo, hi = P["lo"] - (20, 20, 20), P["hi"] + 20
     rep = {"notes": list(P["notes"])}
     say("Setting the keys and the bolt holes")
     edge = None
     if any(q["kind"] == "ridge" for q in P["keys"]):
-        edge = ms._offset_solid(outer, reach, max(0.4, float(np.max(P["hi"] - P["lo"])) / 450.0), "ms_look_edge")
+        edge = _edge(outer, P, 0.1)  # a hair short of the flange, so no two faces lie in one another
     keys = bolts = 0
     for q in P["keys"]:
         at, n = np.array(q["at"]), np.array(q["n"])
         a, b = pl._holds(mine[q["female"]], at - n * min(1.0, t / 3)), pl._holds(mine[q["male"]], at + n * min(1.0, t / 3))
         if a is None or b is None:
             continue
-        s = _key(q, P)
-        if edge is not None and q["kind"] == "ridge":
-            ms._fast_bool(s, edge, "INTERSECT")
+        s = pl.key_solid(q)
         over = _boss(q, t)
         if over is not None:
             room = pl._cells(P["specs"][q["female"]])
@@ -579,6 +577,8 @@ def build(outer, P, plates=(), progress=None):
                 pl._bool(a, o, "UNION")
                 ms._remove(o)
         pl._bool(a, s, "DIFFERENCE")
+        if edge is not None and q["kind"] == "ridge":  # the hollow is open to the outside, the ridge ends with the flange
+            ms._fast_bool(s, edge, "INTERSECT")
         pl._bool(b, s, "UNION")
         ms._remove(s)
         keys += 1
@@ -634,7 +634,7 @@ def build(outer, P, plates=(), progress=None):
         if mm > max(tol, P["fill_mm"]):
             rep["held"].append(q["label"])
     if rep["held"]:
-        rep["notes"].append(f"{pl._names(rep['held'])} {'have' if len(rep['held']) > 1 else 'has'} to be cut or broken to come off before the next piece is laid.")
+        rep["notes"].append(f"{_list(rep['held'], 'Shim')} {'have' if len(rep['held']) > 1 else 'has'} to be cut or broken to come off before the next piece is laid.")
     rep.update(numbers=label, pieces=len(shells), shims=[q["label"] for q in shims], shim_of={q["label"]: [q["earlier"], q["later"]] for q in shims}, keys=keys, bolts=bolts,
                key_mm=sorted({round(2 * q["r"], 1) for q in P["keys"]}), shell_mm3=round(sum(ms._volume(q["obj"]) for q in shells)))
     marks = [pl._part(pl._patch(tri), f"CATCH_{k + 1}", f"Where piece {k + 1} catches", "catch", (0, 0, 0), 0, None, piece=k) for k, tri in P["marks"].items()]
@@ -716,18 +716,16 @@ def stages(P, rep):
 
 
 def _list(a, word):
-    """"shims 1, 2 and 3"."""
-    return f"{word}{'s' if len(a) > 1 else ''} {pl._names([x.split()[-1] if isinstance(x, str) else x for x in a])}"
+    """"shims 1 and 2", "shims 3 to 9"."""
+    k = [int(x.split()[-1]) if isinstance(x, str) else x for x in a]
+    row = len(k) > 2 and k == list(range(k[0], k[0] + len(k)))
+    return f"{word}{'s' if len(k) > 1 else ''} {f'{k[0]} to {k[-1]}' if row else pl._names(k)}"
 
 
 def steps(P, rep):
     """The order of the work, from the cured skin to the open mother mold (judgment)."""
     st, name, out = stages(P, rep), P["name"].lower(), []
     many, two = len(P["pieces"]) > 1, bool(P["two"])
-    second = None
-    if two:  # the first piece laid over the second half of the skin
-        p, n = np.array(P["two"]["point"], float), pl._unit(P["two"]["normal"])
-        second = next((i for i, k in enumerate(P["lay"]) if float((np.array(P["pieces"][k]["pull"])) @ n) < 0), None)
     size = f"{P['t']:.1f}".rstrip("0").rstrip(".")
     if not many:
         return [f"Release the skin, and lay up the {name} over it, {size} mm thick, down to the bench. Let it set.", "Lift the mother mold straight off the skin."]
@@ -736,13 +734,13 @@ def steps(P, rep):
         if q["shims"]:
             out.append(f"Stand {_list(q['shims'], 'shim')} on the skin along the parting line, keys toward {who}." + (" Set them round the printed flange." if two and i == 0 else "") +
                        " Hold them with clay on the back, tape the joints, and fill the gap along the skin with clay.")
-        out.append(f"Release the skin{', the shims and their keys' if q['shims'] else ''}{' and the flanges already laid' if i else ''}. Lay up {who} over the skin and out to the edge of the flange, "
+        out.append(f"Release {pl._names(['the skin'] + ['the shims with their keys'] * bool(q['shims']) + ['the flanges already laid'] * (i > 0))}. Lay up {who} over the skin and out to the edge of the flange, "
                    f"{size} mm thick. Let it set.")
         if q["shims"]:
             out.append(f"Take off {_list(q['shims'], 'shim')}." + (f" Drill {P['L']['hand_hole_mm']:g} mm through the flange at each of the {q['bolts']} dimples and plug the holes with clay." if q["bolts"] > 1 else
                        f" Drill {P['L']['hand_hole_mm']:g} mm through the flange at the dimple and plug the hole with clay." if q["bolts"] else ""))
-        if two and second is not None and i + 1 == second:
-            out.append("{second half}")
+        if i + 1 == P["second"]:
+            out.append(SECOND)
     n = rep["bolts"]
     out.append((f"Clear the holes and drill on through the flanges behind them. Trim the edges, and bolt the pieces together with {moldbox._count(n, 'bolt')}." if n else "Trim the edges and clamp the flanges together."))
     order = off_order(P, rep)
