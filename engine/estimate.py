@@ -24,7 +24,7 @@ UNITS = {"kg": ("kg", 1.0), "g": ("kg", 0.001), "lb": ("kg", 0.45359237), "oz": 
          "l": ("l", 1.0), "ml": ("l", 0.001), "gal": ("l", 3.785411784), "qt": ("l", 0.946352946), "floz": ("l", 0.0295735296)}
 UNIT_WORD = {"l": "L", "floz": "fl oz"}
 OTHER = {"filament": "Printer filament", "release_agent": "Release agent", "sealer": "Sealer",
-         "fiber": "Glass fiber", "fiberglass_mat": "Fiberglass mat", "fiberglass_resin": "Fiberglass resin", "fiberglass_hardener": "Fiberglass hardener"}
+         "fiber": "Glass fiber", "fiberglass_mat": "Fiberglass mat", "fiberglass_resin": "Fiberglass resin and hardener"}
 PRINT_SKIN_MM = 0.9  # two printed lines
 BOX_PLATE_MM, BOX_EAR_MM = 6.0, 18.0  # a mold box's base plate, and how far its ends stick out (PLATE and EAR in moldbox.py)
 HOURS = {"min": 1 / 60, "h": 1.0, "d": 24.0, "w": 168.0}
@@ -280,7 +280,7 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
     out = {"lines": lines, "buys": [dict(b, key=k, name=word.get(k, k)) for k, b in got.items() if b], "complete": whole,
            "used": round(used, 2) if known else None, "buy": round(spent, 2) if known else None, "casts": inp["casts"], "life": None, "molds": [1, 1], "per_cast": None,
            "extras": [dict({q: r.get(q) for q in ("product", "size", "price", "seller", "url", "read", "own")}, name=OTHER[k], key=k)
-                      for k in ["release_agent", "sealer"] + ["fiber"] * any(q["key"] == "fiber" for q in lines) + ["fiberglass_hardener"] * any(q["key"] == "fiberglass_resin" for q in lines) for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
+                      for k in ["release_agent", "sealer"] + ["fiber"] * any(q["key"] == "fiber" for q in lines) for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
     life = _life(x, mat, inp["casting"])
     if life:
         (lo, hi), src = life

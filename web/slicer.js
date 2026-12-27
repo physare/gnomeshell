@@ -12,6 +12,7 @@
 // direction comes from 2D prefix sums, so one plan takes well under a second.
 import * as THREE from "three";
 import { evaluate, polyVerts, cutNormal, angles, canonical } from "./tree.js";
+import { catchingOf } from "./hidden.js";
 
 const V3 = THREE.Vector3;
 
@@ -337,6 +338,10 @@ function catchBits(tri, D, tol, wt) {
     const nx = tri.nor[f * 3], ny = tri.nor[f * 3 + 1], nz = tri.nor[f * 3 + 2], fb = f * W;
     for (let k = 0; k < K; k++) if (nx * dx[k] + ny * dy[k] + nz * dz[k] < -tol) bits[fb + (k >> 5)] |= 1 << (k & 31);
   }
+  // and what is hidden behind another part along each of them
+  const C = catchingOf(tri, tol), some = [];
+  for (let f = 0; f < tri.n; f++) if (!wt || wt[f]) some.push(f);
+  D.forEach((d, k) => { const m = C.ahead(d, some); for (let i = 0; i < some.length; i++) if (m[i]) bits[some[i] * W + (k >> 5)] |= 1 << (k & 31); });
   return { D, K, W, bits };
 }
 // Planes a piece may be split by: upright every 15° from the box's front,
