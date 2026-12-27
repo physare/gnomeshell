@@ -1,0 +1,511 @@
+"""The pieces of a finished mold, to look at before anything is built.
+
+Every shape here comes from the tools that build it: the skin from skin.py,
+its two halves and the flange from flange.py, the printed mother mold from
+mold_shell.py, a mold box from moldbox.py, the insert from insert.py and the
+slit from seam.py. This file only decides which of them a method has, makes
+them from a lighter copy of the model so it is quick, and works out how they
+come apart. It runs in a Blender of its own (server.py, piece previews), and
+nothing it makes is ever a file to print.
+
+Some pieces the app doesn't build yet: plaster piece molds, mother molds laid
+up by hand and skins in more than two pieces. Those come from the same cuts
+with the thickness known for the material, and carry `approx`, which says so."""
+import contextlib
+import math
+import struct
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+import advisor
+import flange
+import insert as ins
+import mold_shell as ms
+import moldbox
+import seam
+import skin
+
+ROUGH, FINE = 14000, 90000   # triangles of the model the pieces are made from: the first look, and the good one
+SHOW = 160000                # most triangles one piece is drawn with
+CREASE_DEG = 32.0            # an edge sharper than this is drawn as an edge, not smoothed over
+NEUTRAL_MM = 6.0             # judgment: how thick a hand-laid shell is drawn when no thickness is known for it
+HAND = ("bandage", "plaster", "paste", "fiberglass")
+SLIT_SHARE = 0.007           # how wide a slit is drawn, as a share of the model's size: it has to be seen
+
+
+class Trouble(RuntimeError):
+    """The method can't be shown, in words for the screen."""
+
+
+# ------------------------------------------------------------ quick, for looking at
+
+@contextlib.contextmanager
+def quick(voxel):
+    """The same geometry with Blender's fast solver first, and no grid finer
+    than voxel (a share of the size, set by how rough the look may be)."""
+    slow, grow, busy = ms._apply_booleans, ms._offset_solid, []
+
+    def fast(target, cutters, op="DIFFERENCE"):
+        if busy:  # the fast one didn't add up and asks for the careful one
+            return slow(target, cutters, op)
+        busy.append(1)
+        try:
+            for c in cutters:
+                ms._fast_bool(target, c, op)
+        finally:
+            busy.pop()
+        return target
+
+    def coarse(obj, dist, vox, name="ms_tmp_offset", merge=0.1):
+        return grow(obj, dist, max(vox, min(voxel, max(0.3, abs(dist) / 1.5))), name, merge)
+    ms._apply_booleans, ms._offset_solid = fast, coarse
+    try:
+        yield
+    finally:
+        ms._apply_booleans, ms._offset_solid = slow, grow
+
+
+def lighter(obj, most, name="ms_look"):
+    """A copy of the model with about `most` triangles, closed like the model is."""
+    me = obj.data.copy()
+    me.transform(obj.matrix_world)
+    o = ms._new_obj(name, me)
+    n = sum(len(p.vertices) - 2 for p in me.polygons) if len(me.polygons) < 4 * most else len(me.polygons)
+    if n > most:
+        m = o.modifiers.new("ms_less", "DECIMATE")
+        m.ratio, m.use_collapse_triangulate = most / n, True
+        bpy.context.view_layer.update()
+        less = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        o.modifiers.clear()
+        full, o.data = o.data, less
+        ms.mend_closed(o)
+        co, tris = ms._world_tris(o)
+        v0 = abs(ms._tri_volume(*ms._world_tris(obj)))
+        if ms._open_edges(o.data) or abs(abs(ms._tri_volume(co, tris)) - v0) > 0.02 * v0:
+            less, o.data = o.data, full  # it didn't survive: slower, but right
+            bpy.data.meshes.remove(less)
+        else:
+            bpy.data.meshes.remove(full)
+        # its base stays exactly on the floor, where the mold's opening is
+        z0 = float(ms._world_tris(obj)[0][:, 2].min())
+        for v in o.data.vertices:
+            if v.co.z < z0 + 0.02:
+                v.co.z = z0
+        o.data.update()
+    return o
+
+
+def pack(obj):
+    """What the screen draws: a count, then every corner's point (3 floats) and
+    its normal (3 signed bytes and a spare)."""
+    me = obj.data.copy()
+    me.transform(obj.matrix_world)
+    tmp = ms._new_obj("ms_tmp_pack", me)
+    n = len(me.polygons)
+    if n > SHOW:
+        m = tmp.modifiers.new("ms_less", "DECIMATE")
+        m.ratio = SHOW / n
+    tri = tmp.modifiers.new("ms_tri", "TRIANGULATE")
+    tri.keep_custom_normals = False
+    bpy.context.view_layer.update()
+    out = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    ms._remove(tmp)
+    out.polygons.foreach_set("use_smooth", np.ones(len(out.polygons), bool))
+    out.set_sharp_from_angle(angle=math.radians(CREASE_DEG))
+    k = len(out.loops)
+    at, nor, co = np.empty(k, np.int32), np.empty(k * 3, np.float32), np.empty(len(out.vertices) * 3, np.float32)
+    out.loops.foreach_get("vertex_index", at)
+    out.corner_normals.foreach_get("vector", nor)
+    out.vertices.foreach_get("co", co)
+    p = co.reshape(-1, 3)[at]
+    q = np.zeros((k, 4), np.int8)
+    q[:, :3] = np.clip(np.round(nor.reshape(-1, 3) * 127), -127, 127)
+    bpy.data.meshes.remove(out)
+    return struct.pack("<I", k) + p.astype("<f4").tobytes() + q.tobytes(), p.min(0), p.max(0)
+
+
+# ------------------------------------------------------------ the shapes
+
+def _copy(o, name):
+    return moldbox._copy(o, name)
+
+
+def _less(target, other):
+    ms._fast_bool(target, other, "DIFFERENCE")
+    return target
+
+
+def _sunk(o, z0, name="ms_tmp_sunk", by=0.05):
+    """The model with its base a hair lower, so cutting it out leaves no film there."""
+    c = _copy(o, name)
+    for v in c.data.vertices:
+        if v.co.z < z0 + 0.02:
+            v.co.z -= by
+    c.data.update()
+    return c
+
+
+def _inside(latex, t, voxel):
+    """What is inside a finished skin t thick: the scan shrunk by it, open at the base."""
+    z0 = float(ms._world_tris(latex)[0][:, 2].min())
+    long = ms.make_pour_extension(latex, t + 5.0)
+    try:
+        o = ms._offset_solid(long, -t, voxel, "ms_tmp_inside")
+    except RuntimeError:
+        return None
+    finally:
+        ms._remove(long)
+    side = ms._halfspace(Vector((0, 0, z0)), Vector((0, 0, 1)), float(max(latex.dimensions)) * 4 + 100)
+    ms._fast_bool(o, side, "INTERSECT")
+    ms._remove(side)
+    if not len(o.data.polygons):
+        ms._remove(o)
+        return None
+    o = moldbox._main(o)
+    o.name = o.data.name = "ms_look_inside"  # not a passing one: the shell build clears those away
+    return o
+
+
+def _split(solid, specs, name):
+    """A solid in the pieces the cuts make: [(object, spec)]."""
+    co = ms._world_tris(solid)[0]
+    out = []
+    for spec in specs:
+        got = ms._cut_piece(solid, spec, co.min(0) - 20, co.max(0) + 20, 5.0)
+        if got:
+            o = moldbox._main(got[0])
+            o.name = o.data.name = f"{name}_{len(out) + 1}"
+            out.append((o, spec))
+    ms._remove(solid)
+    return out
+
+
+def _pull(spec):
+    p = Vector(spec.get("pull") or (0, 0, 0))
+    if p.length < 1e-6:
+        p = sum((Vector(n).normalized() for c in (spec.get("cells") or [spec.get("hs") or []]) for _, n in c), Vector())
+    return [float(x) for x in (p.normalized() if p.length > 1e-6 else Vector((0, 0, 1)))]
+
+
+def _piece(obj, name, label, material, role, pull=(0, 0, 0), order=0, **more):
+    """role: what moves it apart, and how far (see apart). shown: whether it's
+    out from the start; swap: what gives way when it's turned on."""
+    return dict({"obj": obj, "name": name, "label": label, "material": material, "role": role, "pull": [float(x) for x in pull], "order": int(order),
+                 "approx": None, "shown": True, "swap": []}, **more)
+
+
+def _slits(body, latex, cards, t, size):
+    """Cut the skin open along its seams. Returns the openings, for the screen
+    to spread, and how many couldn't be made."""
+    out, wide, lost = [], max(1.2, size * SLIT_SHARE), 0
+    # the card's inner edge a little inside the model, so the cut goes clean through instead of leaving a film
+    core = ms._offset_solid(latex, -max(0.6, size * 0.003), size / 250.0, "ms_tmp_core")
+    co = ms._world_tris(core)[0]
+    for c in cards:
+        try:
+            card, info = seam.solid(core, c, width=t * 4 + 6 + size * 0.06, thick=wide)
+        except RuntimeError:
+            lost += 1
+            continue
+        ms._fast_bool(body, card, "DIFFERENCE")
+        ms._remove(card)
+        P, o, along = np.array(info["point"]), np.array(info["out"]), np.array(info.get("along") or (0.0, 0.0, 1.0))
+        lo, hi = (-info["back"], info["ahead"]) if c.get("along") else (info["bottom"] - P[2], info["top"] - P[2])
+        # how far in the cut reaches: an upright card starts from the middle of the model, one that leans just under the surface
+        deep = -max(3.0, 2.5 * t) if c.get("along") else float(np.median((co - P) @ o))
+        out.append({"point": P.tolist(), "out": o.tolist(), "along": along.tolist(), "from": round(float(lo), 1), "to": round(float(hi), 1), "wide": round(wide, 2),
+                    "deep": round(deep, 1), "skin": t, "own": bool(c.get("along") or lo + P[2] > co[:, 2].min() + 5)})
+    ms._remove(core)
+    return out, lost
+
+
+def _known(facts):
+    v = (facts.get("thickness_mm") or {}).get("value")
+    return None if v is None else float(v[0] if isinstance(v, (list, tuple)) else v)
+
+
+def _hand_thickness(key, data):
+    """(mm, what to say about it) for a mother mold laid up by hand."""
+    name, t = data["mothers"][key]["name"].lower(), _known(data["mothers"][key]["facts"])
+    why = "GnomeShell doesn't build this piece yet. The shape follows the cuts and the outside of the skin."
+    if t is not None:
+        return t, f"{why} Drawn {t:g} mm thick, the least its data sheet gives."
+    if key == "plaster":
+        t = float(data["limits"]["plaster_shell_mm"]["value"])
+        return t, f"{why} No thickness is published for it. Drawn {t:g} mm thick, the wall set under Limits."
+    return NEUTRAL_MM, f"{why} No thickness is known for {name}, so it is drawn {NEUTRAL_MM:g} mm thick. That is not advice."
+
+
+# ------------------------------------------------------------ each kind of mold
+
+def _brushed(J, latex, say, voxel):
+    """A brushed skin in its mother mold."""
+    data, s, key, seams = J["data"], J["settings"], J["method"], J["seam"]
+    t, c, spouts, notes = float(J["thickness_mm"]), float(J["clearance_mm"]), J.get("spouts") or [], []
+    co = ms._world_tris(latex)[0]
+    size, z0 = float(np.ptp(co, axis=0).max()), float(co[:, 2].min())
+    out, opens = [], []
+    done = J["model"] == skin.FINISHED and seams != "two_piece"
+    rubber = key.split("_")[0]
+    two = None
+    if done:  # the scan is the outside of the skin; what is inside it is worked out from the thickness
+        say("Working out what is inside the skin")
+        outer, sps = latex, spouts
+        original = _inside(latex, t, voxel)
+        if original is None:
+            raise Trouble("The skin is thicker than the scan has room for. If the loaded model is the original, set Loaded model to Original.")
+        if ms._volume(original) < 0.35 * ms._volume(latex):
+            notes.append("The skin fills most of this scan. If the loaded model is the original, set Loaded model to Original.")
+        body = _copy(latex, "ms_tmp_skin")
+    else:
+        original = latex
+        say("Working out the skin")
+        outer, _ = skin.make(latex, t + c, spouts, "ms_look_outer", grid=voxel)
+        sps = skin.grow_spouts(spouts, t + c)
+    if seams == "two_piece":
+        P = flange.plan(latex, J["two"], t, c, data, s, spouts, J["printer"], None, say)
+        parts = flange.build(latex, P, say)
+        both, _ = flange.halves(latex, P, spouts, say)
+        for q in both:
+            out.append(_piece(q["obj"], q["name"], q["label"], rubber, "half", q["pull"]))
+        for q in parts:
+            out.append(_piece(q["obj"], q["name"], q["label"], "printed", "flange", (0, 0, 0), only="apart",
+                              about="Stands along the parting line while the first half is brushed, then comes away. It isn't part of the finished mold."))
+        ext = None
+        if float(s.get("pour_extend_mm") or 0) > 0:
+            ext = ms.make_pour_extension(outer, float(s["pour_extend_mm"]), float(s.get("pour_flare_deg") or 0))
+        say("Making room for both rubber edges in the mother mold")
+        two = flange.join(ext or outer, P, "ms_look_flanged")
+        notes += P["notes"]
+    else:
+        if not done:
+            body, _ = skin.make(latex, t, spouts, "ms_tmp_skin", grid=min(voxel, max(0.35, t / 2.0)))
+        low = _sunk(original, z0)
+        _less(body, low)
+        ms._remove(low)
+        if seams == "slit":
+            say("Opening the skin along its seam")
+            opens, lost = _slits(body, latex, J["cards"], t, size)
+            if lost + int(J.get("cards_left") or 0):
+                notes.append("One opening along a part held out isn't shown. It has to be cut by hand.")
+        if seams == "multi_piece":
+            why = "GnomeShell builds a flange for one seam, not for a skin in this many pieces. The skin is shown parted along the cuts, without edges or keys."
+            for o, spec in _split(body, J["skin_pieces"], "SKIN"):
+                out.append(_piece(o, o.name, f"Skin {o.name.split('_')[-1]}", rubber, "half", _pull(spec), spec.get("order", 0), approx=why))
+        else:
+            o = moldbox._main(body)
+            o.name = o.data.name = "SKIN_1"
+            out.append(_piece(o, "SKIN_1", "Skin, slit open" if opens else "Skin", rubber, "skin", (0, 0, 1), opens=opens))
+    # the mother mold round it
+    mother, about = J["mother"], None
+    kw = J["shell_kw"](sps, bool(two), J.get("insert") if mother == "printed" else None)
+    if mother in HAND:
+        # the app's own contour shell is the same thing: an even wall, with a strip to clamp along each seam and a foot to stand on
+        th, about = _hand_thickness(mother, data)
+        kw.update(shell_style="CONTOUR", contour_mm=th, strip_w_mm=max(18.0, 0.05 * size), strip_t_mm=th, foot_mm=max(8.0, 0.02 * size), bump_r_mm=0.0, stand_h_mm=0.0, notch_gap_mm=1e6, hole_d_mm=0.0, insert=None)
+        if J.get("insert"):
+            notes.append("The insert locks into a printed mother mold, so it isn't shown here.")
+    elif J.get("insert") and str(kw["shell_style"]) == "CONTOUR":
+        kw["insert"] = None
+        notes.append("The insert needs the Box shell style, so it isn't shown here.")
+    say("Building the mother mold" if mother == "printed" else "Shaping the mother mold")
+    shells, rep = _shell(two or outer, J, kw)
+    for o in shells:
+        n = o.name[len(ms.PIECE_PREFIX):]
+        out.append(_piece(o, o.name, f"Mother mold {n}", mother, "shell", list(o.get("pull_direction", (0, 0, 1))), int(o.get("order", 0)), approx=about))
+    cast = _copy(original, "ms_look_cast")
+    if kw.get("insert"):
+        say("Making the insert")
+        spec, box, F = kw["insert"], tuple(rep["box_frame"]), Matrix(rep["frame_R"]).to_4x4()
+        room = ins.filled(spec, box)
+        holder, sil, cup = ins.make_holder(spec, box, F), ins.make_silicone(spec, box), ins.make_cup(spec, box)
+        for o, M in ((room, F), (sil, F), (cup, F @ ins.cup_place(spec, box))):
+            o.data.transform(M)
+            o.data.update()
+        _less(cast, room)
+        ms._remove(room)
+        out.append(_piece(sil, "INSERT", "Silicone insert", "silicone", "insert", (0, 0, -1)))
+        out.append(_piece(holder, "HOLDER", "Insert holder", "printed", "holder", (0, 0, -1)))
+        out.append(_piece(cup, "CUP", "Insert mold", "printed", "cup", shown=False, about="The silicone insert is cast in this. It isn't part of the finished mold."))
+    out += _inner(original, cast)
+    return out, notes
+
+
+def _shell(outer, J, kw):
+    """The mother mold as the build makes it: build_shell, on the lighter skin."""
+    pieces, rep = ms.build_shell(outer, auto_cut=False, units="MM", explode_mm=0, cuts=[(c["point"], c["normal"], c.get("scope") or []) for c in J["cuts"]],
+                                 pieces=J.get("pieces") or None, frame=J.get("frame"), test_slices=False, **kw)
+    if not pieces:
+        raise Trouble("The cuts leave no mother mold pieces. Check them on the Cuts tab.")
+    return pieces, rep
+
+
+def _inner(original, cast):
+    """What stands in the mold: the original while it is made, the cast ever after."""
+    o = original if original.name.startswith("ms_look_inside") else _copy(original, "ms_look_original")
+    return [_piece(cast, "CAST", "Cast", "cast", "cast", swap=["ORIGINAL"]),
+            _piece(o, "ORIGINAL", "Original", "original", "cast", shown=False, swap=["CAST"], about="In the mold's place for the cast while the mold is made.")]
+
+
+def _poured(J, latex, say):
+    """A poured rubber in its printed box."""
+    P = moldbox.plan(latex, J["box"], J["data"], J["settings"], J.get("spouts") or [], J.get("measured"), say)
+    parts, looks, rep = moldbox.build(latex, P, preview=True, progress=say)
+    halves, rubber, out = P["kind"] == "halves", J["method"].split("_")[0], []
+    for q in parts:
+        role = "bed" if q["kind"] == "bed" else "vent" if q["kind"] == "vent" else "base" if "_BASE" in q["name"] else "wall"
+        out.append(_piece(q["obj"], q["name"], q["label"], "printed", role, q["pull"], q["order"]))
+        if role == "bed":
+            out[-1].update(shown=False, swap=["RUBBER_2", "BOX_BASE_2"], about="Holds the original while the first half is poured, then comes off for the second. It isn't part of the finished mold.")
+    for q in looks:
+        if q["kind"] == "original":
+            q["obj"].name = "ms_look_original"
+            out += _inner(q["obj"], _copy(q["obj"], "ms_look_cast"))
+        else:
+            out.append(_piece(q["obj"], q["name"], q["label"], rubber, "rubber", q["pull"], q["order"]))
+            if q["name"] == "RUBBER_2" or not halves:
+                out[-1]["swap"] = ["BOX_BED"] if halves else []
+    for q in out:
+        if q["name"] == "BOX_BASE_2":
+            q["swap"] = ["BOX_BED"]
+    return out, [n for n in rep["notes"]], P["kind"]
+
+
+def _plaster(J, latex, say):
+    """A rigid plaster mold: a block parted along the cuts. Approximate."""
+    t = float(J["data"]["limits"]["plaster_wall_mm"]["value"])
+    known = _known(J["data"]["materials"]["plaster_piece"]["facts"])
+    t = known if known is not None else t
+    why = "GnomeShell doesn't build plaster piece molds yet. The shape is a block parted along the cuts, without keys. " + \
+        (f"Drawn {t:g} mm thick at its thinnest, from the data sheet." if known is not None else f"No thickness is published for it. Drawn with a {t:g} mm wall, the one set under Limits.")
+    say("Shaping the plaster")
+    co = ms._world_tris(latex)[0]
+    lo, hi = co.min(0).astype(float), co.max(0).astype(float)
+    back = J.get("back")  # a relief stands open at its flat back, whichever way that looks
+    lo2, hi2, ax, sg = lo - t, hi + t, 2, -1.0
+    if back is not None:
+        ax = int(np.argmax(np.abs(back)))
+        sg = float(np.sign(back[ax]))
+    (lo2 if sg < 0 else hi2)[ax] = (lo if sg < 0 else hi)[ax]
+    # corners taken off, as a cast block has
+    k, u, v = 0.35 * t, *[a for a in range(3) if a != ax]
+    prof = [(lo2[u] + k, lo2[v]), (hi2[u] - k, lo2[v]), (hi2[u], lo2[v] + k), (hi2[u], hi2[v] - k), (hi2[u] - k, hi2[v]), (lo2[u] + k, hi2[v]), (lo2[u], hi2[v] - k), (lo2[u], lo2[v] + k)]
+    block = moldbox._prism(prof, lo2[ax], hi2[ax], "ms_tmp_block")
+    for w in block.data.vertices:
+        p = w.co.copy()
+        w.co[u], w.co[v], w.co[ax] = p.x, p.y, p.z
+    if ax == 1:
+        block.data.flip_normals()
+    block.data.update()
+    face = (lo if sg < 0 else hi)[ax]
+    low = _copy(latex, "ms_tmp_sunk")
+    for w in low.data.vertices:
+        if abs(w.co[ax] - face) < 0.02:
+            w.co[ax] += sg * 0.05
+    low.data.update()
+    _less(block, low)
+    ms._remove(low)
+    out = []
+    if J["seam"] == "one_piece":
+        o = moldbox._main(block)
+        pull = [0.0, 0.0, 0.0]
+        pull[ax] = -sg
+        out.append(_piece(o, "PLASTER_1", "Plaster mold", "plaster", "block", pull, approx=why))
+    else:
+        for o, spec in _split(block, J["pieces"], "PLASTER"):
+            out.append(_piece(o, o.name, f"Plaster mold {o.name.split('_')[-1]}", "plaster", "shell", _pull(spec), spec.get("order", 0), approx=why))
+        if not out:
+            raise Trouble("The cuts leave no mold pieces. Check them on the Cuts tab.")
+    return out + _inner(latex, _copy(latex, "ms_look_cast")), []
+
+
+# ------------------------------------------------------------ coming apart
+
+def apart(out, lo, hi):
+    """How each piece moves as the mold opens: a list of (pull, start, end, how
+    far) added to it as `moves`. Start and end are shares of the slider. Pieces
+    leave in the order they really come off: what holds the mold together
+    first, then what it held. A layer always goes further than the one inside
+    it, and what a skin or a block lifts off over is cleared by its full height."""
+    size, H = float((hi - lo).max()), float(hi[2] - lo[2])
+    roles = {q["role"] for q in out}
+    lifts = "skin" in roles or any(q["role"] in ("rubber", "block") and abs(q["pull"][2]) > 0.9 for q in out)
+    up = 1.1 * H if "skin" in roles or lifts else 0.0
+    flat = H < 0.45 * size
+    step = 0.42 * size
+    late = [q["order"] for q in out if q["role"] in ("shell", "wall", "base", "vent")]
+    first, last = min(late, default=0), max(late, default=0)
+    span = max(1, last - first)
+    core = np.vstack([ms._world_tris(q["obj"])[0] for q in out if q["role"] in ("cast", "skin", "half", "rubber")])  # everything inside
+    inner = {"half": 0.26, "rubber": 0.26}
+    for q in out:
+        r, pull = q["role"], np.array(q["pull"], float)
+        if r in ("cast", "flange", "cup") or not pull.any():
+            q["moves"] = []
+            continue
+        # off sideways far enough that nothing of it is left over what it was round
+        ends = ms._world_tris(q["obj"])[0] @ pull
+        clear = max(float((core @ pull).max()) - float(ends.min()), 0.0) + 0.05 * size
+        start = 0.26 * (q["order"] - first) / span if last > first and r in ("shell", "wall", "base", "vent") else 0.0
+        far, end = step, start + 0.32
+        if r in ("shell", "wall", "base"):
+            if lifts:
+                far = max(step, clear)
+            if "half" in roles or ("rubber" in roles and not lifts):
+                far = step * 1.45 if r != "wall" else step
+            if lifts and pull[2] > 0.3:  # over the top of what lifts off after it
+                far = max(step, clear) + up / max(0.3, pull[2])
+        elif r in inner and not (r == "rubber" and lifts):
+            start, end, far = 0.2, 0.9, inner[r] * size
+        elif r in ("skin", "rubber", "block"):
+            start, end = (0.0, 1.0) if r == "block" else (0.52, 1.0)
+            far = max(up, 0.5 * size if flat else 0.0) + (0.04 * size)
+        elif r == "holder":
+            start, end, far = 0.1, 0.8, 0.62 * size
+        elif r == "insert":
+            start, end, far = 0.25, 0.9, 0.36 * size
+        elif r == "bed":
+            start, end, far = 0.1, 0.9, 0.5 * size
+        elif r == "vent":
+            start, end, far = 0.0, 0.5, step * 1.1
+        q["moves"] = [{"pull": [float(x) for x in pull], "start": round(start, 3), "end": round(min(1.0, end), 3), "far": round(float(far), 1)}]
+
+
+def shift(q, s):
+    """Where a piece has moved to at share s of the slider (pieces.js has the same)."""
+    d = np.zeros(3)
+    for m in q["moves"]:
+        x = min(1.0, max(0.0, (s - m["start"]) / (m["end"] - m["start"])))
+        d += np.array(m["pull"]) * m["far"] * (x * x * (3 - 2 * x))
+    return d
+
+
+# ------------------------------------------------------------ all of it
+
+def make(latex, J, most=FINE, progress=None):
+    """The pieces of one method. J: method, mother, model, thickness_mm,
+    clearance_mm, seam (its id), cards, two, skin_pieces, cuts, pieces, frame,
+    box, insert, back, settings, data, spouts, printer, measured, and shell_kw,
+    the build's own settings for build_shell. Returns {"pieces", "notes"}."""
+    say = progress or (lambda t: None)
+    if ms._open_edges(latex.data):
+        raise Trouble("The model has holes in its surface. Press Repair mesh on the Scan tab.")
+    say("Making a light copy of the model")
+    o = lighter(latex, most)
+    size = float(max(o.dimensions))
+    kind = None
+    with quick(size / (150.0 if most <= ROUGH else 330.0)):
+        if J["method"] in advisor.BRUSHED:
+            out, notes = _brushed(J, o, say, size / (150.0 if most <= ROUGH else 330.0))
+        elif J["method"] in moldbox.METHODS:
+            try:
+                out, notes, kind = _poured(J, o, say)
+            except moldbox.Unsuited as e:
+                raise Trouble(str(e))
+        else:
+            out, notes = _plaster(J, o, say)
+    co = ms._world_tris(latex)[0]
+    apart(out, co.min(0), co.max(0))
+    return {"pieces": out, "notes": notes, "kind": kind, "size": size}

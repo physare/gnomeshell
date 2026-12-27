@@ -178,6 +178,37 @@ USE
          reason is picked, and Mold findings in the Show menu turns them off.
          Arms, legs and a head are measured one by one, and one that is too
          tight at its narrowest gets an opening of its own.
+       - Preview the pieces (Mold tab, at the top of every method): the
+         finished pieces of that mold in 3D, made from your own model, before
+         anything is built. It works in the background: a big model shows a
+         rough look first and then the good one, and Cancel stops it. The list
+         has every piece with its color and material. Press a piece in the view
+         or in the list to pick it, use the eye to hide it, and Only to see it
+         by itself. Reset brings back the pieces that were out at the start.
+         Pull apart moves the pieces out the way they really come off.
+         Cutaway cuts the mold open from the front, the side or the top, and
+         the slider next to it moves the cut.
+         Each material has one color, the same in every method, so methods can
+         be compared at a glance. The colors are there to tell materials
+         apart; they aren't a brand's own.
+         It goes by what you set up: your cuts, seam cards, planned skin,
+         two-piece skin, mold box, insert and settings. For what you haven't
+         set up, it uses the advisor's suggestion without saving it. One cut
+         that GnomeShell put in by itself counts as not set up. With cuts of
+         your own, Cuts: Yours or Suggested picks between them. Loaded model
+         and Mother mold can be tried here too. None of these choices changes
+         your cuts, settings or builds.
+         The skin, flange, 3D-printed mother mold, mold box and insert are the
+         ones a build makes, from a lighter copy of the model, so they match a
+         build to within about a millimeter. A piece too big for your printer
+         is shown whole; the build splits it. Pieces marked Approximate can't
+         be built by GnomeShell yet: plaster piece molds, mother molds laid up
+         by hand, and skins in more than two pieces. The ? next to one says
+         how thick it is drawn and why.
+         If something it depends on changes, it is made again, or says Out of
+         date. Save picture puts a PNG with a key to the colors in the scan's
+         folder. The build sheet of that method gets a picture of the pieces
+         too, if you looked at the preview first. Esc closes it.
        - Two-piece skin (Mold tab, under the advice): a brushed skin in two
          halves, with a printed flange to brush both against. The loaded model
          has to be the original, with a planned skin. Pick Two halves. The
