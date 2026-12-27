@@ -26,6 +26,8 @@ Done in 0.28.0: a realistic 3D preview of the finished pieces for every method o
 
 Done in 0.29.0: the mother mold and its test slices leave room for the flap at each seam card on a planned skin, and gap webs and printer cuts go along when the model is turned or sized.
 
+Done in 0.30.0: the preview shows seam cards with their flaps and the build's own room for them, and compares two methods side by side.
+
 In order:
 
 1. **Read the full data sheets.** The facts in `engine/mold_materials.json` were read from search excerpts of the makers' pages. Open each source, confirm the value, set `how` to `data sheet`, and fill the blanks: latex hardness, elongation, tear strength and castings per mold; plaster bandage and fiberglass thickness; wax and slip density.
@@ -38,4 +40,4 @@ In order:
 8. **Planned skins, checked against real ones.** Compare a brushed skin with the thickness that was planned, and set the 0.5 mm extra clearance from results instead of judgment. Record the planned thickness with a result. Thicker spots by hand (a filled undercut). Try a shell with room for a seam card's flap on a real skin. Suggest a spot could prefer a side where a cut already runs, so the pieces come off past the flap.
 9. **Mold boxes, checked against a real pour.** Print and pour one of each kind, and set the joint room, printed wall and brace depth from results instead of judgment. Then: a stronger joint where a thin side is split for the printer, a bed that also fills in under overhangs on the first side, and a pour plug that can be placed by hand.
 10. **Build sheets, checked at the bench.** Follow one for each kind of mold and correct the order of work, which is judgment for brushed skins, hand-laid mother molds and plaster pieces. Fill in what still says Not published: time between coats, mix ratio, working time, how long a cast sets, and release agents for each original.
-11. **Preview, next steps.** Skins in more than two pieces with edges and keys, once the flange can do them. A slit skin that bends open as a whole, instead of parting at its lips. Two methods side by side in one view. A picture on the build sheet without opening the preview first. The pieces a printer split makes, with their pegs. The seam cards placed on the Scan tab, with the room the mother mold leaves for their flaps.
+11. **Preview, next steps.** Skins in more than two pieces with edges and keys, once the flange can do them. A slit skin that bends open as a whole, instead of parting at its lips. A comparison picture on the build sheet. A picture on the build sheet without opening the preview first. The pieces a printer split makes, with their pegs.
