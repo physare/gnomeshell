@@ -27,6 +27,8 @@ ul, ol { list-style: none; }
 .head { display: grid; grid-template-columns: 1.3in 1fr; gap: 14pt; align-items: start; }
 .head.bare { grid-template-columns: 1fr; }
 .pic { display: block; width: 1.3in; height: 1.3in; object-fit: contain; }
+.pieces { break-inside: avoid; }
+.pieces img { display: block; width: 4.7in; max-width: 100%; margin: 4pt auto 0; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1pt 16pt; margin-top: 6pt; }
 .kv > div, .facts > div { display: grid; grid-template-columns: 0.85in 1fr; gap: 6pt; break-inside: avoid; }
 .kv > div { padding: 1.3pt 0; border-bottom: 1px solid #ccc; grid-template-columns: 1.15in 1fr; }

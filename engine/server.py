@@ -7,6 +7,7 @@ screens to your browser on http://127.0.0.1:8765, and does the geometry
 with Blender. Only your own computer can reach it.
 """
 
+import base64
 import io
 import json
 import math
@@ -42,6 +43,7 @@ import split as sp  # noqa: E402
 import pour  # noqa: E402
 import web as gapweb  # noqa: E402
 import seam  # noqa: E402
+import flap  # noqa: E402
 import skin  # noqa: E402
 import flange  # noqa: E402
 import photoscan  # noqa: E402
@@ -52,6 +54,7 @@ import measure  # noqa: E402
 import advisor  # noqa: E402
 import estimate  # noqa: E402
 import moldbox  # noqa: E402
+import pieces as moldpieces  # noqa: E402
 import results as moldlog  # noqa: E402
 import sheet  # noqa: E402
 import bambu  # noqa: E402
@@ -63,7 +66,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.25.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.29.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -629,9 +632,7 @@ def _insert_parts(spec, report, folder, bed_mm, latex, skin_mm=0.0, outer=None):
     A_h = _m4(t=(0, 0, -loc[:, 2].min())) @ np.linalg.inv(F)
     parts.append({"name": "HOLDER", "co": co_w, "tris": tris, "A": A_h, "pull": [0, 0, -1], "kind": "holder"})
     # the cup stands beside the shell, on the same face; it prints as made
-    x0, y0, z0, x1, y1, z1 = box
-    half = max(spec["w"], spec["d"]) / 2 + spec["hub_lip"] + spec["cup_fit"] + spec["collar_w"]
-    Wc = F @ _m4(t=(x1 + 30 + half, (y0 + y1) / 2, z0))
+    Wc = F @ np.array(ins.cup_place(spec, box))
     co_c, tris_c = ins.mesh_local(cup)
     parts.append({"name": "CUP", "co": _xf(Wc, co_c), "tris": tris_c, "A": np.linalg.inv(Wc), "pull": [0, 0, 0], "kind": "cup"})
     # the silicone: hanging on the holder, and still in the cup as poured
@@ -668,7 +669,7 @@ def _seam_parts(cards, folder):
     parts, files = [], []
     for k, (card, info, c) in enumerate(made, 1):
         co, tris = ms._world_tris(card)
-        A = seam.flat_matrix(co, info["out"])
+        A = seam.flat_matrix(co, info["out"], info.get("normal"))
         name = f"{STATE['name']} - seam card {k}.stl" if len(made) > 1 else f"{STATE['name']} - seam card.stl"
         ms._write_stl(os.path.join(folder, name), _xf(A, co), tris)
         files.append(name)
@@ -730,6 +731,62 @@ def _two_outer(latex, two, settings, P=None):
         ms._remove(ext)
     STATE["two_outer"] = {"key": key, "name": obj.name, "spouts": spouts, "plan": P}
     return obj, spouts, P
+
+
+def _flap_cards(latex, cards):
+    """The seam cards whose flap stands outside the skin the shell is built
+    round: all of them on an original with a planned skin. A scan of a finished
+    skin has its flap in it already, or was made without one."""
+    return list(cards or []) if _skin(latex)["model"] == skin.ORIGINAL else []
+
+
+def _cards_now(latex, cards):
+    """The cards where the model stands: a test slice at a second size grows it without touching its mesh."""
+    M, f = latex.matrix_world, latex.matrix_world.median_scale
+    if M == Matrix.Identity(4):
+        return cards
+    out = []
+    for c in cards:
+        at = lambda z: (M @ Vector((c["point"][0], c["point"][1], z))).z  # noqa: B023, E731
+        q = dict(c, point=list(M @ Vector(c["point"])))
+        q.update({k: at(c[k]) for k in ("top", "bottom") if c.get(k) is not None})
+        q.update({k: c[k] * f for k in ("back", "ahead") if c.get(k) is not None})
+        out.append(q)
+    return out
+
+
+def _flap_relief():
+    return float(_advisor_data()["limits"]["flange_relief_mm"]["value"])
+
+
+def _with_flaps(latex, outer, cards, settings, collar=False):
+    """What the shell is built round with room for the seam cards' flaps on it:
+    (object, whether the pour collar is on it already). No card, or a finished
+    skin: outer itself, untouched. collar: outer has it already. Kept until
+    something it depends on changes."""
+    cards = _flap_cards(latex, cards)
+    if not cards:
+        return outer, collar
+    ext, flare, relief = float(settings.get("pour_extend_mm") or 0), float(settings.get("pour_flare_deg") or 0), _flap_relief()
+    co, tris = ms._world_tris(outer)
+    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), cards, _skin(latex), relief, {k: load_settings()[k] for k in SEAM_KEYS}, collar or [ext, flare]])
+    had = bpy.data.objects.get(flap.NAME)
+    if had is not None and had.get("key") == key:
+        return had, collar or ext > 0
+    if had is not None:
+        ms._remove(had)
+    progress("Making room for the seam cards' flaps in the mother mold")
+    made = [card for card, _, _ in _seam_cards(_cards_now(latex, cards))]
+    base = ms.make_pour_extension(outer, ext, flare) if ext > 0 and not collar else outer  # the collar follows the skin's own opening, not the flap
+    try:
+        o = flap.join(base, latex, made, _skin_mm(latex), relief)
+    finally:
+        for card in made:
+            ms._remove(card)
+        if base is not outer:
+            ms._remove(base)
+    o["key"] = key
+    return o, collar or ext > 0
 
 
 EDGE_CATCH_MM2 = 60.0  # judgment: less of the rubber edge than this in a piece's way isn't worth a word
@@ -878,7 +935,7 @@ def job_send_flange(settings):
     return _send_plates(parts, settings, "flange", "Set the plate to the printer's under Settings and save the flange again.")
 
 
-def _measure_box(latex, cuts, settings, frame=None, insert=None, two=None):
+def _measure_box(latex, cuts, settings, frame=None, insert=None, two=None, cards=None):
     """The box and its channels as the build will make them, without building."""
     p = dict(ms.DEFAULTS)
     p.update(wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"], holes_per_corner=int(settings["holes_per_corner"]),
@@ -891,6 +948,9 @@ def _measure_box(latex, cuts, settings, frame=None, insert=None, two=None):
     if two:
         outer = _two_outer(latex, two, settings)[0]
         p["pour_extend_mm"] = 0.0  # already on it
+    outer, collar = _with_flaps(latex, outer, cards, settings, bool(two))
+    if collar:
+        p["pour_extend_mm"] = 0.0
     ctx = ms._shell_setup(outer, p, planes, [(c["point"], c["normal"], c.get("scope") or []) for c in cuts], frame, report)
     for k in ("holes", "locks"):
         if ctx.get(k):
@@ -902,19 +962,20 @@ def _measure_box(latex, cuts, settings, frame=None, insert=None, two=None):
     return report
 
 
-def job_box(cuts, settings, frame=None, two=None):
+def job_box(cuts, settings, frame=None, two=None, cards=None):
     """How much bigger the box gets so its bungee channels stay clear of the
     latex, for the view, the printer fit and the insert before a build. tight:
     a corner lacks the room, so moving a cut can change the answer."""
     check_settings(settings)
-    report = _measure_box(_latex(), cuts, settings, frame, two=two)
+    cards = _flap_cards(_latex(), cards)
+    report = _measure_box(_latex(), cuts, settings, frame, two=two, cards=cards)
     out = {"grown_mm": report.get("box_grown_mm", 0), "tight": bool(report.get("corners_tight"))}
-    if two:  # its edges make the box bigger on some sides only, so the whole box
+    if two or cards:  # its edges and flaps make the box bigger on some sides only, so the whole box
         out["box"] = [round(float(v), 3) for v in report["box_frame"]]
     return out
 
 
-def job_insert_only(spec_in, cuts, settings, frame=None, two=None):
+def job_insert_only(spec_in, cuts, settings, frame=None, two=None, cards=None):
     """Just the holder and the cup, without building the shell."""
     latex = _latex()
     check_settings(settings)
@@ -922,18 +983,42 @@ def job_insert_only(spec_in, cuts, settings, frame=None, two=None):
     ins.check(spec)
     t0 = time.time()
     progress("Measuring the box")
-    report = _measure_box(latex, cuts, settings, frame, spec, two)
+    report = _measure_box(latex, cuts, settings, frame, spec, two, cards)
     folder = STATE["folder"]
     for f in ("holder.stl", "holder.3mf", "insert_cup.stl", "insert_cup.3mf"):
         if os.path.isfile(os.path.join(folder, f)):
             os.remove(os.path.join(folder, f))
-    holder, info, _ = _insert_parts(spec, report, folder, settings["bed_mm"], latex, _skin_mm(latex), _two_outer(latex, two, settings)[0] if two else None)
+    holder, info, _ = _insert_parts(spec, report, folder, settings["bed_mm"], latex, _skin_mm(latex), _with_flaps(latex, _two_outer(latex, two, settings)[0] if two else _outer(latex)[0], cards, settings, bool(two))[0] if two or _flap_cards(latex, cards) else None)
     ms._remove(holder)
     progress("Done")
     files = [{"name": f, "size": os.path.getsize(os.path.join(folder, f))}
              for f in ("holder.3mf", "holder.stl", "insert_cup.3mf", "insert_cup.stl")]
     return {"insert": info, "files": files, "folder": folder, "seconds": round(time.time() - t0),
             "holder_url": f"/api/preview/HOLDER.stl?t={int(time.time())}"}
+
+
+def _shell_kw(settings, spouts, two, insert):
+    """The settings as build_shell takes them. A build and the preview of its
+    pieces both use this. What the shell is carved round is made twice, though:
+    in job_build, and in pieces.py (_brushed) for the preview. Room added to one
+    of them belongs in the other too."""
+    return dict(
+        shell_style="CONTOUR" if str(settings.get("shell_style", "BOX")).upper() == "CONTOUR" else "BOX", spouts=spouts,
+        contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
+        strip_t_mm=float(settings["strip_t_mm"]), notch_gap_mm=float(settings["notch_gap_mm"]),
+        foot_mm=float(settings["foot_mm"]), bump_r_mm=float(settings["bump_r_mm"]),
+        stand_h_mm=float(settings.get("stand_h_mm", ms.DEFAULTS["stand_h_mm"])),
+        stand_wall_mm=float(settings.get("stand_wall_mm", ms.DEFAULTS["stand_wall_mm"])),
+        stand_lift_mm=float(settings.get("stand_lift_mm", ms.DEFAULTS["stand_lift_mm"])),
+        wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"],
+        holes_per_corner=int(settings["holes_per_corner"]), hole_edge_mm=settings["hole_edge_mm"],
+        channel_pairs=bool(settings.get("channel_pairs")), pair_gap_mm=float(settings.get("pair_gap_mm", 10)),
+        test_slice_mm=settings["test_slice_mm"], test_slice_style=settings["test_slice_style"],
+        test_slice_at=settings["test_slice_at"], bottom_trim_mm=settings["bottom_trim_mm"],
+        test_slice_band=float(settings.get("test_slice_band", 3.0)),
+        test_slice_whole=bool(settings.get("test_slice_whole", True)),
+        pour_extend_mm=0.0 if two else settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"],
+        insert=ins.spec_from(insert) if insert else None)
 
 
 def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=None, seam_cards=None, two_piece=None):
@@ -961,6 +1046,9 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         if not any(not c[2] and _same_plane(c, two_piece) for c in cut_list):
             raise RuntimeError("The two halves of the skin part along a cut that isn't there any more, or that doesn't run right through. Pick the parting cut again on the Mold tab.")
         outer, spouts, two = _two_outer(latex, two_piece, settings)
+    plain = outer
+    outer, collar = _with_flaps(latex, outer, seam_cards, settings, bool(two))
+    flaps = outer is not plain
 
     # report progress from inside the build
     steps = {"n": 0}
@@ -997,23 +1085,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     t0 = time.time()
     try:
         progress("Shaping the shell round the latex, with its strips and cord notches" if contour and not slices_only else "Building the box")
-        kw = dict(
-            shell_style="CONTOUR" if contour else "BOX", spouts=spouts,
-            contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
-            strip_t_mm=float(settings["strip_t_mm"]), notch_gap_mm=float(settings["notch_gap_mm"]),
-            foot_mm=float(settings["foot_mm"]), bump_r_mm=float(settings["bump_r_mm"]),
-            stand_h_mm=float(settings.get("stand_h_mm", ms.DEFAULTS["stand_h_mm"])),
-            stand_wall_mm=float(settings.get("stand_wall_mm", ms.DEFAULTS["stand_wall_mm"])),
-            stand_lift_mm=float(settings.get("stand_lift_mm", ms.DEFAULTS["stand_lift_mm"])),
-            wall_mm=settings["wall_mm"], hole_d_mm=settings["hole_d_mm"],
-            holes_per_corner=int(settings["holes_per_corner"]), hole_edge_mm=settings["hole_edge_mm"],
-            channel_pairs=bool(settings.get("channel_pairs")), pair_gap_mm=float(settings.get("pair_gap_mm", 10)),
-            test_slice_mm=settings["test_slice_mm"], test_slice_style=settings["test_slice_style"],
-            test_slice_at=settings["test_slice_at"], bottom_trim_mm=settings["bottom_trim_mm"],
-            test_slice_band=float(settings.get("test_slice_band", 3.0)),
-            test_slice_whole=bool(settings.get("test_slice_whole", True)),
-            pour_extend_mm=0.0 if two else settings["pour_extend_mm"], pour_flare_deg=settings["pour_flare_deg"],
-            insert=ins.spec_from(insert) if insert and not slices_only else None)
+        kw = _shell_kw(settings, spouts, collar, None if slices_only else insert)
         if slices_only:
             pieces, report = ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame, **kw)
             if not pieces:
@@ -1073,16 +1145,21 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     paths = ms.export_pieces(folder, units="MM", latex_obj=None, bed_mm=settings["bed_mm"])
     extras, seam_files = [], []
     if kw.get("insert"):
-        holder, insert_info, extras = _insert_parts(kw["insert"], report, folder, settings["bed_mm"], latex, _skin_mm(latex), outer if two else None)
+        holder, insert_info, extras = _insert_parts(kw["insert"], report, folder, settings["bed_mm"], latex, _skin_mm(latex), outer if two or flaps else None)
     if seam_cards and not slices_only:
         progress("Making the seam cards")
         got, seam_files = _seam_parts(seam_cards, folder)
         extras += got
+    flap_info = None
+    if flaps:
+        grew = np.ptp(ms._world_tris(outer)[0], axis=0) - np.ptp(ms._world_tris(plain)[0], axis=0)
+        caught = _edge_catches(plain, outer, piece_specs, settings.get("draft_deg", 2.0))
+        flap_info = {"cards": len(seam_cards), "skin_mm": _skin_mm(latex), "relief_mm": _flap_relief(), "bigger_mm": [round(float(x), 1) for x in grew], "caught": caught}
     two_info, two_files, two_bad = None, [], []
     if two and not slices_only:
         _, fparts, fhalves, two_info = _two_made(latex, two_piece, settings)
         two_bad = _two_open(fparts)
-        held = _edge_catches(skin_only, outer, piece_specs, settings.get("draft_deg", 2.0))
+        held = _edge_catches(skin_only, plain, piece_specs, settings.get("draft_deg", 2.0))
         if held:
             two_info = dict(two_info, notes=two_info["notes"] + [
                 f"Shell piece{'s' if len(held) > 1 else ''} {', '.join(map(str, held))} would catch on the rubber edge the way {'they pull' if len(held) > 1 else 'it pulls'} off. "
@@ -1213,7 +1290,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         "slices": [{"name": o.name, "through": o.get("slice_through", "")} for o in ms._pieces(tests=True)],
         "open_pieces": open_pieces + two_bad,
         "insert": insert_info, "two_piece": two_info,
-        "seam_cards": len(seam_files),
+        "seam_cards": len(seam_files), "flap_room": flap_info,
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "scan_dims": [round(x, 1) for x in latex.dimensions],
         "skin": skin_plan if outer is not latex else None,
@@ -1599,7 +1676,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
             "name": STATE.get("name"), "folder": folder, "seconds": round(time.time() - t0), "slices_only": True}
 
 
-def job_send_test(cuts, settings, pieces=None, frame=None):
+def job_send_test(cuts, settings, pieces=None, frame=None, seam_cards=None):
     """Send test slices: the test slice at the scan's height and at a second
     height (Second size mm taller, grown evenly), each with that height cut
     into its top, sliced in Bambu Studio for a free printer GnomeWork knows (or the one
@@ -1666,6 +1743,8 @@ def job_send_test(cuts, settings, pieces=None, frame=None):
         old = ms.scale_about_section(latex, pt, n, size / h0) if k else None
         try:
             outer, contour_kw["spouts"] = _outer(latex)  # the same skin, on the original at this size
+            outer, collar = _with_flaps(latex, outer, seam_cards, settings)
+            contour_kw["pour_extend_mm"] = 0.0 if collar else settings["pour_extend_mm"]
             out, _ = ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=[dict(x) for x in (pieces or [])],
                                           frame=frame, **contour_kw)
         finally:
@@ -1841,6 +1920,7 @@ def _skin_info(latex):
     data = _advisor_data()
     size = max(latex.dimensions)
     out = dict(c, materials=advisor.skins(size, data), clearance_default=skin.CLEARANCE_MM)
+    out["chosen"] = os.path.isfile(os.path.join(STATE["folder"], SKIN_FILE))  # said by hand, not just where it starts
     if c["model"] != skin.ORIGINAL:
         given = ((_read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}).get("given") or {}).get("methods") or []
         out["suggest"] = next((m.get("id") for m in given if m.get("id") in advisor.BRUSHED), advisor.BRUSHED[0])
@@ -1865,6 +1945,7 @@ def _skin_info(latex):
 def _apply_matrix(latex, mat):
     latex.data.transform(mat)
     latex.data.update()
+    STATE["moved"] = mat @ STATE.get("moved", Matrix.Identity(4))
     sps = _spouts(latex)
     if sps:  # a spout moves and turns with the model
         rot = mat.to_3x3()
@@ -2072,6 +2153,7 @@ def job_prep(op, value=None):
         return _scan_hist(op)
     latex = _latex()
     snap = _scan_snap(latex)
+    STATE["moved"] = Matrix.Identity(4)
     if op == "skin":  # what the model is: the mesh itself stays as it is
         _set_skin(latex, skin.check(value))
         try:
@@ -2175,6 +2257,7 @@ def job_prep(op, value=None):
         STATE["repair_note"] = _repair(latex)
     elif op == "cleanup":
         r = scanclean.clean_scan(latex)
+        STATE["moved"] = r["turn"] @ STATE["moved"]
         said = []
         if r["floor"] and r["bench"]:
             said.append("Took away the floor and the bench it stood on, and closed it flat underneath")
@@ -2193,6 +2276,7 @@ def job_prep(op, value=None):
         said = "Kept what's inside the box and closed it flat underneath"
         # the bottom set a little low leaves a thin slice of the bench top: that's a floor now
         r2 = scanclean.clean_scan(latex, bench=False)
+        STATE["moved"] = r2["turn"] @ r["turn"] @ STATE["moved"]
         if r2["floor"]:
             said += ", and took off a thin slice of the bench left under the bottom of the box"
             r["dropped"] = 1 - (1 - r["dropped"]) * (1 - r2["dropped"])
@@ -2229,6 +2313,7 @@ def job_prep(op, value=None):
     co, tris = ms._world_tris(latex)
     ms._write_stl(os.path.join(STATE["folder"], "prepared.stl"), co, tris)
     info = _scan_info(latex)
+    info["moved"] = [list(r) for r in STATE["moved"]]  # how what was placed on the model goes along with it
     _scan_push(snap)
     if op == "repair":
         info["repair_note"] = STATE.pop("repair_note", "")
@@ -2411,32 +2496,49 @@ def _parts_report(co, cuts, vol):
     return parts
 
 
-def _seam_cards(cards):
+def _seam_cards(cards, said=False):
+    """The cards as solids: [(card, info, what the screen sent)]. said: one that
+    can't be made comes back as (None, {"error"}) for the screen to say so."""
     latex = _latex()
     s = load_settings()
     out = []
     for c in cards or []:
-        card, info = seam.card_solid(latex, c["point"], c["out"], float(c["top"]), width=float(s["seam_w_mm"]),
-                                     thick=float(s["seam_t_mm"]), gap=float(s["seam_gap_mm"]),
-                                     rim_w=float(s["seam_rim_w_mm"]), rim_t=float(s["seam_rim_t_mm"]))
+        try:
+            card, info = seam.solid(latex, c, width=float(s["seam_w_mm"]), thick=float(s["seam_t_mm"]), gap=float(s["seam_gap_mm"]),
+                                    rim_w=float(s["seam_rim_w_mm"]), rim_t=float(s["seam_rim_t_mm"]))
+        except RuntimeError as e:
+            if not said:
+                raise RuntimeError(f"Seam card {len(out) + 1}: {e}")
+            card, info = None, {"error": str(e)}
         out.append((card, info, c))
     return out
 
 
 def job_seam_preview(cards):
     """The seam cards in place against the model, for the view."""
-    made = _seam_cards(cards)
+    # only the card that changed is worked out again
+    s, had, now = load_settings(), STATE.get("seam_seen") or {}, {}
+    base = [STATE.get("name"), STATE.get("latex_rev"), {k: s[k] for k in SEAM_KEYS}]
     co_all, tri_all, infos, off = [], [], [], 0
-    for card, info, _ in made:
-        co, tris = ms._world_tris(card)
-        co_all.append(co)
-        tri_all.append(tris + off)
-        off += len(co)
+    for c in cards or []:
+        key = json.dumps([base, c])
+        if key not in had:
+            card, info, _ = _seam_cards([c], True)[0]
+            if card is not None and not info.get("normal"):
+                info = dict(info, **seam.faces(_latex(), card, info))  # what the mother mold could catch on, now it goes round the flap
+            had[key] = (None, None, info) if card is None else (*ms._world_tris(card), info)
+            if card is not None:
+                ms._remove(card)
+        co, tris, info = now[key] = had[key]
         infos.append(info)
-        ms._remove(card)
+        if co is not None:
+            co_all.append(co)
+            tri_all.append(tris + off)
+            off += len(co)
+    STATE["seam_seen"] = now
     STATE["seam_rev"] = STATE.get("seam_rev", 0) + 1
     if not co_all:
-        return {"url": None, "cards": []}
+        return {"url": None, "cards": infos}
     ms._write_stl(os.path.join(PREVIEW_DIR, "SEAM.stl"), np.vstack(co_all), np.vstack(tri_all))
     return {"url": f"/api/preview/SEAM.stl?rev={STATE['seam_rev']}", "cards": infos}
 
@@ -2457,7 +2559,7 @@ def job_seam_save(cards, open_folder=False):
             os.remove(os.path.join(folder, f))
     files = []
     for k, (card, info, c) in enumerate(made, 1):
-        pts, tris = seam.lay_flat(card, info["out"])
+        pts, tris = seam.lay_flat(card, info["out"], info.get("normal"))
         name = f"{STATE['name']} - seam card {k}.stl" if len(made) > 1 else f"{STATE['name']} - seam card.stl"
         ms._write_stl(os.path.join(folder, name), pts, tris)
         files.append({"file": name, "size": [round(float(x), 1) for x in pts.max(0)], "closed": not ms._open_edges(card.data)})
@@ -2555,7 +2657,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 2"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
@@ -2580,15 +2682,20 @@ def job_advise(inputs=None, peek=False, insert=None):
     if peek and not same:
         return {"methods": []}
     inp = advisor.check_inputs(data, inputs or kept.get("inputs"))
-    m = kept["measures"] if same else measure.measure(latex, s, lim, progress)
+    if same:
+        m, places = kept["measures"], kept.get("places") or {}
+    else:
+        m = measure.measure(latex, s, lim, progress, _gaps_of(latex))
+        places = m.pop("places")
     out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
-        _write_json(path, {"key": key, "measures": m, "inputs": inp, "given": moldlog.snapshot(out, data)})
+        _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "given": moldlog.snapshot(out, data)})
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data))
     try:
         out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
     except RuntimeError:  # the results can't be read; the Results panel says so
         out["similar"] = []
+    out["places"] = places
     return out
 
 
@@ -2681,6 +2788,7 @@ def _shell_inputs(latex, args, settings):
         "cuts": [[[c["point"], c["normal"], c.get("scope") or []] for c in args.get("cuts") or []],
                  [[p.get("pull"), p.get("order")] for p in args.get("pieces") or []], args.get("frame")],
         "insert": args.get("insert") or None, "seam_cards": args.get("seam_cards") or [],
+        **({"flap_room": {"relief_mm": _flap_relief()}} if _flap_cards(latex, args.get("seam_cards")) else {}),
         "two_piece": two and {"point": two["point"], "normal": two["normal"], "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
         "settings": {k: settings.get(k) for k in keys}}))
 
@@ -2787,7 +2895,8 @@ def job_sheet(v):
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
-               picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None)
+               picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
+               pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None, pieces_mother=v.get("pieces_mother"))
     sid = uuid.uuid4().hex[:12]
     SHEETS[sid] = out
     for k in list(SHEETS)[:-30]:
@@ -2845,7 +2954,7 @@ def _web_list(webs):
 
 def job_web_find():
     progress("Looking for gaps")
-    return {"webs": gapweb.find(_latex(), progress)}
+    return {"webs": _gaps_of(_latex())}
 
 
 def job_web_click(point, look):
@@ -3251,7 +3360,9 @@ def worker_main(job_path):
         if job.get("spouts"):
             latex["spouts"] = json.dumps(job["spouts"])
         latex["skin"] = json.dumps(job.get("skin") or {})
-        if a.get("send") == "shell":
+        if a.get("look"):
+            res = _pieces_look(latex, a["look"])
+        elif a.get("send") == "shell":
             res = job_send_shell(a["settings"])
         elif a.get("send") == "parts":
             res = job_send_parts(a["settings"])
@@ -3262,7 +3373,7 @@ def worker_main(job_path):
         elif a.get("box"):
             res = job_box_build(a["box"], a["settings"])
         elif a.get("send"):
-            res = job_send_test(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"))
+            res = job_send_test(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"), a.get("seam_cards"))
         else:
             res = job_build(a["cuts"], a["settings"], a.get("pieces"), a.get("frame"), bool(a.get("slices_only")),
                             a.get("insert"), a.get("seam_cards"), a.get("two_piece"))
@@ -3274,6 +3385,184 @@ def worker_main(job_path):
         _write_json(out, {"error": str(e) or e.__class__.__name__})
     sys.stdout.flush()
     os._exit(0)
+
+
+# ----------------------------------------------------- piece previews
+# The finished pieces of a mold, to look at before anything is built (see
+# pieces.py). One at a time, in a Blender of its own beside the build queue, so
+# neither the window nor a build waits for it: first a rough look, then the good
+# one. Its files stay in folders of their own under the temp folder. What was
+# worked out is kept until the model or something it depends on changes.
+PIECES = {"jobs": [], "next": 1, "lock": threading.Lock(), "scan": None}
+PIECES_KEPT = 12
+PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_")
+
+
+def _pieces_key(shape, args, spouts, limits):
+    s = args["settings"]
+    keep = {k: v for k, v in args.items() if k not in ("settings", "scan")}
+    keys = [k for k in SHELL_KEYS if not k.startswith(("test_slice", "split_", "peg_"))] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
+    return json.dumps([shape, spouts, keep, {k: s.get(k) for k in keys}, limits], sort_keys=True)
+
+
+def job_pieces_scan():
+    """The model as it is now, for a preview to work from. Written again only when it changed."""
+    latex = _latex()
+    if _open_edge_count(latex):
+        raise RuntimeError("The model has holes in its surface, so its mold can't be shown. Press Repair mesh on the Scan tab.")
+    shape, had = _shape_key(latex), PIECES["scan"]
+    if not had or had["shape"] != shape or not os.path.isfile(had["path"]):
+        path = os.path.join(PREVIEW_DIR, f"pieces-scan-{uuid.uuid4().hex[:8]}.stl")
+        ms._write_stl(path, *ms._world_tris(latex))
+        if had:
+            pieces_stop()  # it was reading the old one
+            _drop_file(had["path"])
+        PIECES["scan"] = {"shape": shape, "path": path}
+    return shape, PIECES["scan"]["path"], _spouts(latex)
+
+
+def _pieces_public(j):
+    return {k: j.get(k) for k in ("id", "state", "progress", "error", "look", "seconds", "first_s")}
+
+
+def pieces_start(args):
+    """Show a method's pieces: the ones kept if nothing changed, else a new preview in place of the one running."""
+    if not STATE.get("latex") or not STATE.get("folder"):
+        raise RuntimeError("Load a scan first.")
+    if args.get("scan") not in (None, STATE["name"]):
+        raise RuntimeError("Another scan is open now. Go back to its tab first.")
+    s = load_settings()
+    s.update({k: v for k, v in (args.get("settings") or {}).items() if k in s})
+    check_settings(s)
+    args = dict(args, settings={k: v for k, v in s.items() if k != "gnomework_token"})
+    shape, path, spouts = run_job(job_pieces_scan)  # it waits its turn instead of turning away what is pressed next
+    key = _pieces_key(shape, args, spouts, {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(PIECES_LIMITS)})
+    with PIECES["lock"]:
+        had = next((j for j in PIECES["jobs"] if j["key"] == key and j["state"] in ("running", "done")), None)
+        if had:
+            PIECES["jobs"].remove(had)
+            PIECES["jobs"].append(had)  # the last one used goes last
+        _pieces_kill(had)
+        if had:
+            return _pieces_public(had)
+        j = {"id": PIECES["next"], "key": key, "state": "running", "progress": "Starting", "error": None, "look": None, "proc": None, "started": time.time()}
+        PIECES["next"] += 1
+        j["dir"] = os.path.join(PREVIEW_DIR, f"pieces-{j['id']}")
+        os.makedirs(j["dir"])
+        _write_json(os.path.join(j["dir"], "job.json"), {"name": STATE["name"], "preview_dir": j["dir"], "url_dir": f"pieces-{j['id']}", "scan": path, "spouts": spouts,
+                                                         "skin": {}, "args": {"look": args}})
+        PIECES["jobs"].append(j)
+        old = [x for x in PIECES["jobs"] if x["state"] != "running"]
+        for x in [x for x in old if x["state"] != "done"] + [x for x in old if x["state"] == "done"][:-PIECES_KEPT]:
+            PIECES["jobs"].remove(x)
+            shutil.rmtree(x["dir"], ignore_errors=True)
+    threading.Thread(target=_pieces_run, args=(j,), daemon=True).start()
+    return _pieces_public(j)
+
+
+def _pieces_kill(but=None):
+    for j in PIECES["jobs"]:
+        if j["state"] == "running" and j is not but:
+            j["state"] = "cancelled"
+            if j["proc"] is not None:
+                j["proc"].kill()
+
+
+def pieces_stop():
+    with PIECES["lock"]:
+        _pieces_kill()
+    return {"ok": True}
+
+
+def pieces_state(pid):
+    j = next((x for x in PIECES["jobs"] if x["id"] == pid), None)
+    return _pieces_public(j) if j else {"id": pid, "state": "gone"}
+
+
+def _pieces_run(j):
+    try:
+        flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        with PIECES["lock"]:
+            if j["state"] != "running":
+                return
+            proc = j["proc"] = subprocess.Popen(_worker_cmd(os.path.join(j["dir"], "job.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                stdin=subprocess.DEVNULL, creationflags=flags, text=True, encoding="utf-8", errors="replace")
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line.startswith("@@progress "):
+                j["progress"] = line[len("@@progress "):]
+            elif line == "@@look":
+                j["look"] = _read_json(os.path.join(j["dir"], "look.json"), j["look"])
+                j.setdefault("first_s", round(time.time() - j["started"], 1))
+            print("  [pieces " + str(j["id"]) + "]", line, flush=True)
+        proc.wait()
+        res = _read_json(os.path.join(j["dir"], "result.json"), None)
+        with PIECES["lock"]:
+            if j["state"] == "running":
+                bad = "The preview stopped before it finished. Try again." if res is None else res.get("error")
+                j.update(state="failed" if bad else "done", error=bad, progress="", seconds=round(time.time() - j["started"], 1))
+    except Exception as e:
+        traceback.print_exc()
+        if j["state"] == "running":
+            j.update(state="failed", error=str(e))
+    finally:
+        j["proc"] = None
+
+
+def _pieces_look(latex, a):
+    """In the preview's own Blender: the pieces, rough and then good, as files for the screen."""
+    data, s = _advisor_data(), a["settings"]
+    J = dict(a, data=data, spouts=_spouts(latex), printer=_printer(s), shell_kw=lambda sp_, two, insert: _shell_kw(s, sp_, two, insert), back=None)
+    if a.get("relief") and a["seam"] == "one_piece":
+        co, tris = ms._world_tris(latex)
+        b = measure._flat_back(co, *ms._tri_data(co, tris))
+        J["back"] = None if b is None else [float(x) for x in b[2]]
+    if a["method"] in moldbox.METHODS:
+        J["box"] = moldbox.check(a.get("box"), data)
+    rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
+    for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
+        last = not rough or rev == 2
+        say = progress if not rough else lambda t, w="First look" if not last else "Adding detail": progress(f"{w}: {t[0].lower() + t[1:]}")
+        try:
+            got = moldpieces.make(latex, J, most, say)
+        except Exception:
+            if not last:  # the coarse copy may be too coarse for this shape; the good one still has its turn
+                traceback.print_exc()
+                continue
+            raise
+        out = []
+        for q in got["pieces"]:
+            raw, lo, hi = moldpieces.pack(q["obj"])
+            f = f"{rev}-{q['name']}.bin"
+            with open(os.path.join(PREVIEW_DIR, f), "wb") as fh:
+                fh.write(raw)
+            out.append(dict({k: v for k, v in q.items() if k != "obj"}, url=f"/api/preview/{os.path.basename(PREVIEW_DIR)}/{f}",
+                            lo=[round(float(x), 2) for x in lo], hi=[round(float(x), 2) for x in hi]))
+        for o in list(bpy.data.objects):
+            if o is not latex:
+                ms._remove(o)
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "kind": got["kind"], "size": got["size"]})
+        print("@@look", flush=True)
+    return {"ok": True}
+
+
+def pieces_picture(v):
+    """Save a picture of the preview in the scan's folder, beside its other files. Never over an earlier one."""
+    raw = str(v.get("picture") or "")
+    if not raw.startswith("data:image/png;base64,"):
+        raise RuntimeError("There's no picture to save.")
+    if not STATE.get("folder") or v.get("scan") != STATE["name"]:
+        raise RuntimeError("Another scan is open now. Go back to its tab, then save the picture.")
+    base = safe_name(f"{STATE['name']} - {v.get('title') or 'mold pieces'}")
+    path, k = os.path.join(STATE["folder"], base + ".png"), 1
+    while os.path.exists(path):
+        k += 1
+        path = os.path.join(STATE["folder"], f"{base} {k}.png")
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(raw.split(",", 1)[1]))
+    if v.get("open"):
+        _show_in_folder(path)
+    return {"file": os.path.basename(path), "path": path}
 
 
 # ----------------------------------------------------------------- updates
@@ -3437,6 +3726,8 @@ def _work_waiting():
     n = sum(1 for j in BUILDS["jobs"] if j["state"] in ("queued", "running"))
     if n:
         out.append(f"{n} build{'s' if n != 1 else ''}")
+    if any(j["state"] == "running" for j in PIECES["jobs"]):
+        out.append("piece preview")
     if PHONE is not None and (PHONE.scans.busy() or PHONE.scans.receiving()):
         out.append("phone scan")
     if time.time() - STATE["hold_at"] < HOLD_S:
@@ -3604,7 +3895,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, recent())
         if p.startswith("/api/preview/"):
             sub = p[len("/api/preview/"):].split("/")
-            if len(sub) == 2 and re.fullmatch(r"build-\d+", sub[0]):  # a queued build's own previews
+            if len(sub) == 2 and re.fullmatch(r"(build|pieces)-\d+", sub[0]):  # a queued build's own previews, or a piece preview's
                 return self._file(os.path.join(PREVIEW_DIR, sub[0], os.path.basename(sub[1])))
             return self._file(os.path.join(PREVIEW_DIR, os.path.basename(p)))
         if p.startswith("/api/last_build/"):
@@ -3614,6 +3905,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         if p == "/api/builds":
             return self._send(200, builds_list())
+        if p == "/api/pieces":
+            return self._send(200, pieces_state(int(self.path.partition("?id=")[2] or 0)))
         if p == "/api/tabs":
             return self._send(200, tabs_load())
         if p == "/api/info":
@@ -3738,7 +4031,7 @@ class Handler(BaseHTTPRequestHandler):
                 settings = load_settings()
                 settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})
                 # asked for in the background, so it waits its turn instead of turning away what the person presses next
-                return self._send(200, run_job(job_box, data.get("cuts") or [], settings, data.get("frame"), data.get("two_piece")))
+                return self._send(200, run_job(job_box, data.get("cuts") or [], settings, data.get("frame"), data.get("two_piece"), data.get("seam_cards")))
             if p == "/api/build":
                 settings = load_settings()
                 settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})
@@ -3753,6 +4046,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_box_preview, data.get("box") or {}))
             if p == "/api/two_piece":
                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
+            if p == "/api/pieces":
+                return self._send(200, pieces_stop() if data.get("stop") else pieces_start(data))
+            if p == "/api/pieces_picture":
+                return self._send(200, pieces_picture(data))
             if p == "/api/build_cancel":
                 return self._send(200, build_cancel(int(data.get("id") or 0)))
             if p == "/api/tabs":
@@ -3760,7 +4057,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/insert":
                 settings = load_settings()
                 settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})
-                return self._send(200, self._busy(job_insert_only, data["insert"], data.get("cuts") or [], settings, data.get("frame"), data.get("two_piece")))
+                return self._send(200, self._busy(job_insert_only, data["insert"], data.get("cuts") or [], settings, data.get("frame"), data.get("two_piece"), data.get("seam_cards")))
             if p == "/api/paint_mask":
                 settings = load_settings()
                 settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})
@@ -3972,6 +4269,7 @@ def main():
             except Exception:
                 traceback.print_exc()
             print("  Window closed, quitting." if not STATE["quit"] else "  A newer GnomeShell took over, quitting.", flush=True)
+            pieces_stop()  # nobody is left to look at it
             shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
             if PHONE is not None:
                 PHONE.close()

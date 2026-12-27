@@ -1,0 +1,481 @@
+"""Tests for the preview of a mold's finished pieces, on made-up shapes: every
+method has its pieces, closed; they are the ones a build makes; they come apart
+without going through each other; and nothing but the preview changes.
+
+    python engine/tests/test_pieces.py [Dome|Figure|Mushroom|Striding|HipArm|Relief|Thickness|Build|TwoPiece|Boxes|Apart|Insert|Engine|Colors ...]
+(the groups don't depend on each other, so they can run side by side)
+"""
+import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
+import itertools
+import json
+import os
+import re
+import shutil
+import struct
+import sys
+import tempfile
+import time
+import unittest
+
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+
+import advisor  # noqa: E402
+import mold_shell as ms  # noqa: E402
+import moldbox  # noqa: E402
+import pieces  # noqa: E402
+import preview_jobs as pj  # noqa: E402
+import server  # noqa: E402
+import shapes  # noqa: E402
+
+EVERY = {**shapes.ALL, **shapes.POSED}
+METHODS = tuple(advisor.load_data()["materials"])
+MOTHERS = tuple(advisor.load_data()["mothers"])
+
+
+def model(name):
+    shapes.clear()
+    o = EVERY[name]()
+    return o, pj.measured(o)
+
+
+def tree(o):
+    co, t = ms._world_tris(o)
+    return BVHTree.FromPolygons(co.tolist(), t.tolist())
+
+
+def points(o, n=1500):
+    """Even points over the surface."""
+    co, t = ms._world_tris(o)
+    a, b, c = co[t[:, 0]], co[t[:, 1]], co[t[:, 2]]
+    w = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    rng = np.random.default_rng(0)
+    k, r, s = rng.choice(len(t), n, p=w / w.sum()), np.sqrt(rng.random(n)), rng.random(n)
+    return a[k] * (1 - r)[:, None] + b[k] * (r * (1 - s))[:, None] + c[k] * (r * s)[:, None]
+
+
+def apart_mm(a, b):
+    """How far two surfaces are from each other, both ways: (95 of 100 points, the most)."""
+    d = [[t.find_nearest(Vector(p))[3] for p in points(o)] for o, t in ((a, tree(b)), (b, tree(a)))]
+    return float(np.percentile(np.concatenate(d), 95)), float(max(map(max, d)))
+
+
+def by(got, *roles):
+    return [q for q in got["pieces"] if q["role"] in roles]
+
+
+class Shown(unittest.TestCase):
+    shape = None
+
+    def every(self, name, jobs):
+        o, seen = model(name)
+        before = ms._world_tris(o)[0].copy()
+        for method, mother in jobs:
+            with self.subTest(shape=name, method=method, mother=mother):
+                got = pieces.make(o, pj.job(o, method, seen, mother), pieces.ROUGH)
+                out = got["pieces"]
+                for q in out:
+                    self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
+                    self.assertGreater(ms._volume(q["obj"]), 1.0, q["name"])
+                mats = {q["material"] for q in out}
+                self.assertIn("cast", mats)
+                self.assertIn(method.split("_")[0], mats)
+                if method in advisor.BRUSHED:
+                    self.assertGreaterEqual(len(by(got, "shell")), 2)
+                    self.assertEqual({q["material"] for q in by(got, "shell")}, {mother})
+                    for q in by(got, "shell"):  # what the app can't build says so, and what it can doesn't
+                        self.assertEqual(bool(q["approx"]), mother != "printed")
+                elif method == "plaster_piece":
+                    self.assertTrue(all(q["approx"] for q in by(got, "shell", "block")))
+                else:
+                    self.assertTrue(by(got, "rubber") and by(got, "wall") and by(got, "base"))
+                self.assertLess(np.abs(ms._world_tris(o)[0] - before).max(), 1e-9)  # the model itself is left alone
+                for q in out:
+                    ms._remove(q["obj"])
+
+
+class Dome(Shown):
+    def test_every_method(self):
+        self.every("dome", [(m, "printed") for m in METHODS])
+
+    def test_every_mother_mold(self):
+        self.every("dome", [("latex", m) for m in MOTHERS if m != "printed"])
+
+
+class Figure(Shown):
+    def test_every_method(self):
+        self.every("figure", [(m, "printed") for m in METHODS])
+
+    def test_every_mother_mold(self):
+        self.every("figure", [("latex", m) for m in MOTHERS if m != "printed"])
+
+
+class Mushroom(Shown):
+    def test_every_method(self):
+        self.every("mushroom", [(m, "printed") for m in METHODS])
+
+
+class Striding(Shown):
+    def test_every_method(self):
+        self.every("striding", [(m, "printed") for m in METHODS])
+
+
+class HipArm(Shown):
+    def test_every_method(self):
+        self.every("hip_arm", [(m, "printed") for m in METHODS])
+
+
+class Relief(Shown):
+    def test_every_method(self):
+        self.every("relief", [(m, "printed") for m in METHODS])
+
+    def test_a_standing_relief_opens_at_its_back(self):
+        o, _ = model("relief")
+        from mathutils import Matrix
+        o.data.transform(Matrix.Translation((0, 0, 110)) @ Matrix.Rotation(np.pi / 2, 4, "X"))  # its back looks at +y
+        o.data.update()
+        J = pj.job(o, "plaster_piece", pj.measured(o), seam="one_piece", back=[0.0, 1.0, 0.0])
+        q = by(pieces.make(o, J, pieces.ROUGH), "block")[0]
+        self.assertEqual(q["pull"], [0.0, -1.0, 0.0])
+        co, model_co = ms._world_tris(q["obj"])[0], ms._world_tris(o)[0]
+        self.assertAlmostEqual(co[:, 1].max(), model_co[:, 1].max(), delta=0.1)
+        self.assertAlmostEqual(co[:, 1].min(), model_co[:, 1].min() - 40, delta=0.5)
+
+
+class Thickness(unittest.TestCase):
+    def test_never_invented(self):
+        data = advisor.load_data()
+        t, why = pieces._hand_thickness("paste", data)
+        self.assertEqual(t, 9.5)
+        self.assertIn("data sheet", why)
+        for k in ("bandage", "fiberglass"):
+            t, why = pieces._hand_thickness(k, data)
+            self.assertEqual(t, pieces.NEUTRAL_MM)
+            self.assertIn("No thickness is known", why)
+        self.assertIn("under Limits", pieces._hand_thickness("plaster", data)[1])
+
+    def test_skin_is_as_thick_as_planned_and_slit_right_through(self):
+        o, seen = model("mushroom")
+        J = pj.job(o, "latex", seen)
+        self.assertEqual(J["seam"], "slit")
+        got = pieces.make(o, J, pieces.ROUGH)
+        q = by(got, "skin")[0]
+        t, co = tree(o), ms._world_tris(q["obj"])[0]
+        far = np.array([t.find_nearest(Vector(p))[3] for p in co])
+        self.assertAlmostEqual(np.percentile(far, 98), J["thickness_mm"], delta=0.35)
+        op = q["opens"][0]
+        P, out = np.array(op["point"]), np.array(op["out"])
+        skin = tree(q["obj"])
+        for z in np.linspace(op["from"] + 8, op["to"] - 8, 12):  # looking in through the slit, nothing of the front wall is in the way
+            p = P + np.array(op["along"]) * z
+            hit = skin.ray_cast(Vector(p + out * 200), Vector(-out))
+            self.assertTrue(hit[0] is None or (np.array(hit[0]) - P) @ out < 0, (z, hit[0]))
+
+    def test_finished_skin_keeps_its_outside(self):
+        o, seen = model("dome")
+        got = pieces.make(o, pj.job(o, "latex", seen, model="finished"), pieces.ROUGH)
+        skin, cast = by(got, "skin")[0]["obj"], next(q for q in got["pieces"] if q["name"] == "CAST")["obj"]
+        self.assertAlmostEqual(ms._world_tris(skin)[0][:, 2].max(), ms._world_tris(o)[0][:, 2].max(), delta=0.3)
+        self.assertAlmostEqual(ms._world_tris(o)[0][:, 2].max() - ms._world_tris(cast)[0][:, 2].max(), 3.2, delta=0.6)
+
+
+# ------------------------------------------------------------ against real builds
+
+class _Built(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        server.OUT_ROOT = server.STATE["folder"] = self.dir
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def load(self, name, choice):
+        o, seen = model(name)
+        o.name = "LATEX"
+        server.STATE.update(latex=o.name, name=name, skin_made=None, two_outer=None, gaps_found=None)
+        o["skin"] = json.dumps(choice)
+        return o, seen
+
+    def same(self, mine, real, mm=1.2, label=""):
+        d95, most = apart_mm(mine, real)
+        v = ms._volume(mine) / ms._volume(real)
+        self.assertLess(d95, mm, label)
+        self.assertLess(abs(v - 1), 0.02, label)
+
+
+class Build(_Built):
+    def test_shell_is_the_built_one(self):
+        o, seen = self.load("mushroom", {"model": "original", "material": "latex", "thickness_mm": 3.2, "clearance_mm": 0.5})
+        for style in ("BOX", "CONTOUR"):
+            J = pj.job(o, "latex", seen, settings={"shell_style": style, "split_big_pieces": False, "bed_mm": 600, "bed_d_mm": 600, "bed_h_mm": 600})
+            J["thickness_mm"] = 3.2
+            got = pieces.make(o, J, 40000)
+            mine = {q["name"]: q["obj"] for q in by(got, "shell")}
+            for n, q in mine.items():
+                q.name = "MINE_" + n
+            server.job_build(J["cuts"], J["settings"], J["pieces"])
+            real = {q.name: q for q in ms._pieces()}
+            self.assertEqual(set(mine), set(real))
+            for n in mine:
+                self.same(mine[n], real[n], label=(style, n))
+                self.assertGreater(np.dot(next(q for q in got["pieces"] if q["name"] == n)["pull"], list(real[n]["pull_direction"])), 0.999)
+            for q in got["pieces"]:
+                ms._remove(q["obj"])
+
+
+class TwoPiece(_Built):
+    def test_halves_flange_and_shell_are_the_built_ones(self):
+        t = 9.5
+        o, seen = self.load("mushroom", {"model": "original", "material": "urethane_brush", "thickness_mm": t, "clearance_mm": 0.5})
+        J = pj.job(o, "urethane_brush", seen, thickness_mm=t, settings={"split_big_pieces": False, "bed_mm": 600, "bed_d_mm": 600, "bed_h_mm": 600})
+        if J["two"] is None:
+            u = seen[1]["upright"][0]
+            neg = [-v for v in u["normal"]]
+            J["two"], J["seam"] = {"point": u["point"], "normal": u["normal"]}, "two_piece"
+            J["cuts"], J["pieces"] = pj.cut_args([u], [{"hs": [(u["point"], u["normal"])], "pull": u["normal"]}, {"hs": [(u["point"], neg)], "pull": neg}])
+        got = pieces.make(o, J, 40000)
+        mine = {q["name"]: q for q in got["pieces"]}
+        for n, q in mine.items():
+            q["obj"].name = "MINE_" + n
+        _, parts, halves, _ = server._two_made(o, J["two"], J["settings"])
+        real = {q["name"]: q["obj"] for q in parts + halves}
+        flange = {n for n in mine if n.startswith("FLANGE")}
+        self.assertEqual(len(flange), len(parts))
+        for n in ("SKIN_HALF_1", "SKIN_HALF_2"):
+            self.same(mine[n]["obj"], real[n], label=n)
+        self.assertAlmostEqual(sum(ms._volume(mine[n]["obj"]) for n in flange) / sum(ms._volume(q["obj"]) for q in parts), 1, delta=0.03)
+
+
+class Boxes(_Built):
+    def test_boxes_are_the_built_ones(self):
+        for name, method in (("dome", "urethane_pour"), ("mushroom", "silicone_pour")):
+            o, seen = self.load(name, {"model": "finished"})
+            J = pj.job(o, method, seen)
+            got = pieces.make(o, J, 40000)
+            mine = {q["name"]: q["obj"] for q in got["pieces"]}
+            for n, q in mine.items():
+                q.name = "MINE_" + n
+            P = moldbox.plan(o, J["box"], J["data"], J["settings"], [], seen[0])
+            parts, looks, _ = moldbox.build(o, P)
+            for q in parts + [q for q in looks if q["kind"] == "rubber"]:
+                self.same(mine[q["name"]], q["obj"], label=(name, q["name"]))
+            self.assertEqual(set(mine) - {"CAST", "ORIGINAL"}, {q["name"] for q in parts + looks} - {"ORIGINAL"})
+
+
+# ------------------------------------------------------------ coming apart
+
+class Apart(unittest.TestCase):
+    """Rigid pieces that come off cleanly never go through each other or the cast."""
+
+    def overlap(self, a, b, da, db):
+        co = [ms._world_tris(q["obj"])[0] + d for q, d in ((a, da), (b, db))]
+        if (co[0].max(0) < co[1].min(0) + 0.01).any() or (co[1].max(0) < co[0].min(0) + 0.01).any():
+            return 0.0
+        x, y = moldbox._copy(a["obj"], "ms_tmp_x"), moldbox._copy(b["obj"], "ms_tmp_y")
+        for o, d in ((x, da), (y, db)):
+            for v in o.data.vertices:
+                v.co += Vector(d)
+            o.data.update()
+        ms._fast_bool(x, y, "INTERSECT")
+        v = ms._volume(x) if len(x.data.polygons) else 0.0
+        ms._remove(x)
+        ms._remove(y)
+        return v
+
+    def check(self, name, method, mother="printed", share=0.0015):
+        o, seen = model(name)
+        J = pj.job(o, method, seen, mother)
+        got = pieces.make(o, J, 8000)
+        rigid = [q for q in got["pieces"] if q["name"] != "ORIGINAL" and q["shown"] and q.get("only") != "apart"]
+        soft = {"skin", "half", "rubber"}
+        for s in (0.05, 0.15, 0.3, 0.45, 0.6, 0.8, 1.0):
+            for a, b in itertools.combinations(rigid, 2):
+                if (a["role"] in soft or b["role"] in soft) and "cast" in (a["role"], b["role"]):
+                    continue  # rubber stretches over what it is peeled from
+                da, db = pieces.shift(a, s), pieces.shift(b, s)
+                if np.allclose(da, db):
+                    continue
+                v = self.overlap(a, b, da, db)
+                least = min(ms._volume(a["obj"]), ms._volume(b["obj"]))
+                self.assertLess(v, share * least + 30, (name, method, s, a["name"], b["name"], round(v)))
+
+    def test_dome_brushed(self):
+        self.check("dome", "latex")
+
+    def test_dome_poured_and_plaster(self):
+        for m in ("urethane_pour", "plaster_piece"):
+            self.check("dome", m)
+
+    def test_hand_laid(self):
+        self.check("dome", "latex", "fiberglass")
+
+    def test_mushroom_brushed(self):
+        self.check("mushroom", "latex")
+
+    def test_mushroom_poured(self):
+        self.check("mushroom", "urethane_pour")
+
+    def test_mushroom_plaster(self):
+        self.check("mushroom", "plaster_piece")
+
+    def test_figure(self):
+        self.check("figure", "latex")
+
+    def test_striding(self):
+        self.check("striding", "latex")
+
+    def test_striding_poured(self):
+        self.check("striding", "silicone_pour")
+
+    def test_everything_ends_clear(self):
+        for name in ("dome", "figure"):
+            o, seen = model(name)
+            for m in ("latex", "urethane_pour"):
+                got = pieces.make(o, pj.job(o, m, seen), 8000)
+                for q in got["pieces"]:
+                    if q["role"] in ("skin", "rubber", "shell"):
+                        self.assertGreater(np.linalg.norm(pieces.shift(q, 1.0)), 0.2 * got["size"], q["name"])
+                    self.assertLess(np.linalg.norm(pieces.shift(q, 0.0)), 1e-9)
+
+
+class Insert(unittest.TestCase):
+    def test_insert_hangs_in_a_hollow_cast(self):
+        o, seen = model("dome")
+        spec = {"shape": "round", "w": 60, "d": 60, "h": 45}
+        import insert as ins
+        spec = {**ins.DEFAULTS, **spec}
+        got = pieces.make(o, pj.job(o, "latex", seen, insert=spec), pieces.ROUGH)
+        q = {x["name"]: x for x in got["pieces"]}
+        for n in ("INSERT", "HOLDER", "CUP"):
+            self.assertIn(n, q)
+        self.assertEqual((q["INSERT"]["material"], q["HOLDER"]["material"], q["CUP"]["shown"]), ("silicone", "printed", False))
+        gone = ms._volume(q["ORIGINAL"]["obj"]) - ms._volume(q["CAST"]["obj"])
+        self.assertAlmostEqual(gone / ins.displaced_mm3(ins.spec_from(spec)), 1, delta=0.06)
+        hand = pieces.make(o, pj.job(o, "latex", seen, "bandage", insert=spec), pieces.ROUGH)
+        self.assertNotIn("INSERT", {x["name"] for x in hand["pieces"]})
+        self.assertTrue(any("insert" in n for n in hand["notes"]))
+
+
+# ------------------------------------------------------------ in the engine
+
+class Engine(_Built):
+    """Through the engine's own requests, in a Blender of its own."""
+
+    def setUp(self):
+        super().setUp()
+        server.SETTINGS_FILE = os.path.join(self.dir, "settings.json")
+        server.PIECES.update(jobs=[], scan=None)
+        self.run_job, server.run_job = server.run_job, lambda fn, *a: fn(*a)  # this is the main thread
+
+    def tearDown(self):
+        server.pieces_stop()
+        server.run_job = self.run_job
+        super().tearDown()
+
+    def ask(self, o, seen, **more):
+        J = pj.job(o, "latex", seen, **more)
+        body = {k: J[k] for k in ("method", "mother", "model", "thickness_mm", "clearance_mm", "seam", "cards", "two", "skin_pieces", "cuts", "pieces", "box", "insert", "settings", "measured")}
+        return json.loads(json.dumps(dict(body, frame=None, relief=False, scan=server.STATE["name"])))
+
+    def wait(self, pid, t=60):
+        end = time.time() + t
+        while time.time() < end and server.pieces_state(pid)["state"] == "running":
+            time.sleep(0.1)
+        return server.pieces_state(pid)
+
+    def files(self):
+        return {f: os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(self.dir) for f in fs}
+
+    def test_runs_keeps_and_changes_nothing(self):
+        o, seen = self.load("dome", {"model": "finished"})
+        with open(os.path.join(self.dir, "shell.3mf"), "w") as f:
+            f.write("a build")
+        before, body = self.files(), self.ask(o, seen)
+        j = server.pieces_start(body)
+        self.assertIn("piece preview", server._work_waiting())
+        j = self.wait(j["id"])
+        self.assertEqual(j["state"], "done", j)
+        self.assertNotIn("piece preview", server._work_waiting())
+        self.assertFalse(j["look"]["rough"])
+        self.assertEqual(self.files(), before)  # no settings saved, no build file touched
+        q = j["look"]["pieces"][0]
+        self.assertRegex(q["url"], r"^/api/preview/pieces-\d+/")
+        with open(os.path.join(server.PREVIEW_DIR, *q["url"].split("/")[3:]), "rb") as f:
+            raw = f.read()
+        self.assertEqual(len(raw), 4 + struct.unpack("<I", raw[:4])[0] * 16)
+        self.assertEqual(server.pieces_start(body)["id"], j["id"])  # nothing changed: the one kept
+        self.assertEqual(server.pieces_start(dict(body, settings=dict(body["settings"], bambu_path="x")))["id"], j["id"])  # not something it depends on
+        k = server.pieces_start(dict(body, settings=dict(body["settings"], wall_mm=9)))
+        self.assertNotEqual(k["id"], j["id"])
+        server.pieces_stop()
+        self.assertEqual(server.pieces_state(k["id"])["state"], "cancelled")
+        self.assertNotIn("piece preview", server._work_waiting())
+        # another shape is another preview
+        for v in o.data.vertices:
+            v.co *= 1.1
+        o.data.update()
+        n = server.pieces_start(body)
+        self.assertNotIn(n["id"], (j["id"], k["id"]))
+        self.assertEqual(self.wait(n["id"])["state"], "done")
+
+    def test_says_what_is_wrong(self):
+        o, seen = self.load("dome", {"model": "finished"})
+        body = self.ask(o, seen)
+        with self.assertRaisesRegex(RuntimeError, "Another scan"):
+            server.pieces_start(dict(body, scan="other"))
+        with self.assertRaisesRegex(RuntimeError, "Wall"):
+            server.pieces_start(dict(body, settings=dict(body["settings"], wall_mm=-1)))
+        j = self.wait(server.pieces_start(dict(body, method="urethane_pour", box={"method": "urethane_pour", "kind": "face"}))["id"])
+        self.assertEqual(j["state"], "failed")
+        self.assertIn("An open face suits reliefs", j["error"])
+        import bmesh
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bmesh.ops.delete(bm, geom=bm.faces[:3], context="FACES")
+        bm.to_mesh(o.data)
+        bm.free()
+        with self.assertRaisesRegex(RuntimeError, "holes"):
+            server.pieces_start(body)
+
+    def test_picture_never_goes_over_another(self):
+        o, _ = self.load("dome", {"model": "finished"})
+        v = {"scan": "dome", "title": "brushed latex", "picture": "data:image/png;base64,iVBORw0KGgo="}
+        a, b = server.pieces_picture(v)["file"], server.pieces_picture(v)["file"]
+        self.assertEqual((a, b), ("dome - brushed latex.png", "dome - brushed latex 2.png"))
+        with self.assertRaises(RuntimeError):
+            server.pieces_picture(dict(v, scan="other"))
+
+
+# ------------------------------------------------------------ the colors
+
+class Colors(unittest.TestCase):
+    """Materials seen together stay apart, also for color-blind eyes, and clear
+    of the red and the blue that mean something in the view."""
+    SEES = {"everyone": np.eye(3),
+            "protan": np.array([[.152286, 1.052583, -.204868], [.114503, .786281, .099216], [-.003882, -.048116, 1.051998]]),
+            "deutan": np.array([[.367322, .860646, -.227968], [.280085, .672501, .047413], [-.011820, .042940, .968881]])}
+
+    def lab(self, h, m):
+        c = np.array([int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)])
+        c = np.clip(m @ np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4), 0, 1)
+        lms = np.cbrt(np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]]) @ c)
+        return 100 * np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]]) @ lms
+
+    def test_told_apart(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "web", "pieces.js"), encoding="utf-8") as f:
+            block = f.read().split("export const MATERIALS = {")[1].split("\n};")[0]
+        col = dict(re.findall(r"(\w+): \{ name: \"[^\"]+\", color: \"(#[0-9a-f]{6})\"", block))
+        self.assertEqual(set(col), {"latex", "urethane", "silicone", "printed", "plaster", "bandage", "paste", "fiberglass", "cast", "original"})
+        for who, m in self.SEES.items():
+            L = {k: self.lab(v, m) for k, v in {**col, "catches": "#e5674a", "gap": "#5fc7d9"}.items()}
+            for a, b in itertools.combinations(L, 2):
+                d = float(np.linalg.norm(L[a] - L[b]))
+                self.assertGreater(d, 4 if "gap" in (a, b) else 7.5, (who, a, b, round(d, 1)))
+
+
+if __name__ == "__main__":
+    unittest.main(argv=sys.argv[:1] + (sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [a for a in sys.argv[1:] if not a.endswith(".py")]))

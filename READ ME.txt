@@ -133,7 +133,7 @@ USE
          for the thick spots. The 0.5 mm it starts at is our judgment, not a
          measured value. Print a test slice and try it over the real skin
          before you print the shell. A seam card's flap isn't part of the skin
-         GnomeShell shows. The edges of a two-piece skin are: see Two-piece
+         GnomeShell shows, but the shell leaves room for it. The edges of a two-piece skin are: see Two-piece
          skin below.
          The choice is kept with the scan, and Ctrl+Z takes a change back. On
          the Mold tab, Design from the original on a brushed-skin method fills
@@ -168,6 +168,47 @@ USE
          kept in Documents\Mold Shells\mold limits.json, so updates leave them
          alone. Reset limits puts them back. The amounts are estimates, and
          the advice is guidance: test on something small first.
+         A reason with an eye can be pressed, and the view turns to the
+         place: each closed gap with its number, the suggested seam, parting
+         line or cuts as a line on the surface, thin parts, and overhang that
+         remains. Press it again to let go. The button under it takes the gap
+         or seam on to Gap webs, Seam card, Two-piece skin, Mold box or Cuts,
+         where you can adjust it; Cuts replaces the ones there, and Ctrl+Z
+         brings them back. The marks show only on the Mold tab or while a
+         reason is picked, and Mold findings in the Show menu turns them off.
+         Arms, legs and a head are measured one by one, and one that is too
+         tight at its narrowest gets an opening of its own.
+       - Preview the pieces (Mold tab, at the top of every method): the
+         finished pieces of that mold in 3D, made from your own model, before
+         anything is built. It works in the background: a big model shows a
+         rough look first and then the good one, and Cancel stops it. The list
+         has every piece with its color and material. Press a piece in the view
+         or in the list to pick it, use the eye to hide it, and Only to see it
+         by itself. Reset brings back the pieces that were out at the start.
+         Pull apart moves the pieces out the way they really come off.
+         Cutaway cuts the mold open from the front, the side or the top, and
+         the slider next to it moves the cut.
+         Each material has one color, the same in every method, so methods can
+         be compared at a glance. The colors are there to tell materials
+         apart; they aren't a brand's own.
+         It goes by what you set up: your cuts, seam cards, planned skin,
+         two-piece skin, mold box, insert and settings. For what you haven't
+         set up, it uses the advisor's suggestion without saving it. One cut
+         that GnomeShell put in by itself counts as not set up. With cuts of
+         your own, Cuts: Yours or Suggested picks between them. Loaded model
+         and Mother mold can be tried here too. None of these choices changes
+         your cuts, settings or builds.
+         The skin, flange, 3D-printed mother mold, mold box and insert are the
+         ones a build makes, from a lighter copy of the model, so they match a
+         build to within about a millimeter. A piece too big for your printer
+         is shown whole; the build splits it. Pieces marked Approximate can't
+         be built by GnomeShell yet: plaster piece molds, mother molds laid up
+         by hand, and skins in more than two pieces. The ? next to one says
+         how thick it is drawn and why.
+         If something it depends on changes, it is made again, or says Out of
+         date. Save picture puts a PNG with a key to the colors in the scan's
+         folder. The build sheet of that method gets a picture of the pieces
+         too, if you looked at the preview first. Esc closes it.
        - Two-piece skin (Mold tab, under the advice): a brushed skin in two
          halves, with a printed flange to brush both against. The loaded model
          has to be the original, with a planned skin. Pick Two halves. The
@@ -356,7 +397,10 @@ USE
          add a cut. An upright cut can go through the whole model or just
          one level (the picker under it); Suggest cuts only cuts the level
          that's too wide, where the cut is solid, so you don't get thin
-         slivers. A part thinner than 20 mm is flagged in the list. Split
+         slivers. The cuts go along when you turn or resize the model, and
+         Ctrl+Z puts them back; one that can't go along exactly says what
+         changed, and parts that no longer fit are named.
+         A part thinner than 20 mm is flagged in the list. Split
          and save parts
          saves "<name> - part 1.stl" and so on in the scan's folder, with
          one peg on the part below each cut and a matching hole in the part
@@ -429,7 +473,26 @@ USE
          top should be (click again for another card), or Suggest a spot:
          it checks whether the skin has to stretch over something bigger
          round than the narrowest part below it, and if so puts a card up
-         the plainest side. Each card's top has a slider. Sticks out (50 mm),
+         the plainest side. An arm, a leg or a head that is too tight on its
+         own gets a card too, and that one leans the way the limb does, up to
+         level. Each card's top has a slider, and Lean tips it over to
+         either side; a card that leans has a length instead of a top, and
+         Turn swings it round the line where it meets the model. If a piece
+         of the mother mold would catch on a leaning card as it comes off,
+         the card says so and Build shell asks before it builds. A card that
+         can't open the skin along its whole line isn't made, and says why:
+         cut that opening by hand. Cards stay in place when you turn or
+         resize the model.
+         The flap needs room in the shell. With Loaded model set to Original,
+         the shell and the test slices go round it: the card with your
+         planned skin and clearance on both sides, and a little more in the
+         corner where it leaves the skin (the last number is under Limits on
+         the Mold tab, and is our judgment). The walls stay as thick, so the
+         box gets bigger where a flap stands out. A smaller Sticks out makes
+         it smaller. The pieces have to come off past the flap: a card where
+         two pieces part is best, and the card says so if one would catch. A
+         scan of a finished skin is fitted as it is, flap or no flap.
+         Sticks out (50 mm),
          Thickness, Gap to model (0 fits exactly) and a Stiff edge along the
          outer edge are settings. Save seam card STL saves each card laid
          flat as "<name> - seam card.stl" in the scan's folder. Cards show
@@ -441,6 +504,7 @@ USE
          Find gaps looks for them; Click a gap, then click it in the view,
          fills it at the angle that covers the most of the gap. Each web has
          Turn and Tilt sliders; Thickness (1 mm) is shared. It shows in blue;
+         Webs you haven't added yet go along when you turn or resize the model.
          Add webs joins them onto the model and Ctrl+Z takes them off. A gap
          has to be see-through from some angle to be found.
          The web bends where it has to so it meets the model all round,

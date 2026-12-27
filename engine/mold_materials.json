@@ -1373,7 +1373,7 @@
   "flange_relief_mm": {
    "value": 1.5,
    "unit": "mm",
-   "label": "Two-piece skin: extra room where the edge leaves the skin",
+   "label": "Two-piece skin and seam cards: extra room where an edge or a flap leaves the skin",
    "min": 0,
    "max": 10,
    "basis": "judgment"
