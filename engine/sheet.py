@@ -172,6 +172,10 @@ class _Sheet:
             out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them")))
         else:
             out.append(self.row("Mother mold", "None needed"))
+        spot = (self.box or {}).get("pour") if self.kind == "poured" and (self.box or {}).get("kind") != "face" else None
+        if spot:
+            own = f", {spot['d']:g} mm across" if spot.get("d") else ""
+            out.append(self.row("Pour opening", {"hand": "Placed by hand", "suggested": "Suggested place", "spouts": "The model's own spouts"}.get(spot["by"], "Through the base") + own))
         if self.kind == "rigid":
             b = self.box
             out.append(self.row("Pieces", ", ".join([_n(b["pieces"], "plaster piece")] + ([_n(len(b["dams"]), "printed dam")] if b["dams"] else []) + ([_n(b["keys"], "key")] if b["keys"] else [])) if b else
@@ -527,6 +531,16 @@ class _Sheet:
             return {"title": title, "by_hand": None, "none": t, "list": [], "standing": None, "file": None, "extra": self._loose_cards()}
         cut = [f"{q['piece'].replace('SHELL_', 'Shell ')} into {q['parts']}" for q in b.get("split") or []]
         notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they do not leak." if boxed else ".")] if cut else []
+        laps = [q for q in b.get("split") or [] if q.get("lap_mm")]
+        if laps:
+            notes.append(f"The parts of a wall overlap by {max(q['lap_mm'] for q in laps):g} mm. Lay the ones with the overlap on the outside down first, spread glue over the whole overlap, and clamp it until it sets.")
+        strips = [q for q in b.get("split") or [] if q.get("strips")]
+        if strips:
+            notes.append(f"A base in parts: glue the parts edge to edge on a flat table, inner face up. Then glue {_and([_n(q['strips'], 'strip') + ' into ' + q['piece'].lower() for q in strips])}, "
+                         "in the channels over the joints, and weigh them down until the glue sets. Fill every gap with glue.")
+        air = [t for q in laps for t in q.get("supports") or []]
+        if air:
+            notes.append(f"Print with supports: {_and(air)}.")
         return {"title": title, "by_hand": None, "list": b["parts"], "standing": b["standing"], "built_at": b.get("built_at"), "file": b["file"],
                 "plates": b["plates"], "notes": notes, "extra": []}
 

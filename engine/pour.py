@@ -97,14 +97,14 @@ def _pockets(trapped):
     return out
 
 
-def air_traps(co, tris, spouts=(), pour_from="base", cell=None):
+def air_traps(co, tris, spouts=(), pour_from="base", cell=None, shut=False):
     """Where air stays when the mold is filled. Returns a dict:
     pockets: [{"top": point at the top of the pocket (on the model's
     surface), "normal": the surface's outward normal there, "volume" mm³,
     "cells": the pocket's grid cells}], grid info, and the opening: how big
     the way in is (mm², the base's inside where it meets the floor when
     pouring through the base). Air escapes through the opening and through
-    every spout's end."""
+    every spout's end. shut: the base is closed over, so only through those."""
     co = np.asarray(co, float)
     tris = np.asarray(tris)
     span = float(np.ptp(co, axis=0).max())
@@ -121,7 +121,8 @@ def air_traps(co, tris, spouts=(), pour_from="base", cell=None):
     open_area = 0.0
     if zs and pour_from != "top":
         k0 = zs[0]  # the base, where it meets the floor
-        opening[:, :, k0] = inside[:, :, k0]
+        if not shut:
+            opening[:, :, k0] = inside[:, :, k0]
         open_area = float(inside[:, :, k0].sum()) * cell * cell
     for s in spouts or ():
         top = np.array(s["top"], float)

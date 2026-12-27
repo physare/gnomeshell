@@ -5,8 +5,9 @@ Three kinds:
   block   the original is held to the base, rubber all round. Turned over, the
           hole the base (or a printed pour plug) leaves is where casts are poured.
   halves  the parting plane lies level. A printed bed fills the space of the
-          second half and holds the original up to the parting plane while the
-          first half is poured; the box is turned over, the bed comes off, and
+          second half, the room under the first half's overhangs included, and
+          holds the original up to the parting plane while the first half is
+          poured; the box is turned over, the bed comes off, and
           the second half is poured against the first.
 
 Every box is a base and four flat sides. The two end sides (A) carry grooves
@@ -28,6 +29,7 @@ from mathutils.bvhtree import BVHTree
 
 import advisor
 import insert as ins
+import lap
 import measure
 import mold_shell as ms
 import pour
@@ -51,6 +53,8 @@ SCREW_IN = 8.0        # least plastic-free room round a screw in the original's 
 BED_CLEAR = 0.4       # room between the original and the printed bed
 KEY_ROOM = 2.5        # least rubber round a key
 GUIDE_D, GUIDE_W = 1.5, 5.0   # the raised line that shows where to cut a block
+THROAT, THROAT_MIN = 0.75, 0.35  # share of the pour opening that has to meet the model: under the first it's worth a word, under the second it won't do
+FIN = 3.0             # the bed fills in under an overhang where the filling is at least this thick
 
 
 # ------------------------------------------------------------ the choices
@@ -74,6 +78,15 @@ def check(v, data):
         if not math.isfinite(x) or not lo <= x <= hi:
             raise RuntimeError(f"{label} must be from {lo:g} to {hi:g} mm.")
         out[k] = round(x, 3)
+    at = v.get("pour_at")
+    if at is not None:  # the pour opening placed by hand: a point on the model. Not there at all when it's the suggested one
+        try:
+            at = [round(float(x), 2) for x in at]
+        except (TypeError, ValueError):
+            at = []
+        if len(at) != 3 or not all(math.isfinite(x) for x in at):
+            raise RuntimeError("The pour opening's place could not be read. Place it on the model again.")
+        out["pour_at"] = at
     return out
 
 
@@ -267,6 +280,19 @@ def _parting(latex, spec):
             had.name = "CUT_auto"
 
 
+def _blocked(tree, cen, up, n):
+    """Which triangles catch on the rubber however the bed is shaped: the half
+    that touches them, the first (pulled along n) for those that look up and the
+    second for those that look down, has another part of the model in its way.
+    up: how far each one looks along n, -1 to 1."""
+    tol = math.sin(math.radians(2.0))
+    out = np.zeros(len(cen), bool)
+    for k in np.nonzero(np.abs(up) > tol)[0]:
+        d = n if up[k] > 0 else -n
+        out[k] = tree.ray_cast(Vector(cen[k]) + d * 0.05, d)[0] is not None
+    return out
+
+
 def _spots(co, tris, z, most=4):
     """Where screws can go up into the original: well inside its base, spread out."""
     info = sp.section_info(co, tris, (0, 0, z), (0, 0, 1))
@@ -297,6 +323,97 @@ def _spots(co, tris, z, most=4):
     return got
 
 
+def _cm3(mm3):
+    v = mm3 / 1000
+    return f"{v:.0f} cm³" if v >= 10 else f"{max(v, 0.1):.1f} cm³"
+
+
+def _cone_points(at, z, d, face):
+    """Points on the side of a pour plug from z down to the face it stands on, its top left out: [(point, which way is out)]."""
+    out, r = [], d / 2
+    for h in np.linspace(face, max(face, z - r), 8):
+        for a in np.linspace(0, 2 * math.pi, 13)[:-1]:
+            c, s = math.cos(a), math.sin(a)
+            q = r + (z - h) * math.tan(math.radians(PLUG_DEG))
+            out.append((Vector((at[0] + q * c, at[1] + q * s, float(h))), Vector((c, s, 0))))
+    return out
+
+
+def _hand_rod(P, tree, hand, d, near):
+    """The pour plug at the place chosen by hand, or why it can't go there.
+    near: how far off the surface the place may be, in mm: a preview is worked
+    out on a lighter copy of the model."""
+    x, y, z = hand
+    up, r = Vector((0, 0, 1)), d / 2
+    under = lambda a, b: tree.ray_cast(Vector((a, b, -1000.0)), up)[0]  # noqa: E731
+    P["pour"]["bad"] = True  # until it's known to work
+    h = under(x, y)
+    if h is None or abs(h.z - z) > near:
+        inside = tree.ray_cast(Vector((x, y, z - 0.3)), -up)
+        if h is None or h.z > z or inside[0] is not None and inside[1].z < 0:
+            raise Unsuited("The pour opening is on a side that faces away from the base. Casts are poured in through the base, so choose a place that faces it.", P)
+        raise Unsuited("Another part of the model is between this place and the base, so a straight pour opening cannot reach it. Choose a place with a clear way to the base.", P)
+    z = float(h.z)
+    ring = [(0.0, 0.0)] + [(q * math.cos(a), q * math.sin(a)) for q in (0.35 * r, 0.65 * r, 0.92 * r) for a in np.linspace(0, 2 * math.pi, 17)[:-1]]
+    hits = [under(x + a, y + b) for a, b in ring]
+    share = sum(1 for q in hits if q is not None and -r <= q.z - z <= 1.2 * r) / len(ring)
+    if share < THROAT_MIN:
+        raise Unsuited(f"The model is too narrow here for a {d:g} mm pour opening. Choose a wider place, or set a smaller pour spout under Air vents on the Scan tab.", P)
+    if share < THROAT:
+        P["notes"].append(f"Only about {5 * round(20 * share)}% of the pour opening meets the model here, so casts fill slowly. Move it in from the edge.")
+    side = [p for p, _ in _cone_points((x, y), z, d, 0.0)] if z > r + KEY_ROOM else []
+    within = sum(1 for p in side if (h := tree.ray_cast(p, up))[0] is not None and h[1].z > 0)
+    if within > 0.05 * len(side):
+        raise Unsuited("The pour opening would run into another part of the model here, because it widens on its way out. Choose a place with more room around it.", P)
+    if any(tree.find_nearest(p)[3] < KEY_ROOM for p in side):
+        P["notes"].append("The pour opening runs close beside another part of the model, so the rubber between them is thin and may tear.")
+    P["pour"]["bad"] = False
+    return {"kind": "pour", "at": [float(x), float(y)], "z": z, "d": d}
+
+
+def _hand_fits(P, tree, co):
+    """Whether the plug placed by hand stays inside the box's sides, and for two
+    halves, whether the cast's sprue comes out of the rubber with the cast."""
+    x, y, z = P["pour"]["at"]
+    q, face, (x0, y0, z0, x1, y1, z1) = P["frame"].inverted() @ Vector((x, y, z)), P["face"], P["cav"]
+    root = P["pour"]["d"] / 2 + (z - face) * math.tan(math.radians(PLUG_DEG))
+    free = min(q.y - y0, y1 - q.y, q.z - z0, z1 - q.z) if P["kind"] == "halves" else min(q.x - x0, x1 - q.x, q.y - y0, y1 - q.y)
+    if free < root + 1.0:
+        P["pour"]["bad"] = True
+        raise Unsuited("The pour opening would run into the side of the box here, because it widens on its way out. Choose a place nearer the middle, or a thicker rubber wall.", P)
+    if P["kind"] != "halves":
+        return
+    n = P["normal"]
+    side = [(p, o.dot(n)) for p, o in _cone_points((x, y), z, P["pour"]["d"], face) if abs(o.dot(n)) > 0.3]
+    # each half leaves along n, the second one the other way: is the model in the way of the rubber on the sprue?
+    caught = sum(1 for p, o in side if tree.ray_cast(p, n if o > 0 else -n)[0] is not None)
+    if caught > 0.1 * len(side):
+        P["notes"].append("The cast's sprue is caught in the rubber at this place, because another part of the model is in the way. Cut the rubber beside it, or choose a place nearer the parting line.")
+
+
+def _vents(co, tris, tree, rods, face, vent_d, vmin, place=True, shut=False):
+    """The rods with a vent added for each pocket of air that a straight one
+    reaches (unless place is False), and how big the pockets are that stay (mm³).
+    shut: the base is closed, so air leaves through the rods alone."""
+    rods = list(rods)
+    have = [{"kind": r["kind"], "top": [*r["at"], face], "dir": (0, 0, -1), "d": r["d"], "h": r["z"] - face} for r in rods]
+    info, stuck = pour.air_traps(co, tris, have, "base", shut=shut), []
+    for p in info["pockets"]:
+        if p["volume"] < vmin:
+            continue
+        q = np.array(p["top"], float)
+        if any(np.hypot(*(q[:2] - r["at"])) < 1.5 * vent_d + r["d"] / 2 for r in rods if r["kind"] == "vent" or not r.get("own")):
+            continue
+        ring = [(0, 0)] + [(math.cos(a) * vent_d / 2, math.sin(a) * vent_d / 2) for a in np.linspace(0, 2 * math.pi, 9)[:-1]]
+        clear = place and q[2] > face + 1 and tree.ray_cast(Vector((q[0], q[1], q[2] - 0.6)), Vector((0, 0, -1)), q[2] - face)[0] is None and all(
+            (h := tree.ray_cast(Vector((q[0] + a, q[1] + b, q[2] - vent_d)), Vector((0, 0, -1)), max(0.1, q[2] - vent_d - face)))[0] is None for a, b in ring)
+        if clear:
+            rods.append({"kind": "vent", "at": [float(q[0]), float(q[1])], "z": float(q[2]), "d": vent_d})
+        else:
+            stuck.append(p["volume"])
+    return rods, stuck
+
+
 def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
     """The rods the rubber goes round (the pour opening and the vents, all down
     through the base), how high the box's floor is, and the screws that hold the
@@ -313,8 +430,8 @@ def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
     elif kind != "face":
         info = pour.air_traps(co, tris, (), "base")
         P["open_mm2"] = info["open_area"]
-        if info["open_area"] < math.pi * (pour_d / 2) ** 2:
-            face = -t
+        hand, small = spec.get("pour_at"), info["open_area"] < math.pi * (pour_d / 2) ** 2
+        if small:
             if line:  # on the parting plane, so each half lets go of it
                 nn, u, v = sp._basis(tuple(line[1]))
                 segs = sp._section_segs(co, tris, np.array(line[0]), nn, u, v)
@@ -325,26 +442,31 @@ def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
                 sug, _ = pour.suggest(co, tris, (), "base", vent_d, 20.0, 1e12, pour_d, t)
                 at = np.array(next(s for s in sug if s["kind"] == "pour")["point"])
             rods.append({"kind": "pour", "at": [float(at[0]), float(at[1])], "z": float(at[2]), "d": pour_d})
+        if hand:
+            P["pour"] = {"by": "hand", "at": hand, "d": pour_d, "closed": not small}
+            usual, rods = rods, [_hand_rod(P, tree, hand, pour_d, max(1.5, float(np.ptp(co, axis=0).max()) / 150))]
+            P["pour"]["at"] = [round(v, 3) for v in (*rods[0]["at"], rods[0]["z"])]
+        elif small:
+            P["pour"] = {"by": "suggested", "at": [*rods[0]["at"], rods[0]["z"]], "d": pour_d}
+        if small or hand:
+            face = -t
     P["face"] = face
-    if kind != "face" and spec["vents"]:
-        have = [{"kind": r["kind"], "top": [*r["at"], face], "dir": (0, 0, -1), "d": r["d"], "h": r["z"] - face} for r in rods]
-        info = pour.air_traps(co, tris, have, "base")
-        stuck = 0
-        for p in info["pockets"]:
-            if p["volume"] < vmin:
-                continue
-            q = np.array(p["top"], float)
-            if any(np.hypot(*(q[:2] - r["at"])) < 1.5 * vent_d + r["d"] / 2 for r in rods if r["kind"] == "vent" or not r.get("own")):
-                continue
-            ring = [(0, 0)] + [(math.cos(a) * vent_d / 2, math.sin(a) * vent_d / 2) for a in np.linspace(0, 2 * math.pi, 9)[:-1]]
-            clear = q[2] > face + 1 and tree.ray_cast(Vector((q[0], q[1], q[2] - 0.6)), Vector((0, 0, -1)), q[2] - face)[0] is None and all(
-                (h := tree.ray_cast(Vector((q[0] + a, q[1] + b, q[2] - vent_d)), Vector((0, 0, -1)), max(0.1, q[2] - vent_d - face)))[0] is None for a, b in ring)
-            if clear:
-                rods.append({"kind": "vent", "at": [float(q[0]), float(q[1])], "z": float(q[2]), "d": vent_d})
-            else:
-                stuck += 1
-        if stuck:
-            P["notes"].append(f"{_count(stuck, 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
+    if kind != "face":
+        P.setdefault("pour", {"by": "spouts" if spouts else "base"})
+        by_hand, vents = P["pour"]["by"] == "hand", spec["vents"]
+        if vents or by_hand:
+            rods, stuck = _vents(co, tris, tree, rods, face, vent_d, vmin, vents, by_hand)
+            worse = False
+            if by_hand and stuck:
+                _, was = _vents(co, tris, tree, usual, -t if usual else L["box_seat_mm"], vent_d, vmin, vents, bool(usual))
+                worse = sum(stuck) > sum(was) + vmin
+                if worse:
+                    P["notes"].append(f"This place for the pour opening traps air: {_count(len(stuck), 'pocket')}, about {_cm3(sum(stuck))}, "
+                                      f"{'where no straight vent reaches' if vents else 'without air vents'}. The suggested place leaves {_cm3(sum(was)) if was else 'none'}.")
+            if stuck and vents and not worse:
+                P["notes"].append(f"{_count(len(stuck), 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
+        if spouts and spec.get("pour_at"):
+            P["notes"].append("The model has its own spouts, so the pour opening placed by hand is not used.")
     P["rods"] = rods
     # --- screws up into the original
     P["screws"] = []
@@ -386,15 +508,18 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
         cen, nrm, area = ms._tri_data(co, tris)
         d = P["point"].dot(n)
         # The bed opens straight up from the lowest point of whatever is under the
-        # parting plane, so the first half reaches down round it. What still
-        # catches is what the upper side has facing down: pour the better side first.
+        # parting plane, so the first half reaches down round it, and it stands up
+        # under what hangs over it above the plane, so the second half reaches up
+        # there. What still catches is what has another part of the model in the way
+        # (_blocked). The side with less facing down goes first: less for the bed to fill.
         s_, up_ = cen @ np.array(n) - d, nrm @ np.array(n)
         tol = math.sin(math.radians(2.0))
         a, b = float(area[(s_ > 0) & (up_ < -tol)].sum()), float(area[(s_ < 0) & (up_ > tol)].sum())
         if b < a:
             n, d, a = -n, -d, b
             P["normal"] = n
-        P["overhang_pct"] = round(100 * a / float(area.sum()), 1)
+        P["catch_pct"] = round(100 * a / float(area.sum()), 1)  # at a plain parting plane, without the bed's help
+        P["overhang_pct"] = round(100 * float(area[_blocked(tree, cen, nrm @ np.array(n), n)].sum()) / float(area.sum()), 1)
         side = (co @ np.array(n)) - d
         if side.max() < 2 or side.min() > -2:
             raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
@@ -422,9 +547,16 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     else:
         P["cav"] = [lo[0] - t, lo[1] - t, face, hi[0] + t, hi[1] + t, top + depth]
     P["cav"] = [float(x) for x in P["cav"]]
+    if (P.get("pour") or {}).get("by") == "hand":
+        _hand_fits(P, tree, co)
     # --- where a block is cut open
     P["guide"] = None
-    if kind == "block" and (spec["cut"] == "side" or spec["cut"] == "auto" and m["stretch"] > L["block_whole"]):
+    closed = kind == "block" and (P.get("pour") or {}).get("closed")  # rubber under a base that would have been open
+    if closed:
+        P["fit"]["block"]["why"] = "The base is closed around the pour opening, so the block is cut down one side after it cures."
+        if spec["cut"] == "none":
+            P["notes"].append("The base is closed around the pour opening. Without a cut, the original cannot come out of the block.")
+    if kind == "block" and (closed and spec["cut"] != "none" or spec["cut"] == "side" or spec["cut"] == "auto" and m["stretch"] > L["block_whole"]):
         s = seam.suggest(latex, 1.0001)
         if s.get("needed"):
             out = P["frame"].to_3x3().transposed() @ Vector(s["out"])
@@ -435,6 +567,11 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
             a0, a1 = (y0, y1) if on == "x" else (x0, x1)
             P["guide"] = {"on": on, "side": 1 if (out.x if on == "x" else out.y) > 0 else 0,
                           "at": min(max(along, a0 + 8), a1 - 8), "top": min(s["top"] + 10.0, z1 - depth / 2)}
+        elif closed:  # nothing on the model says where: the side nearest the opening, all the way up
+            q = P["frame"].inverted() @ Vector(P["pour"]["at"])
+            x0, y0, _, x1, y1, z1 = P["cav"]
+            _, on, side, at = min((q.x - x0, "x", 0, q.y), (x1 - q.x, "x", 1, q.y), (q.y - y0, "y", 0, q.x), (y1 - q.y, "y", 1, q.x))
+            P["guide"] = {"on": on, "side": side, "at": float(at), "top": top}
         elif spec["cut"] == "side":
             P["notes"].append("Nothing on this model needs a cut: it slides out of the block.")
     deep = (max(P["cav"][5], -P["cav"][2]) if kind == "halves" else P["cav"][5] - face)
@@ -450,7 +587,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
 
 
 class Unsuited(RuntimeError):
-    """This kind of box doesn't suit the model; plan has what does."""
+    """This kind of box, or the place for its pour opening, doesn't suit the model; plan has what does."""
 
     def __init__(self, why, plan_):
         super().__init__(why)
@@ -612,7 +749,8 @@ def _spread(g, n):
 def _shadow(xs, ys, low, top=3.0):
     """The space the lower half sweeps when the bed is drawn off it: each
     column from its lowest point up past the parting plane. Goes into a grown
-    solid with the half itself, which rounds off the grid's steps."""
+    solid with the half itself, which rounds off the grid's steps. top: one
+    height, or one for each point."""
     got = ~np.isnan(low)
     q = got[:-1, :-1] & got[1:, :-1] & got[:-1, 1:] & got[1:, 1:]
     if not q.any():
@@ -637,13 +775,85 @@ def _shadow(xs, ys, low, top=3.0):
     return np.vstack([bot, tp])[used], inv.reshape(-1, 3)
 
 
-def _keys(P, xs, ys, low, above, cell):
+def _low_near(h, n):
+    """The lowest value within n cells of each cell, in a round neighborhood."""
+    out = h.copy()
+    for i in range(-n, n + 1):
+        for j in range(-n, n + 1):
+            if (i or j) and i * i + j * j <= (n + 0.5) ** 2:
+                a, b = max(0, i), max(0, j)
+                c, d = h.shape[0] + min(0, i), h.shape[1] + min(0, j)
+                out[a:c, b:d] = np.minimum(out[a:c, b:d], h[a - i:c - i, b - j:d - j])
+    return out
+
+
+def _into(tree, x, y, z):
+    """How far to go on up into the original from its underside at (x, y, z), never near its far side."""
+    k = tree.ray_cast(Vector((x, y, float(z) + 0.02)), Vector((0, 0, 1)))
+    return min(2.0, 0.5 * k[3]) if k[0] is not None else 0.0
+
+
+def _filling(xs, ys, low, inside, above, slots, tree, cell, clear):
+    """What stands on the bed under the overhangs of the upper side. Only where
+    nothing of the original is below, so it comes away with the bed. Returns
+    (the bed's height there, the second rubber's height there), nan elsewhere,
+    both still to be grown by `clear` all round, which rounds off the grid's
+    steps: the bed then ends `clear` short of the original, the rubber goes
+    right up to it. None when there's nothing to fill. slots: cells a vent rod
+    runs through."""
+    free = np.isnan(low) & np.isfinite(above) & (above > clear + 0.5) & ~slots
+    core = sp._depth(free, cell) > max(FIN / 2, 1.5 * cell)
+    if not core.any():
+        return None
+    wide = _spread(core, int(math.ceil(FIN / 2 / cell)) + 1) & free
+    n = int(math.ceil(clear / cell))
+    solid = inside | ~np.isnan(low)
+    # the edge that shows from below goes in by what it is grown again
+    rim = lambda m: sp._depth(np.pad(m, 1), cell)[1:-1, 1:-1] > clear  # noqa: E731
+    # the bed: short of the lowest bit of the overhang near each cell, and of the original beside it
+    h = np.where(solid, 0.0, above)
+    h = _low_near(h, 2 * n + 1) - 2 * clear
+    bed = np.where(rim(wide) & (h > 0.3), h, np.nan)
+    if np.isnan(bed).all():
+        return None
+    # the rubber: a little way into the original, but never out through its far side
+    full = np.full(low.shape, np.nan)
+    for i, j in np.argwhere(wide):
+        full[i, j] = above[i, j] - clear + _into(tree, xs[i], ys[j], above[i, j])
+    # and into the original's side where that comes up through the parting plane
+    edge = _spread(wide, n + 2) & inside & ~wide
+    if edge.any():
+        side = -_low_near(np.where(np.isnan(full), np.inf, -full), n + 2)
+        full = np.where(edge, np.minimum(side, above - clear - 0.1), full)
+    full = np.where(rim(wide | edge) & np.isfinite(full) & (full > 0.2), full, np.nan)
+    return bed, full
+
+
+def _columns(xs, ys, top, grow, cell, box, name):
+    """Columns from under the parting plane up to top (heights on the grid, nan
+    where there are none), grown by `grow` and kept inside box."""
+    co, t = _shadow(xs, ys, np.where(np.isnan(top), np.nan, -2.0), np.where(np.isnan(top), 0.0, top))
+    if not len(t):
+        return None
+    me = bpy.data.meshes.new("ms_tmp_fill")
+    me.from_pydata(co.tolist(), [], t.tolist())
+    me.update()
+    raw = ms._new_obj("ms_tmp_fill", me)
+    o = ms._offset_solid(raw, grow, max(0.35, cell * 0.9), name, merge=0.05)
+    ms._remove(raw)
+    room = _cube(*box)
+    ms._fast_bool(o, room, "INTERSECT")
+    ms._remove(room)
+    return o
+
+
+def _keys(P, xs, ys, low, above, filled, cell):
     """Where the round keys go on the parting face: in plain rubber, well away
     from the original and the edges, spread as far apart as they'll go."""
     x0, y0, _, x1, y1, _ = P["cav"]
     X, Y = np.meshgrid(xs, ys, indexing="ij")
     want = P["L"]["box_key_mm"] / 2
-    free = np.isnan(low) & (above > want + 3)
+    free = np.isnan(low) & (above > want + 3) & ~filled
     free[[0, -1], :] = free[:, [0, -1]] = False
     dep = np.minimum(sp._depth(free, cell), np.minimum(np.minimum(X - x0, x1 - X), np.minimum(Y - y0, y1 - Y)))
     best = ([], 0)
@@ -672,6 +882,17 @@ def _key(p, r, sink=0.0, grow=0.0):
     h = 0.8 * r
     s = 0.4 * r / h
     return _cone((p[0], p[1], -sink), (0, 0, 1), r + sink * s + grow, 0.6 * r + grow, h + sink + grow, 40)
+
+
+def _shut_in(tree, tip, down, long):
+    """Whether a rod lies all the way under an overhang the bed fills."""
+    if tip.z <= 0:
+        return False
+    for f in np.linspace(0.02, 0.98, 25):
+        p = tip + down * (long * float(f))
+        if tree.ray_cast(p, Vector((0, 0, 1)))[0] is None or tree.ray_cast(p, Vector((0, 0, -1)))[0] is not None:
+            return False
+    return True
 
 
 def _sink(tree, tip, up, rad):
@@ -707,7 +928,7 @@ def build(latex, P, preview=False, progress=None):
         rad = r["d"] / 2
         sink = 0.0 if r.get("own") else _sink(mtree, tip, -down, rad)
         solo = r["kind"] == "vent" and not r.get("own") and (halves or long > STUB)
-        r["late"] = bool(solo and halves and tip.z < -(rad + 0.5))  # under the parting plane: goes in for the second pour
+        r["late"] = bool(solo and halves and (tip.z < -(rad + 0.5) or _shut_in(mtree, tip, down, long)))  # where the second pour goes: goes in for that one
         more = 0.0 if r.get("own") or r["kind"] == "vent" else long * math.tan(math.radians(PLUG_DEG))
         root = tip + down * (long + (thick_face - 0.3 if solo else 2.0))
         full = long + (thick_face - 0.3 if solo else 2.0) + sink
@@ -810,8 +1031,26 @@ def build(latex, P, preview=False, progress=None):
         ms._fast_bool(bed, sweep, "DIFFERENCE")
         ms._remove(sweep)
         bed = _main(bed)
-        spots, kr = _keys(P, xs[:: max(1, int(0.8 / cell))], ys[:: max(1, int(0.8 / cell))], low[:: max(1, int(0.8 / cell)), :: max(1, int(0.8 / cell))],
-                          above[:: max(1, int(0.8 / cell)), :: max(1, int(0.8 / cell))], cell * max(1, int(0.8 / cell)))
+        # under what hangs over it above the parting plane, the bed stands up to it
+        slots = np.zeros(low.shape, bool)
+        for _, r in loose:
+            tip = at(r, r["z"])
+            if not r["late"]:
+                slots |= (xs[:, None] <= tip.x + clear + 1) & (np.abs(ys[None, :] - tip.y) <= r["d"] / 2 + clear + 1)
+        fill, filled = None, np.zeros(low.shape, bool)
+        tops = _filling(xs, ys, low, inside, above, slots, _tree(*ms._world_tris(first)), cell, clear)
+        if tops:
+            up_ = z1 - z0
+            prop = _columns(xs, ys, tops[0], clear, cell, ((x0 + g, y0, -1.9), (x1 - g, y1, up_)), "ms_tmp_prop")
+            fill = _columns(xs, ys, tops[1], clear, cell, ((x0, y0, -1.0), (x1, y1, up_)), "ms_tmp_fillup")
+            if prop is not None:
+                ms._fast_bool(bed, prop, "UNION")
+                bed = _main(bed)
+                ms._remove(prop)
+            filled = _spread(~np.isnan(tops[1]), 2)
+            rep["filled_cm2"] = round(float((~np.isnan(tops[0])).sum()) * cell * cell / 100, 1)
+        k = max(1, int(0.8 / cell))
+        spots, kr = _keys(P, xs[::k], ys[::k], low[::k, ::k], above[::k, ::k], filled[::k, ::k], cell * k)
         if len(spots) < 2:
             rep["notes"].append("There is no room for keys on the parting face. Make the rubber wall wider.")
         for p in spots:
@@ -827,7 +1066,11 @@ def build(latex, P, preview=False, progress=None):
         core = sp._depth(open_, cell) > max(1.0, 1.5 * cell)
         if core.any():
             wide = _spread(core, int(math.ceil(1.5 / cell)) + 1) & open_
-            sco, st = _shadow(xs, ys, np.where(wide, low, np.nan))
+            # from a little way inside the lower part, so no film of the first half is left under it
+            ftree, start = _tree(*ms._world_tris(first)), np.full(low.shape, np.nan)
+            for i, j in np.argwhere(wide):
+                start[i, j] = low[i, j] + clear + _into(ftree, xs[i], ys[j], low[i, j])
+            sco, st = _shadow(xs, ys, start)
             if len(st):
                 me = bpy.data.meshes.new("ms_tmp_dip")
                 me.from_pydata(sco.tolist(), [], st.tolist())
@@ -860,10 +1103,13 @@ def build(latex, P, preview=False, progress=None):
                 ms._remove(c)
             if dip is not None:
                 ms._fast_bool(o, dip, "UNION" if k == 1 else "DIFFERENCE")
+            if fill is not None:
+                ms._fast_bool(o, fill, "DIFFERENCE" if k == 1 else "UNION")
             ms._fast_bool(o, solid, "DIFFERENCE")
             looks.append(_part(_main(o), f"RUBBER_{k}", "Rubber, first half" if k == 1 else "Rubber, second half", "rubber", (0, 0, 1 if k == 1 else -1), 5, None))
-        if dip is not None:
-            ms._remove(dip)
+        for o in (dip, fill):
+            if o is not None:
+                ms._remove(o)
     else:
         o = _cube((x0, y0, z0), (x1, y1, z1), "RUBBER_1")
         ms._fast_bool(o, solid, "DIFFERENCE")
@@ -903,9 +1149,15 @@ def lay_down(q):
     return T @ R
 
 
-def split_big(parts, vol, settings, progress=None):
-    """Cut the parts that don't fit the printer into ones that do, as Shell
-    pieces are, each cut square to the way the part lies on the plate."""
+def _lettered(label, tag):
+    return label + (tag if label[-1].isdigit() else " " + tag).rstrip()
+
+
+def split_big(parts, vol, settings, progress=None, rim=8.0):
+    """Cut the parts that don't fit the printer into ones that do: the flat
+    walls with lap joints and the bases with strips over the joints (lap.py),
+    the rest as Shell pieces are, each cut square to the way the part lies on
+    the plate. rim: how far a base stands up inside the walls."""
     done, told = [], []
     for q in parts:
         q["R"] = lay_down(q)
@@ -917,6 +1169,34 @@ def split_big(parts, vol, settings, progress=None):
             continue
         if progress:
             progress(f"Splitting {q['label'].lower()} to fit your printer")
+        if q["name"].startswith(("BOX_END", "BOX_SIDE")):
+            got = lap.split(q["obj"], q["down"], q["R"], vol, float(settings["peg_clear_mm"]))
+            if got:
+                bits, over = got
+                bits.sort(key=lambda b: tuple(np.round(ms._world_tris(b[0])[0].mean(0), 0)))
+                for k, (b, down, air) in enumerate(bits):
+                    b.name = b.data.name = q["name"] + chr(65 + k)
+                    b = dict(q, obj=b, name=q["name"] + chr(65 + k), label=_lettered(q["label"], chr(65 + k)), down=down)
+                    b["R"] = lay_down(b)
+                    done.append(b)
+                told.append({"piece": q["label"], "parts": len(bits), "pegs": 0, "lap_mm": over, "nudged_mm": 0,
+                             "supports": [_lettered(q["label"], chr(65 + k)) for k, b in enumerate(bits) if b[2]]})
+                ms._remove(q["obj"])
+                continue
+        if q["name"].startswith("BOX_BASE"):
+            got = lap.split_base(q["obj"], q["R"], PLATE, PLATE + rim, vol, float(settings["peg_clear_mm"]))
+            if got:
+                bits, strips, over = got
+                near = lambda b: tuple(np.round(ms._world_tris(b)[0].mean(0), 0))  # noqa: E731
+                for some, tag, words in ((bits, "", ""), (strips, "_STRIP_", " strip ")):
+                    for k, b in enumerate(sorted(some, key=near)):
+                        b.name = b.data.name = q["name"] + tag + chr(65 + k)
+                        b = dict(q, obj=b, name=b.name, label=q["label"] + words + chr(65 + k) if words else _lettered(q["label"], chr(65 + k)))
+                        b["R"] = lay_down(b)
+                        done.append(b)
+                told.append({"piece": q["label"], "parts": len(bits), "pegs": 0, "strips": len(strips), "strip_mm": over, "nudged_mm": 0})
+                ms._remove(q["obj"])
+                continue
         o, T = q["obj"], Matrix(q["R"].tolist()).to_4x4()
         o.data.transform(T)
         o.data.update()
@@ -930,7 +1210,7 @@ def split_big(parts, vol, settings, progress=None):
             b.data.update()
             tag = chr(65 + k) if len(bits) > 1 else ""
             b.name = b.data.name = q["name"] + tag
-            done.append(dict(q, obj=b, name=q["name"] + tag, label=q["label"] + (tag if q["label"][-1].isdigit() else " " + tag).rstrip()))
+            done.append(dict(q, obj=b, name=q["name"] + tag, label=_lettered(q["label"], tag)))
         if len(bits) > 1:
             told.append({"piece": q["label"], "parts": len(bits), "pegs": rep.get("pegs", 0), "nudged_mm": rep.get("nudged_mm", 0)})
         if o.name in bpy.data.objects and o not in bits:
@@ -967,7 +1247,8 @@ def steps(P, rep):
     out.append("Pour the rubber in one low corner up to the fill line and let it cure.")
     out.append(("Pull out the vent rods. " if rods else "") + "Take off the ends, then the sides, then the base.")
     if P.get("guide"):
-        out.append("Cut the rubber along the raised line, in to the original, and open it to take the original out.")
+        across = " and across the base to the pour opening" if any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]) else ""
+        out.append(f"Cut the rubber along the raised line, in to the original{across}, and open it to take the original out.")
         out.append("Set the sides back round the block to hold the cut shut for each cast.")
     else:
         out.append("Peel the rubber off the original." if kind == "face" else "Turn the block over and work the original out.")
