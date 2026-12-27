@@ -501,16 +501,18 @@
               </div>
             </details>
             <details class="group" id="boxPanel">
-              <summary><span>Mold box</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A printed box to pour rubber in, round the original as loaded (a planned skin is not used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
+              <summary><span>Mold box</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A printed box to pour rubber or plaster in, round the original as loaded (a planned skin is not used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. Plaster: rigid pieces along the cuts on the Cuts tab, poured one after another against printed dams that form the keys. Plaster does not give, so every piece is followed along its arrow first, and a mold with a piece that catches is not built. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
               <div class="group-body">
-                <div class="row-label">Rubber</div>
-                <div class="pills" role="group" aria-label="Rubber" id="boxMethod"><button type="button" data-v="urethane_pour">Urethane</button><button type="button" data-v="silicone_pour">Silicone</button></div>
-                <div class="row-label">Kind of box</div>
-                <div class="pills" role="group" aria-label="Kind of box" id="boxKind"><button type="button" data-v="face">Open face</button><button type="button" data-v="block">One block</button><button type="button" data-v="halves">Two halves</button></div>
+                <div class="row-label">Mold material</div>
+                <div class="pills" role="group" aria-label="Mold material" id="boxMethod"><button type="button" data-v="urethane_pour">Urethane</button><button type="button" data-v="silicone_pour">Silicone</button><button type="button" data-v="plaster_piece">Plaster</button></div>
+                <div id="boxKindRow"><div class="row-label">Kind of box</div>
+                <div class="pills" role="group" aria-label="Kind of box" id="boxKind"><button type="button" data-v="face">Open face</button><button type="button" data-v="block">One block</button><button type="button" data-v="halves">Two halves</button></div></div>
+                <div id="boxPlasterRow" hidden><div class="row-label">Cuts</div>
+                <div class="pills" role="group" aria-label="Cuts" id="boxPlasterCuts"><button type="button" data-v="yours">Yours</button><button type="button" data-v="suggested">Suggested</button></div></div>
                 <ul class="adv-list" id="boxWhy" role="status"></ul>
                 <div class="fields">
-                  <label for="box_t_mm">Rubber wall (mm)<input id="box_t_mm" type="number" step="0.1" min="3" max="100"></label>
-                  <label for="box_o_mm">Rubber depth (mm)<input id="box_o_mm" type="number" step="0.1" min="3" max="100"></label>
+                  <label for="box_t_mm"><span id="boxWallName">Rubber wall (mm)</span><input id="box_t_mm" type="number" step="0.1" min="3" max="100"></label>
+                  <label for="box_o_mm" id="boxDepthRow">Rubber depth (mm)<input id="box_o_mm" type="number" step="0.1" min="3" max="100"></label>
                 </div>
                 <div id="boxPartRow"><div class="row-label">Parting cut</div>
                 <div class="pills" role="group" aria-label="Parting cut" id="boxPart"></div></div>

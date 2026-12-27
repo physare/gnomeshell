@@ -57,6 +57,7 @@ import advisor  # noqa: E402
 import estimate  # noqa: E402
 import casting  # noqa: E402
 import moldbox  # noqa: E402
+import plaster  # noqa: E402
 import pieces as moldpieces  # noqa: E402
 import results as moldlog  # noqa: E402
 import sheet  # noqa: E402
@@ -69,7 +70,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.35.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.36.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1401,14 +1402,25 @@ def _same_plane(cut, two):
 
 
 # ------------------------------------------------------------ mold boxes
-# A printed box to pour rubber in, round the original (see moldbox.py). Its files
+# A printed box to pour rubber in, round the original (see moldbox.py), or the
+# box and dams of a plaster piece mold (plaster.py), which work alike. Its files
 # all start with "mold box", so a box and a shell of the same scan don't
 # clear each other away.
 BOX_FILES = "mold box"
 BOX_PARTS = "mold box parts"  # the last box built, kept for Send mold box to printers
 
 
+BOXED = moldbox.METHODS + (plaster.METHOD,)  # the methods with a printed box
+
+
+def _box_of(spec):
+    """The tool that makes this method's box: they have the same check, plan, build and steps."""
+    return plaster if (spec or {}).get("method") == plaster.METHOD else moldbox
+
+
 def _box_plan(latex, spec, settings):
+    if _box_of(spec) is plaster:
+        return plaster.plan(latex, spec, _advisor_data(), settings, _spouts(latex), progress)
     return moldbox.plan(latex, spec, _advisor_data(), settings, _spouts(latex), _measured(latex), progress)
 
 
@@ -1416,8 +1428,29 @@ def _box_mix(pours_mm3, mat, waste_pct):
     return [{k: round(x, 4) for k, x in advisor.pour_mix(v, mat, waste_pct).items()} for v in pours_mm3]
 
 
+def _box_pours(spec, pours_mm3, data):
+    """What to mix for each pour of a box."""
+    mat, waste = data["materials"][spec["method"]], data["limits"]["waste_pct"]["value"]
+    return [plaster.mix(v, mat, waste) for v in pours_mm3] if _box_of(spec) is plaster else _box_mix(pours_mm3, mat, waste)
+
+
+def _plaster_info(P, rep):
+    """A plaster piece mold in numbers, for the screen and the build sheet."""
+    data = _advisor_data()
+    mat, pours, bad = data["materials"][plaster.METHOD], _box_pours(P["spec"], rep["pours_mm3"], data), plaster.faults(P, rep)
+    return {"spec": P["spec"], "kind": "pieces", "suggest": "pieces", "fit": {}, "notes": rep["notes"], "material": mat["name"], "waste_pct": P["L"]["waste_pct"],
+            "ready": plaster.ready(P, rep), "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "off": plaster.off_order(P, rep),
+            "pours": pours, "pours_mm3": [round(v, 1) for v in rep["pours_mm3"]], "pour_pieces": [rep["numbers"][k] for k in P["pour"]], "pour_from": [q["from"] for q in P["pours"]],
+            "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["sides"]] for q in P["pours"]],
+            "box_mm": rep["box_mm"], "lift_kg": round(rep["lift_mm3"] / 1e6 * mat["facts"]["wet_density_g_cc"]["value"], 3), "screws": len(P["screws"]), "screw_mm": P["L"]["box_screw_mm"],
+            "straps": P["straps"], "strap_mm": P["strap_mm"], "rods": P["rods_n"], "rod_mm": P["rod_mm"], "keys": rep["keys"], "key_mm": rep["key_mm"][-1] if rep["key_mm"] else None,
+            "plug": any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]), "steps_mix": (raw := plaster.steps(P, rep)), "steps": plaster.with_mix(raw, pours)}
+
+
 def _box_info(P, rep=None):
     """The box in numbers, for the screen."""
+    if _box_of(P["spec"]) is plaster:
+        return _plaster_info(P, rep)
     data = _advisor_data()
     mat = data["materials"][P["spec"]["method"]]
     out = {"spec": P["spec"], "kind": P["kind"], "suggest": P["suggest"], "fit": P["fit"], "notes": (rep or P)["notes"], "material": mat["name"],
@@ -1443,7 +1476,7 @@ def _box_previews(parts, looks, stamp):
 
 
 def _box_clear():
-    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "ORIGINAL", "ms_tmp"))]:
+    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "PLASTER_", "DAM_", "CATCH_", "ORIGINAL", "ms_tmp", "ms_look"))]:
         ms._remove(o)
 
 
@@ -1454,7 +1487,7 @@ def job_box_preview(spec):
     _box_clear()
     try:
         P = _box_plan(latex, spec, load_settings())
-        parts, looks, rep = moldbox.build(latex, P, preview=True, progress=progress)
+        parts, looks, rep = _box_of(P["spec"]).build(latex, P, preview=True, progress=progress)
         STATE["box_rev"] = STATE.get("box_rev", 0) + 1
         out = dict(_box_info(P, rep), previews=_box_previews(parts, [q for q in looks if q["kind"] != "original"], STATE["box_rev"]))
         vol = _printer(load_settings())
@@ -1464,7 +1497,7 @@ def job_box_preview(spec):
             if not sp.fits((*sp._footprint(co[::max(1, len(co) // 20000)], vol=vol), float(np.ptp(co[:, 2]))), vol)[0]:
                 big.append(q["label"])
         out["too_big"] = big
-        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out}  # what the screen shows, for the build sheet
+        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out, "printed": _printed_size([ms._world_tris(q["obj"]) for q in parts])}  # what the screen shows, for the build sheet
     except moldbox.Unsuited as e:
         out = dict(_box_info(e.plan), unsuited=str(e))
     finally:
@@ -1478,7 +1511,12 @@ def job_box_build(spec, settings):
     latex, t0 = _latex(), time.time()
     check_settings(settings)
     P = _box_plan(latex, spec, settings)
-    parts, looks, rep = moldbox.build(latex, P, progress=progress)
+    made = _box_of(P["spec"])
+    if made is plaster and not plaster.ready(P):
+        raise RuntimeError(" ".join(plaster.faults(P) + [plaster.fix(P)]))
+    parts, looks, rep = made.build(latex, P, progress=progress)
+    if made is plaster and not plaster.ready(P, rep):
+        raise RuntimeError(" ".join(plaster.faults(P, rep) + [plaster.fix(P)]))
     vol = _printer(settings)
     split_pieces = []
     if settings.get("split_big_pieces", True):
@@ -1497,7 +1535,7 @@ def job_box_build(spec, settings):
         flat = _xf(A, co)
         ms._write_stl(os.path.join(folder, f"{BOX_FILES} - {q['label'].lower()}.stl"), flat - np.array([0, 0, flat[:, 2].min()]), tris)
         main.append((q["name"], flat, tris, A, q["label"]))
-    ms.write_3mf(os.path.join(folder, f"{BOX_FILES} - assembled.3mf"), [(q["label"],) + tuple(ms._world_tris(q["obj"])) for q in looks + parts], W)
+    ms.write_3mf(os.path.join(folder, f"{BOX_FILES} - assembled.3mf"), [(q["label"],) + tuple(ms._world_tris(q["obj"])) for q in looks + [q for q in parts if q["kind"] != "dam"]], W)  # a dam stands where a piece goes later
     got = {m[0]: m for m in main}
     plan = ms.plan_plates([(m[0], m[1]) for m in main], W, D, H)
     plates, named = [], []
@@ -2787,6 +2825,13 @@ def _printed_now(latex, s, data):
     b = built.get("box") or {}
     if b.get("printed") and b.get("inputs") and not sheet.changes(b["inputs"], _box_inputs(latex, b["box"]["spec"], s)):
         out[b["box"]["spec"]["method"]] = {"box": b["printed"]}
+    # a plaster mold goes by its own pieces: as built, else as last shown
+    seen, made = STATE.get("box_seen"), out.get(plaster.METHOD)
+    info, size = (b["box"], b["printed"]) if made else (seen["info"], seen["printed"]) if seen and seen["inputs"]["spec"]["method"] == plaster.METHOD and \
+        seen["info"].get("ready") and not sheet.changes(seen["inputs"], _box_inputs(latex, seen["inputs"]["spec"], s)) else (None, None)
+    if info:
+        kg = sum(p["kg"] for p in _box_pours(info["spec"], info["pours_mm3"], data))
+        out.setdefault(plaster.METHOD, {})["plaster"] = {"kg": kg, "mm3": size["mm3"], "mm2": size["mm2"]}
     return out
 
 
@@ -3140,9 +3185,9 @@ def _shell_inputs(latex, args, settings):
 def _box_inputs(latex, spec, settings):
     data = _advisor_data()
     return json.loads(json.dumps({
-        "model": _shape_key(latex), "spouts": _spouts(latex), "spec": moldbox.check(spec, data),
+        "model": _shape_key(latex), "spouts": _spouts(latex), "spec": _box_of(spec).check(spec, data),
         "settings": {k: settings.get(k) for k in ("pour_d_mm", "vent_d_mm", "vent_min_mm3", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")},
-        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_"))}}))
+        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_") + (("plaster_key", "plaster_catch", "plaster_dam") if _box_of(spec) is plaster else ()))}}))
 
 
 def _printed_size(parts):
@@ -3166,7 +3211,7 @@ def _built(folder):
     if last and not last.get("slices_only"):
         kind = "box" if last.get("box") else "shell"
         if (had.get(kind) or {}).get("built_at", "") < last.get("built_at", ""):
-            skip = ("rubber", "original", "insert", "pour")
+            skip = ("rubber", "plaster", "catch", "original", "insert", "pour")
             had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
                          "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
                          "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}
@@ -3222,8 +3267,7 @@ def job_sheet(v):
     two = (args or {}).get("two_piece")
     if two and method in advisor.BRUSHED and _skin(latex).get("material") == method:
         ctx["two"] = _two_seen(latex, two, s)
-    if method in moldbox.METHODS:
-        mat, waste = data["materials"][method], data["limits"]["waste_pct"]["value"]
+    if method in BOXED:
         spec = v.get("box") if (v.get("box") or {}).get("method") == method else {"method": method}
         now, box, seen = _box_inputs(latex, spec, s), built.get("box"), STATE.get("box_seen")
         if box and box["box"]["spec"]["method"] == method:
@@ -3235,8 +3279,15 @@ def job_sheet(v):
             ctx["box"] = dict(b["box"], built=True)
         elif seen and not sheet.changes(seen["inputs"], now):
             ctx["box"] = dict(seen["info"], built=False)
+        elif method == plaster.METHOD and v.get("box"):  # its pieces, dams and plaster are counted, never guessed from the cuts
+            try:
+                ctx["box"] = dict(job_box_preview(spec), built=False)
+            except RuntimeError as e:
+                ctx["box_trouble"] = str(e)
         if ctx.get("box") and ctx["box"].get("pours_mm3"):  # the waste may have been changed under Limits since
-            ctx["box"]["pours"] = _box_mix(ctx["box"]["pours_mm3"], mat, waste)
+            ctx["box"]["pours"] = _box_pours(spec, ctx["box"]["pours_mm3"], data)
+            if ctx["box"].get("steps_mix"):
+                ctx["box"]["steps"] = plaster.with_mix(ctx["box"]["steps_mix"], ctx["box"]["pours"])
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     data = advisor.with_products(data, advice["picks"])
@@ -3898,8 +3949,8 @@ def _pieces_look(latex, a):
         co, tris = ms._world_tris(latex)
         b = measure._flat_back(co, *ms._tri_data(co, tris), flat=float(data["limits"]["relief_flat"]["value"]))
         J["back"] = None if b is None else [float(x) for x in b[2]]
-    if a["method"] in moldbox.METHODS:
-        J["box"] = moldbox.check(a.get("box"), data)
+    if a["method"] in BOXED:
+        J["box"] = _box_of(a).check(a.get("box"), data)
     rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
     for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
         last = not rough or rev == 2
@@ -3922,7 +3973,7 @@ def _pieces_look(latex, a):
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "kind": got["kind"], "size": got["size"]})
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
         print("@@look", flush=True)
     return {"ok": True}
 

@@ -2099,6 +2099,38 @@
    "max": 200,
    "basis": "judgment"
   },
+  "plaster_key_mm": {
+   "value": 16,
+   "unit": "mm",
+   "label": "Plaster piece mold: keys, across",
+   "min": 8,
+   "max": 60,
+   "basis": "judgment"
+  },
+  "plaster_catch_mm": {
+   "value": 0.1,
+   "unit": "mm",
+   "label": "Plaster piece mold: deepest catch that still counts as free",
+   "min": 0.02,
+   "max": 1,
+   "basis": "judgment"
+  },
+  "plaster_dam_mm": {
+   "value": 6,
+   "unit": "mm",
+   "label": "Plaster piece mold: printed dam",
+   "min": 3,
+   "max": 30,
+   "basis": "judgment"
+  },
+  "plaster_dam_gap_mm": {
+   "value": 0.5,
+   "unit": "mm",
+   "label": "Plaster piece mold: gap between dam and original, filled with clay",
+   "min": 0.1,
+   "max": 3,
+   "basis": "judgment"
+  },
   "plaster_shell_mm": {
    "value": 20,
    "unit": "mm",

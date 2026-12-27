@@ -1,4 +1,4 @@
 {
-  "version": "0.35.0",
-  "notes": "- Mold results can have photos: add several, view them large and remove them. JPEG, PNG, WebP and iPhone (HEIC) files work. They stay on this computer.\n- A result records the product used, from the list or typed in, and the advice counts them: \"Brush-On 50: 3 of 4 molds worked on similar models\".\n- The planned skin thickness is recorded with a result.\n- Results measured in an older way are marked. Measure again measures their scans once more and shows the old and new numbers side by side.\n- The list of results shows the newest first, with Show all for the rest."
+  "version": "0.36.1",
+  "notes": "- The estimated cost of a plaster piece mold now counts the plaster its pieces really take, and the printed box and dams. It comes out higher than before. Until you show or build the pieces, it is a first guess from the model's surface.\n- New in 0.36.0: plaster piece molds, under Mold box. No plaster mold has been printed and poured this way yet, so try it on something small first."
 }

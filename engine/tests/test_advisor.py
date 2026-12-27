@@ -202,7 +202,8 @@ class Ranking(unittest.TestCase):
         self.assertIn("box", r["silicone_pour"]["links"])
         self.assertNotIn("box", r["latex"]["links"])
         self.assertIn("builds the mold box", r["silicone_pour"]["support"]["text"])
-        self.assertIn("cannot", r["plaster_piece"]["support"]["text"])
+        self.assertIn("box", r["plaster_piece"]["links"])
+        self.assertIn("does not build a mold that would lock", r["plaster_piece"]["support"]["text"])
 
 
 class Products(unittest.TestCase):

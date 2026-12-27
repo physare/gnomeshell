@@ -25,6 +25,7 @@ export const MATERIALS = {
   cast: { name: "Cast", color: "#8a9199", grain: 6, rough: 0.92, bump: 0.7, clear: 0 },
   original: { name: "Original", color: "#2b3566", grain: 0, rough: 0.6, bump: 0, clear: 0 },
 };
+MATERIALS.catch = { name: "Catches", color: "#e5674a", grain: 0, rough: 0.6, bump: 0, clear: 0 }; // not a material: the view's red, where a rigid piece locks
 const AIR = "#e0352b"; // the view's red: air that stays in the mold
 const SHADES = [0, -0.055, 0.05, -0.1, 0.09, -0.03, 0.025]; // pieces of one material side by side: the same color, a touch darker or lighter
 export function shadeOf(material, k) {
@@ -360,6 +361,7 @@ export function initPieces(root, ctx) {
   const half = ({ n, k }) => `<div class="pv-half" data-k="${k}" ${k ? "hidden" : ""}>
       <div class="pv-block"><div class="row-label">Method</div><div class="pills" id="pvMethods${n}" role="group" aria-label="Method"></div>
         <select class="pv-pick" id="pvPick${n}" aria-label="${k ? "Second method" : "First method"}" hidden></select></div>
+      <ul class="adv-list" id="pvLocked${n}" role="alert" hidden></ul>
       <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll${n}" data-all title="Back to the pieces that were out at the start">Reset</button></div><div class="pv-list" id="pvList${n}" role="list"></div></div>
       <div class="pv-block" id="pvOpts${n}"></div>
       <ul class="adv-list" id="pvNotes${n}"></ul>
@@ -449,6 +451,9 @@ export function initPieces(root, ctx) {
     const m = ctx.methods().find((x) => x.id === p.method), mo = p.args?.options?.mothers?.find((x) => x.id === p.args.mother);
     at(p, "Title").textContent = p.title = [m?.name, mo && `${mo.name} mother mold`].filter(Boolean).join(" · ");
     if (two) requestAnimationFrame(() => layout()); // a name that takes another line leaves its mold less room
+    const stop = (p.look?.stop || []).map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${ctx.text(t)}</span></li>`).join("");
+    if (at(p, "Locked").innerHTML !== stop) at(p, "Locked").innerHTML = stop;
+    at(p, "Locked").hidden = !stop; // over the pieces: it comes before anything else
     at(p, "Notes").innerHTML = (p.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
     $("#pvBar").hidden = !open_().some((q) => q.look);
     $("#pvSave").hidden = !open_().every((q) => q.look); $("#pvTwo").hidden = !P.look && !two;
