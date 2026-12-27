@@ -8,12 +8,13 @@ import { MARK, markItems, canShow, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
 import { moveWeb, moveSplit, still } from "./follow.js";
+import { askFirst, longList, dayText } from "./ui.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.31.2"; // must match the engine's; an older engine left running is the usual reason it doesn't
-const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
+const APP_VERSION = "0.32.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
   const opts = body === undefined ? {} : {
@@ -25,7 +26,7 @@ const api = async (path, body, raw) => {
   if (path === "/api/prep" && body && !["undo", "redo", "save"].includes(body.op)) H.scanMark = "SCAN" + snapshot();
   let r;
   try { r = await fetch(path, opts); } catch (e) {
-    throw new Error("Can't reach GnomeShell's engine, so nothing was done. Close this window and start GnomeShell again.");
+    throw new Error("Cannot reach GnomeShell's engine, so nothing was done. Close this window and start GnomeShell again.");
   }
   let j = await r.json().catch(() => ({ error: "No answer from the engine." }));
   // a change to the scan waits its turn when a preview (a seam card, say) is still being worked out
@@ -462,7 +463,7 @@ function meter(T) {
     pct < 0.5 ? "Every piece pulls straight off." :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
     pct < 10 ? "Red areas face the wrong way for their piece." + where + " Split that piece, drag its arrow, or optimize a cut." :
-    "A lot would catch." + where + " Try Suggest more cuts, or split the worst piece.";
+    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.";
   const w = $("#lockWarn");
   if (T.locked.length) {
     w.hidden = false;
@@ -702,7 +703,7 @@ function sliceNote(plans) {
   const t = +S.settings.test_slice_mm || 0.4, got = plans.filter(Boolean), pl = got[0];
   const where = S.settings.test_slice_style === "HORIZONTAL" ? `a level ${t} mm slice, ${pl.why}` : `an upright ${t} mm slice ${sliceDeg() === 0 ? "across the main seam" : sliceDeg() === 90 ? "along the main seam" : `turned ${sliceDeg()}° from across the main seam`}, through the ${pl.why === "top of the latex" ? "tallest point of the latex" : pl.why}`;
   const nums = got.map((p) => p.piece + 1), list = nums.length > 1 ? `${nums.slice(0, -1).join(", ")} and ${nums.at(-1)}` : String(nums[0]);
-  el.textContent = `Shown in pink in the view: ${where}, through ${nums.length > 1 ? `pieces ${list}, so the slices go all the way round` : `piece ${list}`}. Drag the pink dot to move it${S.settings.test_slice_style === "HORIZONTAL" ? "" : ", or turn it with Slice angle"}.`;
+  el.textContent = `Shown in pink in the view: ${where}, through ${nums.length > 1 ? `pieces ${list}` : `piece ${list}`}. Drag the pink dot to move it${S.settings.test_slice_style === "HORIZONTAL" ? "" : ", or turn it with Slice angle"}.`;
   $("#sliceAngleRow").hidden = S.settings.test_slice_style === "HORIZONTAL";
   if (document.activeElement !== $("#sliceAngle")) $("#sliceAngle").value = sliceDeg();
   $("#sliceAngleV").textContent = `${sliceDeg()}°`;
@@ -825,7 +826,7 @@ function renderCuts() {
       ${row("az", "Turn", 0, 179.9, "°", "Find the turn with the least overhang")}
       ${row("tilt", "Tilt", -tm, tm, "°", "Find the tilt with the least overhang")}
       ${row("pos", "Position", 1, 99, "%", "Find the position with the least overhang")}
-      <div class="card-acts"><button type="button" class="btn sm optAll" title="Try turn, tilt and position together (O)">Optimize all three</button>
+      <div class="card-acts"><button type="button" class="btn sm optAll" title="Try turn, tilt and position together (O)">Optimize cut</button>
         <button type="button" class="btn sm mirror" title="Copy this cut to the other side, reflected">Mirror…</button></div>` :
       `<div class="summary mono">${kindWord} · turn ${f1(c.az)}° · tilt ${f1(c.tilt)}° · ${f1(fieldVal(c, "pos"))}%</div>`}`;
     el.addEventListener("pointerdown", (e) => {
@@ -981,14 +982,14 @@ $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
     const sg = await api("/api/suggest", { max_tilt: S.settings.max_tilt_deg });
     const { c, point } = cutFromSuggestion(sg);
     const tmp = sliceCtx(null);
-    if (!slicePlace(tmp, [], c, point)) throw new Error("Couldn't place a first cut. Add one by hand, then try again.");
+    if (!slicePlace(tmp, [], c, point)) throw new Error("Could not place a first cut. Add one by hand, then try again.");
     first = c;
   }
   const ctx = sliceCtx(first);
   let res;
   try { res = await sliceShell(ctx); } finally { S.cuts = ctx.saved.cuts; S.joins = ctx.saved.joins; S.pulls = ctx.saved.pulls; }
   const ok = res.filter((r) => r.ok);
-  if (!ok.length) { refresh(); throw new Error(`Every layout had a piece smaller than ${Math.round(ctx.minFrac * 100)}% of the shell. Lower Smallest piece in Settings and try again.`); }
+  if (!ok.length) { refresh(); throw new Error(`Every layout had a piece smaller than ${Math.round(ctx.minFrac * 100)}% of the shell. Lower Minimum piece in Settings and try again.`); }
   // the best layout for each number of pieces, to switch between
   const byCount = new Map();
   for (const r of ok) if (!byCount.has(r.pieces)) byCount.set(r.pieces, r);
@@ -999,7 +1000,7 @@ $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
     const b = document.createElement("button");
     b.type = "button"; b._r = r;
     b.textContent = `${r.pieces} pieces · ${slicePct(r.over)}`;
-    b.title = `${sliceHow(r)[0].toUpperCase() + sliceHow(r).slice(1)}. Smallest piece ${Math.round(100 * r.minShare)}% of the shell.`;
+    b.title = `${sliceHow(r)[0].toUpperCase() + sliceHow(r).slice(1)}. Minimum piece ${Math.round(100 * r.minShare)}% of the shell.`;
     b.onclick = () => applySlice(r, null);
     box.appendChild(b);
   }
@@ -1014,7 +1015,7 @@ $("#autoCuts").onclick = () => withBusy("Looking for more cuts", async () => {
   try { steps = await suggestMore(ctx, { cuts: S.cuts, joins: S.joins }); } finally { S.cuts = ctx.saved.cuts; S.joins = ctx.saved.joins; S.pulls = ctx.saved.pulls; }
   const now = steps[0], score = (r) => r.over + SUGGEST_PENALTY * r.pieces + (r.locked > now.locked ? 1000 : 0);
   const best = steps.reduce((a, r) => (score(r) < score(a) ? r : a), now);
-  if (best === now) { refresh(); toast(`No cut that helps enough${now.pieces >= ctx.maxPieces ? ` (already ${now.pieces} pieces, the most Suggest up to allows)` : ""}. Overhang is ${now.over.toFixed(1)}%.`, true); return; }
+  if (best === now) { refresh(); toast(`No cut that helps enough${now.pieces >= ctx.maxPieces ? ` (already ${now.pieces} pieces, the most Maximum pieces allows)` : ""}. Overhang is ${now.over.toFixed(1)}%.`, true); return; }
   mark(null);
   const added = best.cuts.length - now.cuts.length;
   S.cuts = best.cuts.map((c) => ({ ...c }));
@@ -1217,7 +1218,7 @@ function mirrorCuts(ids, way) {
     placeFromPoint(nc, p2);
     made.push(nc.id);
   }
-  if (!made.length) { H.undo.pop(); undoButtons(); toast(same ? "That cut is already the same on both sides." : "Couldn't find the matching piece on the other side."); return; }
+  if (!made.length) { H.undo.pop(); undoButtons(); toast(same ? "That cut is already the same on both sides." : "Could not find the matching piece on the other side."); return; }
   S.active = made[made.length - 1]; S.selCuts = new Set(made);
   renderCuts(); refresh();
   toast(`Mirrored ${made.length > 1 ? made.length + " cuts" : "the cut"} ${way === "fb" ? "front ↔ back" : "left ↔ right"}${same ? ` (${same} already matched)` : ""}. Ctrl+Z undoes it.`, true);
@@ -1227,7 +1228,7 @@ function splitControls(ids) {
   const box = document.createElement("div"); box.className = "split-box";
   const many = ids.length > 1, all = ids.length === S.T.pieces.length;
   box.innerHTML = `
-    <div class="row-label">Split ${many ? (all ? "every piece" : `these ${ids.length} pieces`) : "this piece"} <span class="faint">· as you're looking at it</span></div>
+    <div class="row-label">Split ${many ? (all ? "every piece" : `these ${ids.length} pieces`) : "this piece"} <span class="faint">· from this view</span></div>
     <div class="btn-grid3">
       <button type="button" class="btn" data-way="lr" title="A standing cut seen edge-on, splitting left from right">Left | right</button>
       <button type="button" class="btn" data-way="fb" title="A standing cut facing you, splitting front from back">Front | back</button>
@@ -1245,14 +1246,14 @@ function mergePieces(ids) {
   const set = new Set(ids.map((id) => T.pieces.findIndex((P) => P.id === id)).filter((i) => i >= 0));
   if (set.size < 2) { toast("Shift-click two or more pieces that touch, then press M or Delete to join them."); return; }
   const segs = T.segs.filter((s) => set.has(s.pa) && set.has(s.pb));
-  if (!segs.length) { toast("Those pieces don't touch, so they can't be joined."); return; }
+  if (!segs.length) { toast("Those pieces do not touch, so they cannot be joined."); return; }
   removeLines(segs, `Joined ${set.size} pieces`);
   const after = new Set(ids.map((id) => S.T.pieces.findIndex((P) => P.cells.some((ci) => S.T.cells[ci].id === id || S.T.cells[ci].id.startsWith(id + ".")))));
   after.delete(-1);
   // keep the joined piece picked
   S.selPieces = new Set([...after].map((i) => S.T.pieces[i].id));
   refresh();
-  if (after.size > 1) toast("Some of those pieces don't touch, so they stayed separate.");
+  if (after.size > 1) toast("Some of those pieces do not touch, so they stayed separate.");
 }
 function deleteSegs(keys) {
   const segs = S.T.segs.filter((s) => keys.has(s.key));
@@ -1283,18 +1284,17 @@ function renderPieces(T) {
     const ord = T.order[i];
     el.innerHTML = `
       <button type="button" class="piece-row" aria-expanded="${sel && !many}"><i class="sw" style="background:${pieceColor(i)}"></i>
-        <span><span class="strong">Piece ${i + 1}</span> <span class="muted small">${P.cells.length > 1 ? "· joined" : ""}${S.pulls[P.id] ? " · your pull" : ""}</span></span>
+        <span><span class="strong">Piece ${i + 1}</span> <span class="muted small">${P.cells.length > 1 ? "· joined" : ""}${S.pulls[P.id] ? " · custom pull" : ""}</span></span>
         <span class="mono pct ${pct >= 2 ? "bad" : ""}" title="Overhang on this piece">${pct.toFixed(1)}%</span>
-        ${ord ? `<span class="chip">off ${ordinal(ord)}</span>` : '<span class="chip lock">stuck</span>'}</button>`;
+        ${ord ? `<span class="chip">Remove ${ordinal(ord)}</span>` : '<span class="chip lock">Locked</span>'}</button>`;
     const rowBtn = el.querySelector(".piece-row");
     rowBtn.onclick = (e) => selectPiece(P.id, e.shiftKey);
     rowBtn.oncontextmenu = (e) => { e.preventDefault(); if (!S.selPieces.has(P.id)) selectPiece(P.id, false); pieceMenu(e.clientX, e.clientY, P.id); };
     if (sel && !many) {
       const body = document.createElement("div"); body.className = "piece-body";
       body.innerHTML = `
-        <div class="pull-line"><span>Pulls off</span><span class="mono">${pullWords(T.pull[i])}</span>
-          ${S.pulls[P.id] ? '<button type="button" class="btn sm" data-autopull>Back to auto</button>' : '<span class="muted">auto</span>'}</div>
-        <p class="muted small">Drag the tip of this piece's arrow in the view to change how it pulls off. Shift-click more pieces to split them together or join them.</p>`;
+        <div class="pull-line"><span>Pulls off</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Drag the tip of this piece's arrow in the view to change how it pulls off. Shift-click more pieces to split them together or join them.">?</span><span class="mono">${pullWords(T.pull[i])}</span>
+          ${S.pulls[P.id] ? '<button type="button" class="btn sm" data-autopull>Reset</button>' : '<span class="muted">auto</span>'}</div>`;
       body.prepend(splitControls([P.id]));
       const ap = body.querySelector("[data-autopull]");
       if (ap) ap.onclick = () => { mark(null); delete S.pulls[P.id]; refresh(); };
@@ -1305,7 +1305,7 @@ function renderPieces(T) {
   if (focusId === "splitN") $("#splitN")?.focus();
   const mb = $("#multiBar");
   mb.hidden = !many;
-  if (many) mb.querySelector("span").textContent = `${S.selPieces.size} pieces picked`;
+  if (many) mb.querySelector("span").textContent = `${S.selPieces.size} pieces selected`;
   const ms = $("#multiSplit"); ms.innerHTML = ""; ms.hidden = !many;
   if (many) { ms.appendChild(splitControls([...S.selPieces])); if (focusId === "splitN") $("#splitN")?.focus(); }
 }
@@ -1508,7 +1508,7 @@ function cutFromLine(a, b) {
     for (const v of cap) { const [x, y] = proj(v), t = ((x - a[0]) * ux + (y - a[1]) * uy) / uu; lo = Math.min(lo, t); hi = Math.max(hi, t); }
     if (hi > 0.02 && lo < 0.98) under.push(L.id);
   }
-  if (!under.length) return { why: "That line doesn't cross the shell. Draw it across the model." };
+  if (!under.length) return { why: "That line does not cross the shell. Draw it across the model." };
   const parent = under.length === crossing.length ? null : under.length === 1 ? under[0] : under;
   return { n, point, parent, under };
 }
@@ -1539,6 +1539,7 @@ function openMenu(x, y, items) {
     b.onclick = () => { closeMenu(); it.act(); };
     m.appendChild(b);
   }
+  m.querySelectorAll("button").forEach((b) => b.setAttribute("role", "menuitem"));
   m.hidden = false;
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(x + 2, innerWidth - r.width - 8)) + "px";
@@ -1546,6 +1547,14 @@ function openMenu(x, y, items) {
   m.querySelector("button:not(:disabled)")?.focus();
 }
 function closeMenu() { $("#ctx").hidden = true; $("#ctx").classList.remove("file-menu"); delete $("#ctx").dataset.menu; }
+// one lit row: the mouse takes the focus with it, and the arrow keys carry on from there
+$("#ctx").addEventListener("pointermove", (e) => { const b = e.target.closest("button:not(:disabled)"); if (b && document.activeElement !== b) b.focus({ preventScroll: true }); });
+$("#ctx").addEventListener("keydown", (e) => {
+  const bs = [...$("#ctx").querySelectorAll("button:not(:disabled)")], i = bs.indexOf(document.activeElement);
+  const to = { ArrowDown: (i + 1) % bs.length, ArrowUp: (i - 1 + bs.length) % bs.length, Home: 0, End: bs.length - 1 }[e.key];
+  if (to == null) return;
+  e.preventDefault(); e.stopPropagation(); bs[to]?.focus();
+});
 addEventListener("pointerdown", (e) => { if (!e.target.closest("#ctx") && !e.target.closest(".menu-btn")) closeMenu(); }, true);
 addEventListener("resize", closeMenu);
 // the browser's own menu never shows over ours (on Windows it fires after the
@@ -1560,7 +1569,7 @@ function cutMenu(x, y) {
       { label: "Optimize turn", act: () => optimize(ids[0], ["az"]) },
       { label: "Optimize tilt", act: () => optimize(ids[0], ["tilt"]) },
       { label: "Optimize position", act: () => optimize(ids[0], ["pos"]) },
-      { label: "Optimize all three", key: "O", act: () => optimize(ids[0], ["az", "tilt", "pos"]) },
+      { label: "Optimize cut", key: "O", act: () => optimize(ids[0], ["az", "tilt", "pos"]) },
       "-",
       { label: "Select its lines", act: () => { S.selSegs = new Set(S.T.segs.filter((s) => s.cut === ids[0]).map((s) => s.key)); setMode("lines"); refresh(); } },
     ] : []),
@@ -1598,23 +1607,23 @@ function pieceMenu(x, y, id) {
     { label: `Split ${what} into 3, ${WAYS.lr}`, act: () => splitPieces(ids, "lr", 3) },
     { label: `Split ${what} into 3, ${WAYS.fb}`, act: () => splitPieces(ids, "fb", 3) },
     "-",
-    { label: "Pick every piece", key: "Ctrl+A", act: () => pickAllPieces() },
-    { label: "Pull back to auto", disabled: !(P && S.pulls[P.id]), act: () => { mark(null); delete S.pulls[id]; refresh(); } },
+    { label: "Select all pieces", key: "Ctrl+A", act: () => pickAllPieces() },
+    { label: "Reset pull direction", disabled: !(P && S.pulls[P.id]), act: () => { mark(null); delete S.pulls[id]; refresh(); } },
   ]);
 }
 
 // ------------------------------------------------------------ keys
 const KEYS = [
   ["Ctrl+Z", "Undo"], ["Ctrl+Y or Ctrl+Shift+Z", "Redo"],
-  ["Delete", "Remove the picked lines or cuts, or join the picked pieces"], ["Esc", "Clear the picks, close a menu, stop optimizing"],
-  ["P / L", "Pick pieces / pick lines in the view"], ["D", "Draw a cut: drag a line across the model (Shift keeps it level, upright or at 45°)"], ["Shift+click", "Pick more than one"], ["Ctrl+A", "Pick every piece"],
+  ["Delete", "Remove the selected lines or cuts, or join the selected pieces"], ["Esc", "Clear selection, close a menu, stop optimizing"],
+  ["P / L", "Select pieces / pick lines in the view"], ["D", "Draw a cut: drag a line across the model (Shift keeps it level, upright or at 45°)"], ["Shift+click", "Pick more than one"], ["Ctrl+A", "Select all pieces"],
   ["C", "Add a cut through the whole shell"], ["S", "Scale box: drag a gold corner to size the scan"], ["R / Shift+R", "Turn the scan 90° / 15° around Z"],
   ["Drag the arrow", "Slide the open cut"], ["Drag a ring", "Turn or tilt the open cut"], ["Shift while dragging", "Snap to 5° or 5%"],
-  ["← →", "On a slider: 1° or 1% (Shift: 5)"], ["O", "Optimize the open cut"], ["M", "Join the picked pieces"],
-  ["H / Alt+H", "Hide the row picked in the Scene list / show everything"], ["X", "Overhangs in red on or off"], ["T", "Test slices on or off"],
-  ["N", "Hide or show the side panel"], ["Ctrl+S", "Save this cut layout"], ["Ctrl+B", "Build the shell"],
+  ["← →", "On a slider: 1° or 1% (Shift: 5)"], ["O", "Optimize the open cut"], ["M", "Join selected pieces"],
+  ["H / Alt+H", "Hide the row selected in the Scene list / show everything"], ["X", "Overhangs in red on or off"], ["T", "Test slices on or off"],
+  ["N", "Hide or show the side panel"], ["Ctrl+S", "Save this cut layout"], ["Ctrl+B", "Build shell"],
   ["Ctrl+T", "New tab, to open another scan"], ["Ctrl+W", "Close this tab (it asks first)"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next tab / the one before"],
-  ["F", "Fit the view"], ["Numpad 1 / 3 / 7", "Front / side / top view"], ["Ctrl+Numpad 7", "From underneath"], ["K", "Keep box: cut away a bench or table round the scan"], ["1 / 2 / 3 / 4 / 5 / 6", "Scan / Cuts / Insert / Settings / Mask / Mold tab"], ["B / E", "Paint mask: add / subtract"], ["O / X / F / U", "Paint mask: draw an ellipse / box / free line, or brush"], ["[ / ]", "Paint mask: smaller / bigger brush"], ["I", "Insert view, when the insert is on"], ["?", "Show these keys"],
+  ["F", "Fit the view"], ["Numpad 1 / 3 / 7", "Front / side / top view"], ["Ctrl+Numpad 7", "From underneath"], ["K", "Keep box: cut away a bench or table around the scan"], ["1 / 2 / 3 / 4 / 5 / 6", "Scan / Cuts / Insert / Settings / Mask / Mold tab"], ["B / E", "Paint mask: add / subtract"], ["O / X / F / U", "Paint mask: draw an ellipse / box / free line, or brush"], ["[ / ]", "Paint mask: smaller / bigger brush"], ["I", "Insert view, when the insert is on"], ["?", "Show these keys"],
 ];
 $("#keysList").innerHTML = KEYS.map(([k, v]) => `<dt class="mono">${k}</dt><dd>${v}</dd>`).join("");
 $("#keysBtn").onclick = () => { $("#keys").hidden = !$("#keys").hidden; };
@@ -1854,24 +1863,24 @@ function applyLayout(L) {
   S.sliceTurn = sliceDeg(L.slice_turn);
   renderCuts(); refresh();
 }
-const when = (t) => (t || "").replace("T", " ").slice(0, 16);
 function renderLayouts() {
   const list = (S.layouts && S.layouts.saved) || [];
   $("#layoutsSum").textContent = list.length ? `${list.length} saved` : "";
-  const box = $("#layoutList"); box.innerHTML = "";
-  if (!list.length) { box.innerHTML = '<p class="muted small">None saved for this scan yet.</p>'; return; }
+  const box = $("#layoutList"), rows = [];
+  if (!list.length) { box.innerHTML = '<p class="muted small">No saved layouts.</p>'; return; }
   for (const it of list) {
     const row = document.createElement("div"); row.className = "layout-row";
     row.innerHTML = `<button type="button" class="layout-load" title="Load this layout (Ctrl+Z goes back)"><span class="strong"></span><span class="mono small muted"></span></button><button type="button" class="x" title="Delete this saved layout">✕</button>`;
     row.querySelector(".strong").textContent = it.name;
-    row.querySelector(".mono").textContent = `${it.layout.pieces || "?"} pieces · ${when(it.at)}`;
+    row.querySelector(".mono").textContent = `${it.layout.pieces || "?"} pieces · ${dayText(it.at, true)}`;
     row.querySelector(".layout-load").onclick = () => { mark(null); applyLayout(it.layout); toast(`Loaded "${it.name}". Ctrl+Z goes back.`, true); };
     row.querySelector(".x").onclick = async () => {
-      if (!confirm(`Delete the saved layout "${it.name}"?`)) return;
+      if (!(await askFirst({ title: "Delete this layout?", text: `"${it.name}" is removed from this scan. This cannot be undone.`, yes: "Delete layout", danger: true }))) return;
       try { S.layouts = await api("/api/layouts", { op: "delete", name: it.name }); renderLayouts(); } catch (e) { toast(e.message); }
     };
-    box.appendChild(row);
+    rows.push({ text: it.name, el: row });
   }
+  longList(box, rows, { few: 6, search: "Search layouts", noun: "layouts" });
 }
 async function saveLayout() {
   const name = $("#layoutName").value.trim() || `${S.T ? S.T.pieces.length : 0} pieces, ${new Date().toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`;
@@ -1952,8 +1961,8 @@ async function showScan(info, keepCuts, restore, quiet) {
   $("#cleanWarn").hidden = !info.floor_share || cleanTipOff().includes(info.name);
   $("#scanWarn").hidden = info.watertight || !$("#cleanWarn").hidden; // cleaning up closes it too
   $("#scanWarnText").textContent = tried ?
-    `Repair couldn't close every hole in this scan (${info.open_edges} open edges left). Fix it in your scan software, then load it again. The shell can't be built until then.` :
-    `This scan has holes in its surface (${info.open_edges} open edges). The shell can't be carved around it properly until they're closed.`;
+    `Repair could not close every hole in this scan (${info.open_edges} open edges left). Fix it in your scan software, then load it again. The shell cannot be built until then.` :
+    `This scan has holes in its surface (${info.open_edges} open edges). The shell cannot be carved around it properly until they are closed.`;
   $("#scanWarnFix").hidden = tried;
   $$('[data-prep=repair]:not(#scanWarnFix)').forEach((b) => b.hidden = !$("#scanWarn").hidden); // the warning has its own
   $("#cleanBtn").hidden = !$("#cleanWarn").hidden;
@@ -2050,7 +2059,7 @@ $("#sizeCancel").onclick = () => { sizerReset(); fillSize(); };
 $("#sizeApply").onclick = () => {
   const sz = S.scan.size;
   const f = $("#sizeLock").checked && sizeF ? [sizeF, sizeF, sizeF] : sizeIds.map((id, j) => parseFloat($("#" + id).value) / sz[j]);
-  if (f.some((x) => !(x > 0.05 && x < 50))) { toast(`Those sizes don't look right, so the scan wasn't changed. Type the size in ${({ mm: "mm", cm: "cm", in: "inches" })[window.__units?.get() || "mm"]}.`); sizerReset(); fillSize(); return; }
+  if (f.some((x) => !(x > 0.05 && x < 50))) { toast(`Those sizes do not look right, so the scan was not changed. Type the size in ${({ mm: "mm", cm: "cm", in: "inches" })[window.__units?.get() || "mm"]}.`); sizerReset(); fillSize(); return; }
   if (f.every((x) => Math.abs(x - 1) < 1e-6)) { sizerReset(); fillSize(); return; }
   withBusy("Resizing the scan", async () => {
     await showScan(await api("/api/prep", { op: "scale", value: f }), true);
@@ -2208,7 +2217,7 @@ function finishShape() {
     if (P.length < 3) return;
     for (let i = 0; i < P.length; i++) for (let j = i + 2; j < P.length; j++) {
       if (i === 0 && j === P.length - 1) continue;
-      if (segsCross(P[i], P[(i + 1) % P.length], P[j], P[(j + 1) % P.length])) return toast("The line crosses itself. Draw it again as one loop that doesn't cross.");
+      if (segsCross(P[i], P[(i + 1) % P.length], P[j], P[(j + 1) % P.length])) return toast("The line crosses itself. Draw it again as one loop that does not cross.");
     }
   }
   // onto a plane through the middle of the model, square to the view
@@ -2221,7 +2230,7 @@ function finishShape() {
   }
   const cut = { kind: "shape", shape: kind, point: mid.toArray().map((v) => Math.round(v * 10) / 10), normal: n.toArray().map((v) => Math.round(v * 1e4) / 1e4), pts };
   const inn = shapeInside(cut); let k = 0; for (let i = 0; i < inn.length; i++) k += inn[i];
-  if (!k || k === inn.length) return toast(k ? "That shape goes round the whole model, so it wouldn't cut anything." : "That shape misses the model. Draw it over the part you want to cut out.");
+  if (!k || k === inn.length) return toast(k ? "That shape goes around the whole model, so it would not cut anything." : "That shape misses the model. Draw it over the part you want to cut out.");
   SPLIT.cuts.push(cut);
   setDrawMode(null);
   renderSplit(); splitChanged();
@@ -2465,7 +2474,7 @@ function splitChanged() {
 function renderSplitParts() {
   $("#splitParts").innerHTML = SPLIT.parts.map((p, k) => `<div><i class="sw" style="background:${pieceColor(k)}"></i> Part ${k + 1}: <span class="mono">${p.dims.map((x) => Math.round(x)).join(" × ")} mm</span> · <span class="${p.fits ? "ok" : "bad"}">${p.fits ? "fits" : `${p.over} mm too big`}</span>${Math.min(...p.dims) < 20 ? ` · <span class="bad">a thin sliver: move or remove a cut</span>` : ""}${p.file ? ` · ${p.file}` : ""}</div>`).join("");
   const big = SPLIT.moved ? SPLIT.parts.map((p, k) => [p, k + 1]).filter(([p]) => !p.fits).map(([, k]) => k) : [];
-  if (big.length) $("#splitParts").innerHTML += `<ul class="adv-list"><li class="less"><span>The cuts went along with the model, but ${big.length > 1 ? `parts ${big.slice(0, -1).join(", ")} and ${big.at(-1)} don't` : `part ${big[0]} doesn't`} fit your printer now. Move a cut, or press Suggest cuts.</span></li></ul>`;
+  if (big.length) $("#splitParts").innerHTML += `<ul class="adv-list"><li class="less"><span>The cuts went along with the model, but ${big.length > 1 ? `parts ${big.slice(0, -1).join(", ")} and ${big.at(-1)} do not` : `part ${big[0]} does not`} fit your printer now. Move a cut, or press Suggest cuts.</span></li></ul>`;
   $("#splitGo").disabled = !SPLIT.cuts.length;
   $("#splitSend").hidden = SPLIT.saved !== SPLIT.for || !SPLIT.parts.some((p) => p.file);
   pegFields();
@@ -2534,7 +2543,7 @@ $("#splitAddY").onclick = () => addSplitCut("y");
 $("#splitSuggest").onclick = () => withBusy("Finding cuts that fit your printer", async () => {
   const r = await api("/api/split_plan", { suggest: true });
   SPLIT.cuts = r.cuts; SPLIT.parts = r.parts; SPLIT.moved = false; $("#splitSpread").value = 0; renderSplit(); drawPrinter();
-  toast(r.cuts.length ? `${r.cuts.length} ${r.cuts.length === 1 ? "cut makes" : "cuts make"} ${r.parts.length} parts that ${r.parts.every((p) => p.fits) ? "all fit" : "mostly fit"} your printer. Move them if you like, then press Split and save parts.` : "The model fits your printer in one piece, so it doesn't need splitting.", true);
+  toast(r.cuts.length ? `${r.cuts.length} ${r.cuts.length === 1 ? "cut makes" : "cuts make"} ${r.parts.length} parts that ${r.parts.every((p) => p.fits) ? "all fit" : "mostly fit"} your printer. Move them if you like, then press Split and save parts.` : "The model fits your printer in one piece, so it does not need splitting.", true);
 });
 $("#splitGo").onclick = () => withBusy("Splitting the model", async () => {
   const r = await api("/api/split", { cuts: SPLIT.cuts, open: true });
@@ -2545,7 +2554,7 @@ $("#splitGo").onclick = () => withBusy("Splitting the model", async () => {
   const warn = on ? [...r.no_room.map((k) => `cut ${k} has no room for a peg`), ...r.too_thin.map((k) => `cut ${k} is too thin for a peg`)] : [];
   if (r.joined) warn.push(`${r.joined} ${r.joined === 1 ? "sliver was" : "slivers were"} joined back onto the part beside ${r.joined === 1 ? "it" : "them"}`);
   if (r.nudged_mm) warn.push(`the cuts moved ${Math.abs(r.nudged_mm)} mm so every part comes out closed`);
-  if (r.open_parts) warn.push(`${r.open_parts} ${r.open_parts === 1 ? "part isn't" : "parts aren't"} a closed solid: move that cut a little and split again`);
+  if (r.open_parts) warn.push(`${r.open_parts} ${r.open_parts === 1 ? "part is not" : "parts are not"} a closed solid: move that cut a little and split again`);
   const pl = r.plates.length ? ` Laid out on ${r.plates.length} ${r.plates.length === 1 ? "plate" : "plates"} too (${r.plates.join(", ")}).` : "";
   toast(`Saved ${r.parts.length} parts${what} in the scan's folder${warn.length ? ` (${warn.join("; ")})` : ""}.${pl} The folder is opening.`, !r.open_parts && !warn.some((w) => w.includes("peg")));
 });
@@ -2560,7 +2569,7 @@ $("#splitSend").onclick = () => {
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
       renderTabs(); pollBuilds();
-      toast(`Slicing the parts for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
+      toast(`Slicing the parts for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it is done; you can keep working.`, true);
     })
     .catch((e) => toast(e.message));
 };
@@ -2798,11 +2807,11 @@ $("#keepGo").onclick = () => {
   const F = new THREE.Matrix4().compose(KEEP.c, KEEP.q, new V3(1, 1, 1)).transpose().toArray(); // transposed: rows, for the engine
   const frame = [0, 1, 2, 3].map((r) => F.slice(r * 4, r * 4 + 4).map((x) => Math.round(x * 1e6) / 1e6));
   const value = { min: KEEP.h.toArray().map((x) => r2(-x)), max: KEEP.h.toArray().map(r2), frame };
-  withBusy("Keeping what's in the box", async () => {
+  withBusy("Keeping the box contents", async () => {
     const info = await api("/api/prep", { op: "keep_box", value });
     keepOff();
     await showScan(info, false); viewFrom("fit");
-    toast(`${info.clean_note || "Kept what's in the box."}${info.watertight ? "" : " It still has a few holes: press Repair mesh."} Ctrl+Z puts it back.`, true);
+    toast(`${info.clean_note || "Kept the box contents."}${info.watertight ? "" : " It still has a few holes: press Repair mesh."} Ctrl+Z puts it back.`, true);
   });
 };
 
@@ -2898,7 +2907,7 @@ function drawSpout() {
   g.add(m);
   $("#spoutAdd").textContent = `Add ${d} mm spout`;
 }
-function spoutReset() { SPOUT.at = null; SPOUT.normal = null; SPOUT.picking = false; $("#spoutPick").classList.remove("on"); $("#spoutPick").textContent = "Place by clicking"; drawSpout(); }
+function spoutReset() { SPOUT.at = null; SPOUT.normal = null; SPOUT.picking = false; $("#spoutPick").classList.remove("on"); $("#spoutPick").textContent = "Place on model"; drawSpout(); }
 canvas.addEventListener("pointerdown", (e) => {
   if (!SPOUT.picking || !latexMesh || e.button !== 0) return;
   setRay(e);
@@ -2907,13 +2916,13 @@ canvas.addEventListener("pointerdown", (e) => {
   e.stopImmediatePropagation(); e.preventDefault();
   SPOUT.at = hit.point.clone();
   SPOUT.normal = hit.face ? hit.face.normal.clone().transformDirection(latexMesh.matrixWorld) : null;
-  SPOUT.picking = false; $("#spoutPick").classList.remove("on"); $("#spoutPick").textContent = "Place by clicking";
+  SPOUT.picking = false; $("#spoutPick").classList.remove("on"); $("#spoutPick").textContent = "Place on model";
   drawSpout();
 }, true);
 $("#spoutPick").onclick = () => {
   SPOUT.picking = !SPOUT.picking;
   $("#spoutPick").classList.toggle("on", SPOUT.picking);
-  $("#spoutPick").textContent = SPOUT.picking ? "Click the model…" : "Place by clicking";
+  $("#spoutPick").textContent = SPOUT.picking ? "Click the model…" : "Place on model";
 };
 $("#spoutTop").onclick = () => {
   if (!latexMesh) return;
@@ -2950,8 +2959,8 @@ function airReset() { AIR.sug = []; AIR.on = []; AIR.spouts = []; AIR.r = null; 
 // what's wrong with a spout, in words (empty when it's fine)
 function spoutTrouble(c, kind) {
   const out = [];
-  if (c.up <= 0.05) out.push(`points ${c.up < -0.05 ? "down" : "sideways"} in the pour, so air can't get out through it`);
-  else if (!c.rises) out.push(kind === "pour" ? "doesn't reach above the rest of the pour"
+  if (c.up <= 0.05) out.push(`points ${c.up < -0.05 ? "down" : "sideways"} in the pour, so air cannot get out through it`);
+  else if (!c.rises) out.push(kind === "pour" ? "does not reach above the rest of the pour"
     : `is short of the pour line, so concrete comes out of it before the mold is full: plug it when it shows${c.need_h != null ? `, or make it ${Math.ceil(c.need_h)} mm to rise above the pour line` : ""}`);
   if (c.blocked) out.push("runs into the model, so move it or turn it");
   return out;
@@ -3008,7 +3017,7 @@ async function findAir() {
 $("#airFind").onclick = () => withBusy("Finding where air gets stuck", async () => {
   const r = await findAir();
   const nv = r.suggested.filter((x) => x.kind === "vent").length, np = r.suggested.length - nv;
-  toast(r.pockets.length || np ? `${r.pockets.length} air ${r.pockets.length === 1 ? "pocket" : "pockets"} (red).${nv ? ` ${nv} ${nv === 1 ? "vent" : "vents"} suggested.` : ""}${np ? " A pour spout is suggested too." : ""} Untick any you don't want, then Add spouts.`
+  toast(r.pockets.length || np ? `${r.pockets.length} air ${r.pockets.length === 1 ? "pocket" : "pockets"} (red).${nv ? ` ${nv} ${nv === 1 ? "vent" : "vents"} suggested.` : ""}${np ? " A pour spout is suggested too." : ""} Untick any you do not want, then Add spouts.`
     : "No air gets stuck and the way in is fine: no spouts needed.", true);
 });
 $("#airList").addEventListener("change", (e) => {
@@ -3118,7 +3127,7 @@ function updateSeam() {
     } catch (e) { if (/Still working/.test(e.message)) updateSeam(); else toast(e.message); }
   }, 300);
 }
-function seamReset() { SEAM.cards = []; SEAM.picking = false; $("#seamPick").classList.remove("on"); $("#seamPick").textContent = "Place by clicking"; groups.seam.clear(); renderSeam(); }
+function seamReset() { SEAM.cards = []; SEAM.picking = false; $("#seamPick").classList.remove("on"); $("#seamPick").textContent = "Place on model"; groups.seam.clear(); renderSeam(); }
 canvas.addEventListener("pointerdown", (e) => {
   if (!SEAM.picking || !latexMesh || e.button !== 0) return;
   setRay(e);
@@ -3130,13 +3139,13 @@ canvas.addEventListener("pointerdown", (e) => {
   if (out.length() < 0.2) { const c = S.scan.center; out = new V3(hit.point.x - c[0], hit.point.y - c[1], 0); }
   out.normalize();
   SEAM.cards.push({ point: hit.point.toArray(), out: out.toArray(), top: hit.point.z });
-  SEAM.picking = false; $("#seamPick").classList.remove("on"); $("#seamPick").textContent = "Place by clicking";
+  SEAM.picking = false; $("#seamPick").classList.remove("on"); $("#seamPick").textContent = "Place on model";
   renderSeam(); updateSeam();
 }, true);
 $("#seamPick").onclick = () => {
   SEAM.picking = !SEAM.picking;
   $("#seamPick").classList.toggle("on", SEAM.picking);
-  $("#seamPick").textContent = SEAM.picking ? "Click where its top goes…" : SEAM.cards.length ? "Add another card" : "Place by clicking";
+  $("#seamPick").textContent = SEAM.picking ? "Click where its top goes…" : SEAM.cards.length ? "Add another card" : "Place on model";
 };
 // suggested cards, somewhere the mother mold comes off past them if there is such a place. Cards already there stay
 function seamClear(main, own) {
@@ -3156,9 +3165,9 @@ $("#seamSuggest").onclick = () => withBusy("Checking the skin", async () => {
   const { main, own } = await seamClear(r.needed ? { point: r.point, out: r.out, top: r.top } : null, (r.openings || []).filter((o) => o.card).map(limbCard)); // own: parts that need an opening of their own
   if (!r.needed && own.length) {
     SEAM.cards.push(...own); renderSeam(); updateSeam();
-    toast(`The body doesn't need a seam card, but ${own.length > 1 ? `${own.length} parts standing clear of it do` : "a part standing clear of it does"}: the skin there has to stretch up to ${r.ratio}×.`, true); return;
+    toast(`The body does not need a seam card, but ${own.length > 1 ? `${own.length} parts standing clear of it do` : "a part standing clear of it does"}: the skin there has to stretch up to ${r.ratio}×.`, true); return;
   }
-  if (!r.needed) { toast(`This one doesn't need a seam card: nothing above is much bigger round than the narrowest part below it (${r.ratio}×).`, true); return; }
+  if (!r.needed) { toast(`This one does not need a seam card: nothing above is much bigger round than the narrowest part below it (${r.ratio}×).`, true); return; }
   SEAM.cards.push(main, ...own);
   renderSeam(); updateSeam();
   toast(`The skin has to stretch ${r.body}× over a part bigger round than the narrowest part below it, so it needs a seam card. Put one up ${main.out[0] === r.out[0] && main.out[1] === r.out[1] ? "the plainest side" : "a plain side the mother mold comes off past"}, from the bottom to ${Math.round(r.top - (S.scan.center[2] - (S.scan.size || S.scan.dims)[2] / 2))} mm up. ${own.length > 1 ? `${own.length} parts standing clear of the body get cards of their own. ` : own.length ? "A part standing clear of the body gets a card of its own. " : ""}Move ${own.length ? "them" : "it"} if you like.`, true);
@@ -3252,9 +3261,9 @@ $("#webPick").onclick = () => {
 $("#webFind").onclick = () => withBusy("Looking for gaps", async () => {
   const r = await api("/api/web_find", {});
   const fresh = r.webs.filter((w) => !WEB.webs.some((x) => new V3(...x.point).distanceTo(new V3(...w.point)) < 10));
-  if (!fresh.length) { toast(r.webs.length ? "No other gaps found." : "No closed-in gaps found. If there's a gap you can see through, turn the model to look through it and use Click a gap.", true); return; }
+  if (!fresh.length) { toast(r.webs.length ? "No other gaps found." : "No closed-in gaps found. If there is a gap you can see through, turn the model to look through it and use Click a gap.", true); return; }
   fresh.forEach(addWeb); renderWebs(); updateWebs();
-  toast(`Found ${fresh.length} gap${fresh.length > 1 ? "s" : ""}, shown in blue. Turn or tilt any of them, remove the ones you don't want, then Add.`, true);
+  toast(`Found ${fresh.length} gap${fresh.length > 1 ? "s" : ""}, shown in blue. Turn or tilt any of them, remove the ones you do not want, then Add.`, true);
 }, true);
 $("#webCards").addEventListener("input", (e) => {
   const card = e.target.closest(".web-card"); if (!card || !e.target.dataset.a) return;
@@ -3268,7 +3277,7 @@ $("#webCards").addEventListener("click", (e) => {
 });
 $("#webClear").onclick = () => webReset();
 $("#webAdd").onclick = () => {
-  if (WEB.webs.some((w) => w.err)) { toast("One of the webs can't be made at that angle. Turn it back, or remove it, then Add."); return; }
+  if (WEB.webs.some((w) => w.err)) { toast("One of the webs cannot be made at that angle. Turn it back, or remove it, then Add."); return; }
   const n = WEB.webs.length;
   withBusy(n > 1 ? `Joining ${n} gap webs onto the model` : "Joining the gap web onto the model", async () => {
     clearTimeout(webT); // no new preview; wait out one that's still running
@@ -3306,7 +3315,7 @@ $("#saveModel").onclick = () => withBusy(baseH() ? "Adding the base and saving" 
     added = `Added the ${v.height} mm base and saved`;
   }
   const r = await api("/api/save_model", { open: true });
-  toast(`${added || "Saved"} ${r.file}. The folder is opening with it picked out.`, true);
+  toast(`${added || "Saved"} ${r.file}. The folder is opening with it selected.`, true);
 });
 $("#showModel").onclick = () => api("/api/show_model", {}).catch((e) => toast(e.message));
 baseLabels();
@@ -4036,7 +4045,7 @@ function boxHides(u) {
 }
 function boxDoneLabels(on) {
   $("#doneTools [data-show=shell]").textContent = on ? "Mold box" : "Shell";
-  $("#filesShellHead").textContent = on ? "Mold box" : "Then the shell";
+  $("#filesShellHead").textContent = on ? "Mold box" : "Shell";
   $("#openBambu").textContent = on ? "Open mold box" : "Open shell";
   $("#sendShell").textContent = on ? "Send mold box to printers" : "Send shell to printers";
   $("#backCuts").textContent = on ? "Back to the mold box" : "Back to cuts";
@@ -4051,8 +4060,7 @@ async function showBoxBuild(res) {
     groups.pieces.add(m);
   });
   spread(); drawPlates(res); boxDoneLabels(true);
-  const mb = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
-  const put = (id, list) => { const el = $(id); el.innerHTML = list.map((f) => `<div><span>${maskEsc(f.name)}</span><span class="mono">${mb(f.size)}</span></div>`).join(""); el.previousElementSibling.hidden = el.hidden = !list.length; };
+  const put = (id, list) => fileList(id, list, res.name);
   put("#filesFirst", []); put("#filesInsert", []);
   put("#filesShell", res.files.filter((f) => /\.3mf$/.test(f.name) && !/assembled/.test(f.name)));
   put("#filesOther", res.files.filter((f) => /\.stl$|assembled/.test(f.name)));
@@ -4527,7 +4535,7 @@ async function takeFile(file) {
   const big = info ? Math.max(...info.dims) : 99;
   if (info && !info.grown && big < 30) {
     showTab("scan");
-    toast(`This scan is only ${big} mm across. If it was saved in cm or inches, pick that under "Scan was saved in".`);
+    toast(`This scan is only ${big} mm across. If it was saved in cm or inches, choose that under File units.`);
   }
 }
 $("#fileInput").onchange = (e) => takeFile(e.target.files[0]);
@@ -4545,7 +4553,7 @@ view.addEventListener("dragstart", (e) => { if (!dragsFile(e)) e.preventDefault(
 function grownNote(info) {
   showTab("scan");
   toast(`This scan came in only ${+(+info.grown.was).toPrecision(2)} mm across, so it was probably saved in meters or another unit. ` +
-    `GnomeShell made it ${info.grown.factor}× bigger: it's now ${fmtDims(info.size || info.dims)} mm. If that isn't right, type the real size under Size.`, true);
+    `GnomeShell made it ${info.grown.factor}× bigger: it is now ${fmtDims(info.size || info.dims)} mm. If that is not right, type the real size under Size.`, true);
 }
 async function openRecent(name) {
   await openInTab(name, () => api("/api/load_recent", { name }));
@@ -4573,16 +4581,16 @@ async function loadRecent() {
   const list = await api("/api/recent").catch(() => null);
   const box = $("#recent");
   if (!list || !list.length) return;
-  box.innerHTML = "";
-  list.forEach((r) => {
+  const rows = list.map((r) => {
     const b = document.createElement("button"); b.type = "button";
     const dims = r.scan_dims ? `${sizeHTML(r.scan_dims)} · ` : "";
-    const what = r.built_at && r.built_at >= (r.saved_at || "") ? (r.slices_only ? `test slices cut ${r.built_at.slice(0, 10)}` : `${r.pieces} pieces · built ${r.built_at.slice(0, 10)}`) : `layout saved ${(r.saved_at || "").slice(0, 10)}`;
-    b.innerHTML = `<span class="strong"></span><span class="mono">${dims}${what}${r.layouts ? ` · ${r.layouts} saved` : ""}</span>`;
+    const what = r.built_at && r.built_at >= (r.saved_at || "") ? (r.slices_only ? `test slices built ${dayText(r.built_at)}` : `${r.pieces} pieces · built ${dayText(r.built_at)}`) : `layout saved ${dayText(r.saved_at)}`;
+    b.innerHTML = `<span class="strong"></span><span class="mono">${dims}${what}${r.layouts ? ` · ${r.layouts} saved layout${r.layouts === 1 ? "" : "s"}` : ""}</span>`;
     b.querySelector(".strong").textContent = r.name;
     b.onclick = () => openRecent(r.name);
-    box.appendChild(b);
+    return { text: r.name, el: b };
   });
+  longList(box, rows, { few: 6, search: "Search scans", noun: "scans" });
 }
 
 // ------------------------------------------------------------ phone scans
@@ -4595,7 +4603,7 @@ async function loadPhone() {
   if (!r) return;
   if (r.error && !r.code) { $("#phoneAddr").textContent = r.error; return; }
   $("#phoneCode").textContent = r.code.replace(/(\d{3})(\d{3})/, "$1 $2");
-  $("#phoneAddr").textContent = r.error ? r.error : `The app finds this PC by itself on the same Wi-Fi. If it can't, type ${(r.addresses || []).map((a) => a + ":" + r.port).join(" or ") || "this PC's address"} into the app. If Windows asks whether Blender may use the network, choose Allow.`;
+  $("#phoneAddr").textContent = r.error ? r.error : `Address: ${(r.addresses || []).map((a) => a + ":" + r.port).join(" or ") || "not found"}`;
   const sel = $("#phoneDetail");
   if (!sel.options.length) Object.entries(r.details).forEach(([k, v]) => sel.add(new Option(v, k)));
   if (document.activeElement !== sel) sel.value = r.detail;
@@ -4603,13 +4611,12 @@ async function loadPhone() {
   if (sig === phoneSig) return;
   phoneSig = sig;
   const box = $("#phoneScans");
-  if (!r.scans.length) { box.innerHTML = '<p class="muted">No phone scans yet.</p>'; return; }
-  box.innerHTML = "";
-  r.scans.forEach((s) => {
+  if (!r.scans.length) { box.innerHTML = '<p class="muted">No phone scans.</p>'; return; }
+  const rows = r.scans.map((s) => {
     const d = document.createElement("div"); d.className = "pscan";
     d.innerHTML = '<div class="ps-top"><span class="strong"></span><span class="ps-when mono"></span></div><div class="ps-msg"></div><div class="ps-acts"></div>';
     d.querySelector(".strong").textContent = s.name || s.id;
-    d.querySelector(".ps-when").textContent = `${s.photos || 0} photos · ${(s.created || "").slice(5, 16)}`;
+    d.querySelector(".ps-when").textContent = `${s.photos || 0} photos · ${dayText(s.created, true)}`;
     const msg = d.querySelector(".ps-msg");
     const st = s.state;
     msg.textContent = st === "receiving" ? "Photos coming in from the phone…"
@@ -4617,7 +4624,7 @@ async function loadPhone() {
       : st === "queued" ? "Waiting its turn…"
       : st === "building" ? `${s.message || "Building"} · ${s.percent || 0}%`
       : st === "done" ? (s.message || "Ready") + (s.seconds ? ` · took ${Math.max(1, Math.round(s.seconds / 60))} min` : "")
-      : st === "failed" ? "Didn't build: " + (s.error || s.message || "")
+      : st === "failed" ? "Not built: " + (s.error || s.message || "")
       : st === "stopped" ? "Stopped." : (s.message || "");
     msg.classList.toggle("ok", st === "done"); msg.classList.toggle("bad", st === "failed");
     if (st === "building" || st === "queued") {
@@ -4626,12 +4633,15 @@ async function loadPhone() {
     }
     const acts = d.querySelector(".ps-acts");
     const add = (label, primary, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn sm" + (primary ? " primary" : ""); b.textContent = label; b.onclick = fn; acts.appendChild(b); };
-    if (s.has_model) add("Open in GnomeShell", true, () => openPhoneScan(s.id));
+    if (s.has_model) add("Open scan", false, () => openPhoneScan(s.id));
     if (st === "building" || st === "queued") add("Stop", false, () => api("/api/phone/stop", { id: s.id }).then(loadPhone).catch((e) => toast(e.message)));
-    else if (st !== "receiving") add(s.has_model ? "Build again" : "Build 3D model", !s.has_model, () => api("/api/phone/build", { id: s.id }).then(() => { toast("Building the 3D model. It takes a while: you can keep using GnomeShell.", true); loadPhone(); }).catch((e) => toast(e.message)));
-    add("Folder", false, () => api("/api/phone/folder", { id: s.id }).catch((e) => toast(e.message)));
-    box.appendChild(d);
+    else if (st !== "receiving") add(s.has_model ? "Build again" : "Build 3D model", false, () => api("/api/phone/build", { id: s.id }).then(() => { toast("Building the 3D model. It takes a while: you can keep using GnomeShell.", true); loadPhone(); }).catch((e) => toast(e.message)));
+    add("Open folder", false, () => api("/api/phone/folder", { id: s.id }).catch((e) => toast(e.message)));
+    return { text: s.name || s.id, el: d };
   });
+  const find = box.querySelector(".find"), typing = find && document.activeElement === find, at = find?.selectionStart;
+  longList(box, rows, { few: 5, search: "Search phone scans", noun: "phone scans" });
+  if (typing) { const n = box.querySelector(".find"); n?.focus(); n?.setSelectionRange(at, at); } // a scan's progress moved on while somebody was typing
 }
 async function openPhoneScan(id) {
   await openInTab(null, () => api("/api/phone/open", { id }));
@@ -4695,7 +4705,7 @@ async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam
   if (!S.cuts.length || !S.T) { toast("Add at least one cut first."); return; }
   if (S.scan && !S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
   const T = S.T;
-  if (T.locked.length) { toast(`Pieces ${T.locked.map((i) => i + 1).join(", ")} can't come off as set. Change one of their arrows first.`); return; }
+  if (T.locked.length) { toast(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows first.`); return; }
   if (!slicesOnly && insPokes()) return;
   if (S.two?.on && twoTrouble()) { toast(twoTrouble()); showTab("mold"); twoShowPanel(); return; }
   if (send && !String(S.settings.gnomework_token || "").trim()) {
@@ -4740,7 +4750,7 @@ async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam
 // a leaning card that can't be made, or that the mother mold would catch on, is never built without asking
 function askSeamCards(bad, cards, send, checked) {
   const stuck = bad.some((b) => b.stop), many = bad.length > 1, rest = cards.filter((_, k) => !bad.some((b) => b.k === k));
-  $("#cutAskTitle").textContent = many ? "Some seam cards need another look" : `Seam card ${bad[0].k + 1} ${stuck ? "can't be made" : "would catch on the mother mold"}`;
+  $("#cutAskTitle").textContent = many ? "Some seam cards need another look" : `Seam card ${bad[0].k + 1} ${stuck ? "cannot be made" : "would catch on the mother mold"}`;
   $("#cutAskText").textContent = bad.map((b) => `${many ? `Card ${b.k + 1}: ` : ""}${b.text}`).join(" ");
   $("#cutAskNo").hidden = stuck; $("#cutAskNo").textContent = "Build as is";
   $("#cutAskYes").hidden = false; $("#cutAskYes").textContent = many ? "Build without them" : "Build without it";
@@ -4756,8 +4766,8 @@ function askRiskyCuts(risky, send, spouts = [], cards = undefined) {
   for (const x of [...risky, ...spouts]) if (x.move_mm != null && cutById(x.id) && !byCut.has(x.id)) byCut.set(x.id, x);
   const movable = [...byCut.values()];
   $("#cutAskTitle").textContent = !risky.length ? (spouts.length === 1 ? `${name(spouts[0])} runs through a spout` : "Some cuts run through spouts")
-    : risky.length === 1 && !spouts.length ? `${name(risky[0])} may leave a piece that isn't closed` : "Some cuts may leave pieces that aren't closed";
-  $("#cutAskText").textContent = [...risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces can't close round.` +
+    : risky.length === 1 && !spouts.length ? `${name(risky[0])} may leave a piece that is not closed` : "Some cuts may leave pieces that are not closed";
+  $("#cutAskText").textContent = [...risky.map((x) => `${name(x)} ${what(x)}, so it can leave a sliver of wall the pieces cannot close round.` +
     (x.move_mm != null ? ` Moving it ${f1(Math.abs(x.move_mm))} mm clears it.` : " Try moving it a few mm.")),
   ...spouts.map((x) => `${name(x)} runs through ${x.kind === "vent" ? "a vent" : "the pour spout"}, so its opening would be split between two pieces. Moving it ${f1(Math.abs(x.move_mm))} mm clears it.`)].join(" ");
   $("#cutAskNo").hidden = false;
@@ -4787,6 +4797,13 @@ $("#buildSlices").onclick = () => startBuild(true);
 $("#sendSlices").onclick = () => startBuild(true, true);
 $("#buildNow").onclick = () => { go("cut"); startBuild(false); };
 
+// the files of a build under one heading; a press opens the file
+function fileList(id, list, name) {
+  const el = $(id), mb = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
+  el.innerHTML = list.map((f) => `<button type="button" title="Open this file"><span data-raw></span><span class="mono">${mb(f.size)}</span></button>`).join("");
+  [...el.children].forEach((d, i) => { d.firstChild.textContent = list[i].name; d.onclick = () => openOut("file", name, list[i].name); });
+  el.previousElementSibling.hidden = el.hidden = !list.length;
+}
 async function showBuild(res) {
   groups.pieces.clear(); groups.slices.clear();
   if (res.box) { await showBoxBuild(res); return; }
@@ -4806,9 +4823,7 @@ async function showBuild(res) {
   }
   spread();
   drawPlates(res);
-  const mb = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
-  const row = (f) => `<div><span></span><span class="mono">${mb(f.size)}</span></div>`;
-  const put = (id, list) => { const el = $(id); el.innerHTML = list.map(row).join(""); [...el.children].forEach((d, i) => d.firstChild.textContent = list[i].name); el.previousElementSibling.hidden = el.hidden = !list.length; };
+  const put = (id, list) => fileList(id, list, res.name);
   const first = res.files.filter((f) => /TEST|test[_ ]slices| - flange/.test(f.name)); // the flange comes before the skin, and so before the shell
   const shell = res.files.filter((f) => /^SHELL_\d+[A-Z]?\.stl$|^shell\.3mf$|^plate \d+\.3mf$/.test(f.name));
   const forIns = res.files.filter((f) => /^(holder|insert_cup)\.| - seam card/.test(f.name));
@@ -4826,11 +4841,11 @@ async function showBuild(res) {
   const d = res.box_mm || [0, 0, 0];
   const openP = res.open_pieces || [];
   $("#doneWarn").hidden = !openP.length;
-  $("#doneWarn").textContent = openP.length ? `${openP.map((n) => n.replace("SHELL_", "Piece ").replace("_TEST", " test slice")).join(", ")} didn't come out closed, so don't print ${openP.length === 1 ? "it" : "them"}. GnomeShell already tried mending ${openP.length === 1 ? "it" : "them"}${openP.some((n) => /^SHELL_\d+[A-Z]$/.test(n)) ? " and moving the cut that splits it to fit your printer" : ""}. Move the cut near ${openP.length === 1 ? "it" : "them"} a few mm and build again.` : "";
+  $("#doneWarn").textContent = openP.length ? `${openP.map((n) => n.replace("SHELL_", "Piece ").replace("_TEST", " test slice")).join(", ")} did not come out closed, so do not print ${openP.length === 1 ? "it" : "them"}. GnomeShell already tried mending ${openP.length === 1 ? "it" : "them"}${openP.some((n) => /^SHELL_\d+[A-Z]$/.test(n)) ? " and moving the cut that splits it to fit your printer" : ""}. Move the cut near ${openP.length === 1 ? "it" : "them"} a few mm and build again.` : "";
   if (only) {
     $("#doneKv").innerHTML = `
     <dt>Shell box</dt><dd>${d.join(" × ")} mm</dd>
-    <dt>Fits your plate</dt><dd style="color:${res.fits_plate ? "var(--ok)" : "#f08a70"}">${res.fits_plate ? "yes" : "no"}</dd>
+    <dt>Fits your plate</dt><dd style="color:${res.fits_plate ? "var(--ok)" : "var(--bad-ink)"}">${res.fits_plate ? "yes" : "no"}</dd>
     <dt>Slices</dt><dd>${S.settings.test_slice_style === "VERTICAL" ? "upright, across the seam" : "level"}</dd>` + skinBuilt(res);
     $("#doneOrder").innerHTML = "";
     showFolder(res.folder);
@@ -4842,15 +4857,15 @@ async function showBuild(res) {
     <dt>Alignment bumps</dt><dd>${res.bumps || "none"}</dd>
     <dt>Pour stand</dt><dd>${res.stand_mm ? `${res.stand_mm} mm skirt ring at the top: turn it over to pour` : maskEsc(res.stand_note || "none")}</dd>` : `<dt>Box</dt><dd>${d.join(" × ")} mm${res.box_grown_mm ? `. ${res.box_grown_mm} mm bigger on each side than the wall alone needs, to make room for the bungee channels at the latex's corners` : ""}</dd>
     <dt>Bungee channels</dt><dd>${res.channels}${res.skipped_channels ? ` (${res.skipped_channels} skipped at a cut)` : ""}${res.moved_channels ? `. ${res.moved_channels === res.channels ? "All" : res.moved_channels} moved toward the corner edge, by up to ${res.channel_moved_mm} mm, to keep the full wall to the latex` : ""}</dd>`) + `
-    <dt>Fits your printer</dt><dd style="color:${res.fits_plate || (res.split_pieces || []).length ? "var(--ok)" : "#f08a70"}">${res.fits_plate ? "yes" : (res.split_pieces || []).length ? "each part does" : "no"}</dd>` + ((res.plates || []).length ? `
-    <dt>Plates</dt><dd>${res.plates.length}${res.plates.filter((p) => p.kind !== "test").length > 1 ? ` · shell.3mf has every plate (one Bambu Studio project), and each is also saved on its own: ${res.plates.map((p) => p.file).join(", ")}` : " · shell.3mf"}</dd>` : "") + ((res.split_pieces || []).length ? `
+    <dt>Fits your printer</dt><dd style="color:${res.fits_plate || (res.split_pieces || []).length ? "var(--ok)" : "var(--bad-ink)"}">${res.fits_plate ? "yes" : (res.split_pieces || []).length ? "each part does" : "no"}</dd>` + ((res.plates || []).length ? `
+    <dt>Plates</dt><dd>${res.plates.length}${res.plates.filter((p) => p.kind !== "test").length > 1 ? `, all in shell.3mf` : ", in shell.3mf"}</dd>` : "") + ((res.split_pieces || []).length ? `
     <dt>Split to fit</dt><dd>${res.split_pieces.every((s) => !s.pegs)
       ? `${res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}`).join(", ")}. Too thin for pegs: glue the parts together.`
       : res.split_pieces.map((s) => `${s.piece.replace("SHELL_", "piece ")} into ${s.parts}, ${s.pegs ? `${s.pegs} pegs` : "glue (too thin for pegs)"}`).join("; ")}${res.split_pieces.some((s) => s.nudged_mm)
       ? ` ${res.split_pieces.filter((s) => s.nudged_mm).map((s) => `${s.piece.replace("SHELL_", "Piece ")}'s cut was moved ${Math.abs(s.nudged_mm)} mm so every part came out closed.`).join(" ")}` : ""}</dd>` : "") + `
     <dt>Pour collar</dt><dd>${+S.settings.pour_extend_mm ? S.settings.pour_extend_mm + " mm" : "off"}</dd>` + skinBuilt(res) + (res.bits_joined || res.bits_own_piece ? `
     <dt>Stray bits</dt><dd>${[res.bits_joined ? `${res.bits_joined} joined onto the piece beside ${res.bits_joined === 1 ? "it" : "them"}` : "", res.bits_own_piece ? `${res.bits_own_piece} big enough to be ${res.bits_own_piece === 1 ? "a piece of its own" : "pieces of their own"}` : ""].filter(Boolean).join(", ")}</dd>` : "") + (res.insert ? `
-    <dt>Thinnest concrete</dt><dd style="color:${res.insert.thinnest_mm >= (S.insert.least || 20) ? "var(--ok)" : "#f08a70"}">${res.insert.thinnest_mm} mm</dd>
+    <dt>Thinnest concrete</dt><dd style="color:${res.insert.thinnest_mm >= (S.insert.least || 20) ? "var(--ok)" : "var(--bad-ink)"}">${res.insert.thinnest_mm} mm</dd>
     <dt>Silicone to mix</dt><dd>about ${res.insert.silicone_l} L</dd>
     <dt>Holder</dt><dd>${res.insert.holder_mm.join(" × ")} mm</dd>
     <dt>Air holes</dt><dd>${res.insert.air_holes === 1 ? "1 (core too narrow for 3)" : res.insert.air_holes}</dd>
@@ -4949,9 +4964,9 @@ $$("#doneTools [data-show]").forEach((b) => b.onclick = () => {
   else boxFit();
 });
 // The window comes to the front by itself once it shows; Bambu Studio can take a few seconds to start.
-function openOut(what, name) {
-  toast(what === "folder" ? "Opening the folder..." : "Opening in Bambu Studio...", true, 4000);
-  return api("/api/open", name === undefined ? { what } : { what, name }).catch((e) => toast(e.message));
+function openOut(what, name, file) {
+  toast(what === "folder" ? "Opening the folder…" : what === "file" ? `Opening ${file}…` : "Opening in Bambu Studio…", true, 4000);
+  return api("/api/open", name === undefined ? { what } : { what, name, file }).catch((e) => toast(e.message));
 }
 $("#openBambu").onclick = () => openOut(S.build?.box ? "box" : "bambu", S.build?.name || S.scan?.name);
 $("#openSlices").onclick = () => openOut("slices", S.build?.name || S.scan?.name);
@@ -4998,7 +5013,7 @@ async function ping() {
     else if (warnKind === "gone") engineWarn("gone", null);
     if (!engineBoot) engineBoot = j.boot;
   } catch (e) {
-    if (++pingMisses >= 2) engineWarn("gone", "GnomeShell's engine has stopped, so this window can't do anything. Close it and start GnomeShell again.");
+    if (++pingMisses >= 2) engineWarn("gone", "GnomeShell's engine has stopped, so this window cannot do anything. Close it and start GnomeShell again.");
   }
 }
 setInterval(ping, 5000);
@@ -5034,7 +5049,7 @@ const resUnsaved = () => !!RES.form || Object.keys(RES.drafts).length > 0;
 const updPing = async () => (await fetch(`/api/ping?hold=${resUnsaved() ? 1 : 0}`)).json();
 const updScreen = (v) => { $("#busy").hidden = false; $("#busyTitle").textContent = `Updating GnomeShell to ${v}…`; $("#busySub").textContent = "Restarting with the new version…"; };
 function updWaitText(v, waiting) {
-  const words = { job: "what it's doing now", "phone scan": "the phone scan", "piece preview": "the mold preview", "result form": "the mold result you're typing (save or cancel it)" };
+  const words = { job: "what it is doing now", "phone scan": "the phone scan", "piece preview": "the mold preview", "result form": "the mold result you are typing (save or cancel it)" };
   const what = waiting.map((w) => words[w] || `the ${w} in the queue`).join(" and ");
   return `GnomeShell ${v} is downloaded. It installs and restarts by itself after ${what}. Keep working: the window reloads then.`;
 }
@@ -5064,7 +5079,7 @@ async function waitForVersion(v) {
       if (j.restarting) updScreen(v);
     } catch (e) { updScreen(v); if (++gone > 180) break; } // restarting
   }
-  updFailed(`GnomeShell ${v} is installed, but it couldn't restart by itself. Close this window and open GnomeShell again from its shortcut.`);
+  updFailed(`GnomeShell ${v} is installed, but it could not restart by itself. Close this window and open GnomeShell again from its shortcut.`);
 }
 function updFailed(msg) {
   UPDATING = false;
@@ -5101,7 +5116,7 @@ function renderTabs() {
     el.innerHTML = `${dot ? `<span class="tdot ${dot}" aria-hidden="true"></span>` : ""}<span class="tname"></span><button type="button" class="tx" aria-label="Close tab" title="Close tab (Ctrl+W)">✕</button>`;
     el.querySelector(".tname").textContent = t.name || "New tab";
     el.title = (t.name || "New tab") + (st === "running" ? ` · building: ${t.job.progress || ""}` : st === "queued" ? " · waiting to build" :
-      st === "done" && t.unseen ? " · built" : st === "failed" && t.unseen ? " · the build didn't finish" : "");
+      st === "done" && t.unseen ? " · built" : st === "failed" && t.unseen ? " · the build did not finish" : "");
     el.onclick = (e) => { if (!e.target.closest(".tx")) switchTab(t.key); };
     el.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); askCloseTab(t.key); } }; // middle click closes, as in a browser
     el.querySelector(".tx").onclick = (e) => { e.stopPropagation(); askCloseTab(t.key); };
@@ -5161,7 +5176,7 @@ async function unstashTab(t, info) {
   if (u && !fresh) { camera.position.fromArray(u.cam[0]); orbit.target.fromArray(u.cam[1]); orbit.update(); }
   else if (kept && S.show === "plates") framePlates();
   else viewFrom("fit");
-  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "box" ? "mold box" : t.job.send === "shell" ? "shell" : t.job.send === "parts" ? "parts" : "test slices"} didn't finish: ${t.job.error}` : `The last build of ${t.name} didn't finish: ${t.job.error}`);
+  if (t.unseen && t.job && t.job.state === "failed") toast(t.job.send ? `Sending ${t.name}'s ${t.job.send === "box" ? "mold box" : t.job.send === "shell" ? "shell" : t.job.send === "parts" ? "parts" : "test slices"} did not finish: ${t.job.error}` : `The last build of ${t.name} did not finish: ${t.job.error}`);
   t.unseen = false;
 }
 // A scan's last build, kept in its folder, comes back when the scan is opened again.
@@ -5257,9 +5272,9 @@ function askCloseTab(key) {
   const st = t.job?.state;
   $("#closeAskTitle").textContent = `Close ${t.name || "this new tab"}?`;
   $("#closeAskText").textContent = !t.name ? "Nothing is open in it." :
-    st === "running" ? "It's building right now. The build carries on and its files are saved in the scan's folder, but you won't see it here. Your cuts are saved, and it's under Recent scans to open again." :
-    st === "queued" ? "It's waiting to build. Closing it takes it out of the queue. Your cuts are saved, and it's under Recent scans to open again." :
-    "Your cuts are saved, and it's under Recent scans (and the File menu) to open again.";
+    st === "running" ? "It is building right now. The build carries on and its files are saved in the scan's folder, but you will not see it here. Your cuts are saved, and it is under Recent scans to open again." :
+    st === "queued" ? "It is waiting to build. Closing it takes it out of the queue. Your cuts are saved, and it is under Recent scans to open again." :
+    "Your cuts are saved, and it is under Recent scans (and the File menu) to open again.";
   $("#closeAskYes").textContent = "Close tab";
   $("#closeAsk").hidden = false; $("#closeAskYes").focus();
   $("#closeAskYes").onclick = () => { $("#closeAsk").hidden = true; closeTab(key); };
@@ -5286,7 +5301,7 @@ function askQuit() {
   const waiting = TABS.list.filter((t) => t.job && (t.job.state === "running" || t.job.state === "queued")).length;
   $("#closeAskTitle").textContent = "Close GnomeShell?";
   $("#closeAskText").textContent = waiting ?
-    `${waiting === 1 ? "One build hasn't" : `${waiting} builds haven't`} finished. ${waiting === 1 ? "It finishes" : "They finish"} in the background and ${waiting === 1 ? "its files are" : "their files are"} saved in the scan's folder. Your tabs and cuts are saved for next time.` :
+    `${waiting === 1 ? "One build has not" : `${waiting} builds have not`} finished. ${waiting === 1 ? "It finishes" : "They finish"} in the background and ${waiting === 1 ? "its files are" : "their files are"} saved in the scan's folder. Your tabs and cuts are saved for next time.` :
     "Your tabs and cuts are saved and come back next time.";
   $("#closeAskYes").textContent = "Close GnomeShell";
   $("#closeAsk").hidden = false; $("#closeAskYes").focus();
@@ -5367,8 +5382,8 @@ async function pollBuilds() {
 async function buildFinished(t) {
   const j = t.job, here = t.key === TABS.active && S.scan && S.scan.name === t.name && !busyNow();
   if (j.state === "failed") {
-    if (j.send) { toast(`${t.name}: the ${j.send === "box" ? "mold box wasn't" : j.send === "flange" ? "flange wasn't" : j.send === "shell" ? "shell wasn't" : j.send === "parts" ? "parts weren't" : "test slices weren't"} sent. ${j.error}`, false, 15000); return; }
-    if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build didn't finish. ${j.error}`); }
+    if (j.send) { toast(`${t.name}: the ${j.send === "box" ? "mold box was not" : j.send === "flange" ? "flange was not" : j.send === "shell" ? "shell was not" : j.send === "parts" ? "parts were not" : "test slices were not"} sent. ${j.error}`, false, 15000); return; }
+    if (here) toast(j.error); else { t.unseen = true; toast(`${t.name}: the build did not finish. ${j.error}`); }
     return;
   }
   if (j.send) { toast(sentText(t.name, j.result.send), true, 20000); return; }
@@ -5381,7 +5396,7 @@ function sentText(name, r) {
   if (r.kind === "shell" || r.kind === "parts" || r.kind === "mold box" || r.kind === "flange") return shellSentText(name, r);
   const sizes = "for " + r.sizes.map((x) => `${x}`).join(" and ") + " mm tall";
   const n = r.prints.length;
-  const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they didn't fit on one plate)` : `${r.printer}'s queue`;
+  const where = n > 1 ? `${n} prints in ${r.printer}'s queue (they did not fit on one plate)` : `${r.printer}'s queue`;
   const next = r.ready ? `${r.printer} is free: press Start in GnomeWork's Print Queue and tick Bed is clear.`
     : `It waits its turn${r.prints[0]?.ahead ? ` behind ${r.prints[0].ahead} print${r.prints[0].ahead === 1 ? "" : "s"}` : ""}.`
       + (r.prints[0]?.problem ? ` GnomeWork says: ${r.prints[0].problem}` : ` Start it in GnomeWork when ${r.printer} is free.`);
@@ -5403,7 +5418,7 @@ async function sendFlange() { // saved first, so what's sent is what is shown
   let r = null;
   await withBusy("Saving the flange", async () => { r = await twoSaved(false); }, true);
   if (!r) return;
-  if (r.open_parts.length) { toast(`${r.open_parts.join(", ")} didn't come out closed, so nothing was sent. Move the parting cut a little and try again.`); return; }
+  if (r.open_parts.length) { toast(`${r.open_parts.join(", ")} did not come out closed, so nothing was sent. Move the parting cut a little and try again.`); return; }
   sendParts("flange", "flange", tab);
 }
 function hasToken() {
@@ -5416,12 +5431,12 @@ function sendParts(send, name, tab) {
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
       renderTabs(); pollBuilds();
-      toast(`Slicing the ${name} for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it's done; you can keep working.`, true);
+      toast(`Slicing the ${name} for the ${S.settings.shell_printer} in Bambu Studio. It says where each plate went when it is done; you can keep working.`, true);
     })
     .catch((e) => toast(e.message));
 }
 async function sendShell() {
-  if (!S.build || S.build.slices_only) { toast("Build the shell first, then send it."); return; }
+  if (!S.build || S.build.slices_only) { toast("Build shell first, then send it."); return; }
   const box = !!S.build.box;
   if (hasToken()) sendParts(box ? "box" : "shell", box ? "mold box" : "shell", tabNow());
 }
@@ -5921,7 +5936,7 @@ function maskShapeEnd() {
 function maskEditAgain(quiet) {
   if (!MASK.mesh || !$("#maskShow").checked) return;
   $("#maskShow").checked = false; maskVis();
-  if (!quiet) toast("The built mask is hidden so you can change the painted area. Press Build paint mask again when you're done.", true);
+  if (!quiet) toast("The built mask is hidden so you can change the painted area. Press Build paint mask again when you are done.", true);
 }
 function maskSetTool(t) {
   MASK.tool = MASK.tool === t ? "view" : t; // clicking the picked tool puts it down
@@ -6033,7 +6048,7 @@ $("#maskFind").onclick = () => {
     const fs = +$("#maskFeatSize").value || null;
     const r = await api("/api/mask_features", { nv: MASK.nv0, field: maskB64(base.slice(0, MASK.nv0)), feature_mm: fs });
     if (r.nv !== MASK.nv0) throw new Error("The scan changed while looking. Try again.");
-    if (!r.features.length) { toast("Nothing stands up from the rest of the selected area. Try a smaller Feature size, or draw round each opening with Subtract."); return; }
+    if (!r.features.length) { toast("Nothing stands up from the rest of the selected area. Try a smaller Feature size, or draw around each opening with Subtract."); return; }
     maskMark();
     maskSetF(base); MASK.featBase = maskExtend(base);
     // the big ones (the eyes) are cut out; much smaller finds are listed but left filled in
@@ -6108,12 +6123,12 @@ $("#maskFolder").onclick = () => openOut("folder");
   try {
     S.settings = await api("/api/settings");
     const info = await api("/api/info");
-    $("#fileMeta").textContent = `Blender ${info.blender} ready · GnomeShell ${info.version || "(older engine)"}`;
+    $("#fileMeta").textContent = `Blender ${info.blender} ready`;
     setTimeout(checkUpdate, 1500);
     if (info.version !== APP_VERSION) engineWarn("old", OLD_ENGINE);
     if (!engineBoot) engineBoot = info.boot;
   } catch (e) {
-    $("#fileMeta").textContent = "Engine not running"; toast("Can't reach the engine. Start GnomeShell from its shortcut.");
+    $("#fileMeta").textContent = "Engine not running"; toast("Cannot reach the engine. Start GnomeShell from its shortcut.");
   }
   fillSettings(); loadRecent(); loadPhone();
   await startTabs();
@@ -6444,7 +6459,7 @@ function insFitAt(T) {
 
 function insFill() {
   const s = S.insert;
-  $("#insOn").checked = !!s.on; $("#insBody").hidden = !s.on; $("#insIntro").hidden = !!s.on; $("#insKeep").checked = s.keep !== false;
+  $("#insOn").checked = !!s.on; $("#insBody").hidden = !s.on; $("#insKeep").checked = s.keep !== false;
   $$("#insShape button").forEach((b) => b.classList.toggle("on", b.dataset.shape === s.shape));
   $$("[data-ins]").forEach((el) => { el.value = s[el.dataset.ins]; });
   $("#insWl").textContent = s.shape === "round" ? "Diameter (mm)" : "Width (mm)";
@@ -6521,14 +6536,14 @@ function drawInsert(T) {
   const tight = lockRoom.map((r, i) => [r, i + 1]).filter(([r]) => r < 3);
   const worst = tight.length ? Math.min(...tight.map(([r]) => r)) : 0, small = INS.foot_r * 2 <= 10;
   const lockNote = tight.length
-    ? `<dt>Lock holes</dt><dd class="bad">corner ${tight.map(([, i]) => i).join(", ")} ${worst < 0.5 ? (tight.length > 1 ? "break" : "breaks") + " into the latex" : (tight.length > 1 ? "have" : "has") + " only " + worst.toFixed(0) + " mm of shell to the latex"} with ${INS.foot_r * 2} mm pegs. ${small ? "Even the smallest pegs don't fit: the latex comes too close to the box's corners." : "Press Fit the pegs to make them smaller."} The corners are numbered in the view.</dd>`
+    ? `<dt>Lock holes</dt><dd class="bad">corner ${tight.map(([, i]) => i).join(", ")} ${worst < 0.5 ? (tight.length > 1 ? "break" : "breaks") + " into the latex" : (tight.length > 1 ? "have" : "has") + " only " + worst.toFixed(0) + " mm of shell to the latex"} with ${INS.foot_r * 2} mm pegs. ${small ? "Even the smallest pegs do not fit: the latex comes too close to the box's corners." : "Press Fit the pegs to make them smaller."} The corners are numbered in the view.</dd>`
     : "";
   const mm = (v) => (Number.isFinite(v) ? `${v < 0 ? "pokes through by " + (-v).toFixed(0) : v.toFixed(0)} mm` : "–");
   const litres = insSiliconeL(s, L);
   const tooBig = thin.d < s.least, hits = turn.d < 0;
   const most = tooBig && s.keep && S.insertRelaxed && thin.d >= S.insertRelaxed.least - 0.5;
   kv.innerHTML = `
-    <dt>Thinnest concrete</dt><dd class="${most ? "warn" : tooBig ? "bad" : "good"}">about ${mm(thin.d)}${most ? `, the most this opening allows (want ${s.least} mm)` : tooBig ? ` (want ${s.least} mm)` : ""}</dd>
+    <dt>Thinnest concrete</dt><dd class="${most ? "warn" : tooBig ? "bad" : "good"}">${thin.d < 0 ? "" : "about "}${mm(thin.d)}${most ? `, the most this opening allows (want ${s.least} mm)` : tooBig ? ` (want ${s.least} mm)` : ""}</dd>
     <dt>While turning to lock</dt><dd class="${hits ? "bad" : ""}">${hits ? "rubs the latex" : "about " + mm(turn.d)}</dd>
     <dt>Silicone to mix</dt><dd>about ${litres.toFixed(2)} L</dd>
     <dt>To lock</dt><dd>turn ${Math.round(L.theta * 180 / Math.PI)}° clockwise</dd>
@@ -6745,9 +6760,9 @@ function insDragEnd(e) {
   orbit.enabled = true; canvas.releasePointerCapture?.(e.pointerId); canvas.style.cursor = "";
   if (D.kind === "move" && S.insert.keep) insKeepFitted();
   insChanged();
-  if (D.wasKeep && !S.insert.keep) toast("Sizing it yourself now. Tick \"Keep it sized to the latex\" or press Fit to go back.", true);
+  if (D.wasKeep && !S.insert.keep) toast("Sizing it yourself now. Tick \"Match latex size\" or press Fit to go back.", true);
 }
-function insChanged() { insFill(); if (S.T) drawInsert(S.T); autosaveSoon(); }
+function insChanged() { insFill(); paintTabs(); if (S.T) drawInsert(S.T); autosaveSoon(); }
 $("#insOn").onchange = () => {
   mark(null);
   S.insert.on = $("#insOn").checked;
@@ -6773,7 +6788,7 @@ $$("[data-ins]").forEach((el) => el.addEventListener("change", () => {
   const k = el.dataset.ins;
   S.insert[k] = +el.value;
   if (k === "w" || k === "d" || k === "h") {
-    if (S.insert.keep) toast("Sizing it yourself now. Tick \"Keep it sized to the latex\" or press Fit to go back.", true);
+    if (S.insert.keep) toast("Sizing it yourself now. Tick \"Match latex size\" or press Fit to go back.", true);
     S.insert.keep = false;
   } else insKeepFitted();
   if (!insValid(S.insert)) toast(`A ${S.insert.wall} mm silicone wall needs the insert at least ${Math.ceil(2 * S.insert.wall + 10)} mm across. Make it bigger, make the wall thinner, or press Fit.`);
@@ -6818,7 +6833,7 @@ function insKeepFitted(quiet) {
 }
 function insFitFailText() {
   const f = S.insertFitFail || {}, s = S.insert;
-  const thin = Number.isFinite(f.thin) ? (f.thin < 0 ? "pokes through the latex" : `leaves only ${Math.max(0, Math.floor(f.thin))} mm of concrete`) : "doesn't fit";
+  const thin = Number.isFinite(f.thin) ? (f.thin < 0 ? "pokes through the latex" : `leaves only ${Math.max(0, Math.floor(f.thin))} mm of concrete`) : "does not fit";
   return `Even the smallest insert this shape can be with ${s.wall} mm walls (${f.w} mm across) ${thin}, and you want ${s.least} mm. ` +
     "The opening is usually the narrow part. Try a smaller least concrete or a thinner wall.";
 }
@@ -6860,11 +6875,11 @@ $("#insOnly").onclick = () => {
 window.__ms = { sliceShell, suggestMore, sliceCtx, showTab, splitPartOf, SPLIT, splitApart: () => splitApart, setDrawMode, tri: () => latexTri, bins: () => latexBins, verts: () => latexPos(), opts, renderCuts, SEAM, drawSlicePlan, sliceDragStart, curTab, sizerAt, drawSizer, sizerOn, baseH, setBaseH, latexDistance, INS, S, insCentre: (T) => insCentreOnOpening(T), insFit, insAutoFit, insHandleAt, setInsView, insViewOn, insThinnest, insLayout, drawInsert, insSpec, loadRecent, frameGroup, slicePlans, startBuild, pickAt, pieceSpec, refresh, compute, splitPieces, splitNormal, pickAllPieces, mirrorCuts, mirrorPlane, applyLayout, layoutNow, labels: () => labels, renderCuts, camera, groups, removeCut, deleteSegs, deleteCuts, mergePieces, optimize, undo, redo, setMode, selectSeg, selectPiece, selectCut, H, meshes, handle, gizmoT, gizmoR, onHandleMove };
 
 // ------------------------------------------------------------ tooltips and panels
-// Hover anything with a title (or a ? icon) for a tooltip; long help lives there, not in the panel.
+// Press a ? to read what it explains; it stays until you press elsewhere. A button with a title shows that when you point at it.
 (() => {
   const tip = document.createElement("div"); tip.className = "tip"; tip.setAttribute("role", "tooltip"); document.body.appendChild(tip);
-  let timer = 0, cur = null;
-  const hide = () => { clearTimeout(timer); timer = 0; cur = null; tip.classList.remove("show"); };
+  let timer = 0, cur = null, pinned = false;
+  const hide = () => { pinned = false; clearTimeout(timer); timer = 0; cur = null; tip.classList.remove("show"); };
   const place = (el) => {
     const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
     const x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
@@ -6878,16 +6893,18 @@ window.__ms = { sliceShell, suggestMore, sliceCtx, showTab, splitPartOf, SPLIT, 
     return el && el.dataset.tip && !el.dataset.tname ? el : null; // the tool rail has tips of its own
   };
   document.addEventListener("pointerover", (e) => {
-    const el = target(e); if (el === cur) return; hide(); if (!el) return;
+    const el = target(e); if (el === cur || pinned) return; hide(); if (!el) return;
     cur = el; timer = setTimeout(() => show(el), el.classList.contains("help") ? 120 : 600);
   });
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.(".help")) hide(); }, true);
   document.addEventListener("keydown", hide, true);
+  document.addEventListener("scroll", hide, { passive: true, capture: true });
   document.addEventListener("wheel", hide, { passive: true, capture: true });
-  document.addEventListener("focusin", (e) => { if (e.target.classList?.contains("help")) { hide(); cur = e.target; show(cur); } });
-  document.addEventListener("focusout", (e) => { if (e.target === cur) hide(); });
+  document.addEventListener("focusin", (e) => { if (e.target.classList?.contains("help")) { hide(); cur = e.target; } });
+  document.addEventListener("focusout", (e) => { if (e.target === cur && !pinned) hide(); });
   // a ? in a panel header shows its help instead of opening or closing the panel
-  document.addEventListener("click", (e) => { const h = e.target.closest?.(".help"); if (h) { e.preventDefault(); e.stopPropagation(); hide(); cur = h; show(h); } }, true);
+  document.addEventListener("click", (e) => { const h = e.target.closest?.(".help"); if (h) { e.preventDefault(); e.stopPropagation(); const shut = pinned && cur === h; hide(); if (!shut) { cur = h; show(h); pinned = true; } } }, true);
+  document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("help")) { e.preventDefault(); e.stopPropagation(); e.target.click(); } }, true);
 })();
 // panels stay open or closed the way you left them
 (() => {
@@ -7115,6 +7132,13 @@ function olToggle(id) {
   L.forEach((l) => setShown(l, !any));
   renderOutliner();
 }
+// open on a computer, folded where there is little height, and then the way it was left
+(() => {
+  const b = $("#olHead"), set = (open) => { b.setAttribute("aria-expanded", String(open)); $("#outliner").classList.toggle("shut", !open); };
+  let was = null; try { was = localStorage.getItem("gs.scene"); } catch (e) { /* default */ }
+  set(was ? was === "open" : innerWidth > 760 && innerHeight > 700);
+  b.onclick = () => { const open = b.getAttribute("aria-expanded") !== "true"; set(open); try { localStorage.setItem("gs.scene", open ? "open" : "shut"); } catch (e) { /* not kept */ } };
+})();
 $("#olTree").addEventListener("click", (e) => {
   const eye = e.target.closest("[data-eye]"), fold = e.target.closest("[data-fold]"), row = e.target.closest(".ol-row");
   if (eye) { olToggle(eye.dataset.eye); return; }
@@ -7169,9 +7193,9 @@ topMenu("editMenu", () => [
   { label: "Undo", key: "Ctrl+Z", disabled: !H.undo.length, act: undo },
   { label: "Redo", key: "Ctrl+Y", disabled: !H.redo.length, act: redo },
   "-",
-  { label: "Pick every piece", key: "Ctrl+A", disabled: !inCut(), act: pickAllPieces },
-  { label: "Clear the picks", key: "Esc", disabled: !inCut(), act: clearPicks },
-  { label: "Join the picked pieces", key: "M", disabled: !inCut() || S.selPieces.size < 2, act: () => mergePieces([...S.selPieces]) },
+  { label: "Select all pieces", key: "Ctrl+A", disabled: !inCut(), act: pickAllPieces },
+  { label: "Clear selection", key: "Esc", disabled: !inCut(), act: clearPicks },
+  { label: "Join selected pieces", key: "M", disabled: !inCut() || S.selPieces.size < 2, act: () => mergePieces([...S.selPieces]) },
   "-",
   { label: "Add a cut", key: "C", disabled: !inCut(), act: railCut },
   { label: "Save this layout", key: "Ctrl+S", disabled: !inCut(), act: saveLayout },
@@ -7188,7 +7212,7 @@ topMenu("viewMenu", () => [
   { label: ($("#tSlices").checked ? "Hide" : "Show") + " test slices", key: "T", disabled: S.step !== "cut", act: () => flip("tSlices") },
   { label: (document.body.classList.contains("no-panel") ? "Show" : "Hide") + " the side panel", key: "N", act: togglePanel },
   "-",
-  { label: "Hide the picked row", key: "H", disabled: !OL.sel, act: hideSelected },
+  { label: "Hide selected row", key: "H", disabled: !OL.sel, act: hideSelected },
   { label: "Show everything", key: "Alt+H", act: showAll },
 ]);
 topMenu("helpMenu", () => [

@@ -514,10 +514,10 @@ def web_solid(latex_obj, point, az, tilt, thick=1.0, name="ms_tmp_web"):
     cell = _fine(co)
     a, view, hole, s = _gap_at(co, tris, direction(az, tilt), cell, point, reach_mm=15.0)
     if hole is None:
-        raise RuntimeError("There's no closed gap there from this angle. Turn or tilt it back, or click the gap again.")
+        raise RuntimeError("There is no closed gap there from this angle. Turn or tilt it back, or click the gap again.")
     depth = _depth(view, hole, s)
     if depth is None:
-        raise RuntimeError("Couldn't tell where the gap's edges are.")
+        raise RuntimeError("Could not tell where the gap's edges are.")
     from mathutils.bvhtree import BVHTree
     tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
     # out to the model at the web's depth, then into it all round: bent to meet
@@ -640,6 +640,6 @@ def add_web(latex_obj, point, az, tilt, thick=1.0):
         if ms._volume(work) <= v0 * 1.00001 or ms._open_edges(work.data):
             ms._remove(w)
             ms._remove(work)
-            raise RuntimeError("The web didn't join the model cleanly; try Repair mesh first, or turn it a little.")
+            raise RuntimeError("The web did not join the model cleanly; try Repair mesh first, or turn it a little.")
     ms._remove(w)
     return work, info

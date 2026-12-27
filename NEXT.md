@@ -34,6 +34,8 @@ Done in 0.31.0: built-in estimated prices for the mold materials, filament, rele
 
 Done in 0.31.2: the Mold advisor's figures checked against the makers' own documents, with the blanks filled where a maker publishes them: times between coats, to set and to cure, working time, mix ratio, mold life and release agents.
 
+Done in 0.32.0: the design of every screen outside the Mold tab: a layout for a phone and narrow windows, lists, check boxes and sliders in the app's own style, more room for the tools, a search through every scan instead of the newest 8, and standard terms. The rules are in `DESIGN.md`.
+
 In order:
 
 1. **Two-piece skins, checked at the bench.** Print a flange, brush both halves and pour a cast. Set the squeeze on the rubber edges, the key size and the gap to the model from results instead of judgment, and correct the order of work. Then: a parting line that steps or leans to follow the shape, more than one seam for skins that need three pieces, and the overhang on the Cuts tab counting the rubber edges too (now only the build says when a piece catches on them).
@@ -46,3 +48,4 @@ In order:
 8. **Mold boxes, checked against a real pour.** Print and pour one of each kind, and set the joint room, printed wall and brace depth from results instead of judgment. Then: a stronger joint where a thin side is split for the printer, a bed that also fills in under overhangs on the first side, and a pour plug that can be placed by hand.
 9. **Build sheets, checked at the bench.** Follow one for each kind of mold and correct the order of work, which is judgment for brushed skins, hand-laid mother molds and plaster pieces.
 10. **Preview, next steps.** Skins in more than two pieces with edges and keys, once the flange can do them. A slit skin that bends open as a whole, instead of parting at its lips. A comparison picture on the build sheet. A picture on the build sheet without opening the preview first. The pieces a printer split makes, with their pegs.
+11. **Design, next steps.** The same wording pass on the Mold tab, its build sheet and the advisor's own texts. Nick: choose a magnifier icon for the search boxes, and a printer icon for the send buttons.

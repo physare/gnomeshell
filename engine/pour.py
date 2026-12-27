@@ -295,7 +295,7 @@ def suggest(co, tris, spouts=(), pour_from="base", vent_d=6.0, vent_h=20.0, vent
         hit = tree.ray_cast(Vector(c.tolist()), Vector((-up).tolist()), float(np.ptp(hgt)) + 4.0)
         p = (np.array(hit[0]) if hit[0] is not None else co[int(np.argmax(hgt))]) - up * 0.3  # a hair inside, so it joins
         why = ("the base is only " + f"{info['open_area'] / 100:.1f} cm² where it meets the floor, too small to pour into"
-               if pour_from != "top" else "there's no pour spout on top")
+               if pour_from != "top" else "there is no pour spout on top")
         s = {"kind": "pour", "point": p.tolist(), "dir": up.tolist(), "d": float(pour_d), "h": float(pour_h), "why": why,
              "top": (p + up * pour_h).tolist()}
         out.append(s)

@@ -44,11 +44,11 @@ def find_studio(path=""):
             path = os.path.join(path, "bambu-studio.exe")
         if os.path.isfile(path):
             return path
-        raise SliceError(f"Bambu Studio isn't at {path}. Fix the path under Settings, Printing, or leave it empty to find it.")
+        raise SliceError(f"Bambu Studio is not at {path}. Fix the path under Settings, Printing, or leave it empty to find it.")
     for c in CANDIDATES:
         if os.path.isfile(c):
             return c
-    raise SliceError("Couldn't find Bambu Studio on this computer. Install it, or put where bambu-studio.exe is "
+    raise SliceError("Could not find Bambu Studio on this computer. Install it, or put where bambu-studio.exe is "
                      "under Settings, Printing.")
 
 
@@ -59,7 +59,7 @@ def profiles_dir(studio):
               os.path.join(here, "..", "Resources", "profiles", "BBL")):
         if os.path.isfile(os.path.join(d, "..", "BBL.json")) or os.path.isdir(d):
             return os.path.normpath(d)
-    raise SliceError("Bambu Studio's printer profiles aren't where they should be. Reinstalling Bambu Studio fixes that.")
+    raise SliceError("Bambu Studio's printer profiles are not where they should be. Reinstalling Bambu Studio fixes that.")
 
 
 def _norm(model):
@@ -127,7 +127,7 @@ class Profiles:
         """The code Bambu Studio's file should name for a printer model (N9 for an A2L)."""
         code = self.models.get(_norm(model))
         if not code:
-            raise SliceError(f"Bambu Studio doesn't list a model code for the {model}. Update Bambu Studio, then try again.")
+            raise SliceError(f"Bambu Studio does not list a model code for the {model}. Update Bambu Studio, then try again.")
         return code
 
     def _find(self, kind, name):
@@ -276,12 +276,12 @@ def check_sliced(path):
             info = z.read("Metadata/slice_info.config").decode("utf-8", "replace") \
                 if "Metadata/slice_info.config" in names else ""
     except (OSError, zipfile.BadZipFile) as e:
-        raise SliceError(f"Bambu Studio's file couldn't be read: {e}")
+        raise SliceError(f"Bambu Studio's file could not be read: {e}")
     if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", n) for n in names):
-        raise SliceError("Bambu Studio didn't slice the plate (no G-code in its file).")
+        raise SliceError("Bambu Studio did not slice the plate (no G-code in its file).")
     m = re.search(r'key="printer_model_id"\s+value="([^"]*)"', info)
     if not m or not m.group(1):
-        raise SliceError("Bambu Studio's file doesn't say which printer it was sliced for.")
+        raise SliceError("Bambu Studio's file does not say which printer it was sliced for.")
     return m.group(1)
 
 
@@ -340,7 +340,7 @@ def slice_plate(studio, src_3mf, out_path, model, layer_mm=0.28, filament="Bambu
     start = machine.get("machine_start_gcode") or ""
     if not start.strip() or start == prof.root_value("machine", machine["name"], "machine_start_gcode"):
         # The generic start code doesn't load filament: the print would run with an empty nozzle.
-        raise SliceError(f"Couldn't find Bambu Studio's own start code for the {model}, so nothing was sliced. "
+        raise SliceError(f"Could not find Bambu Studio's own start code for the {model}, so nothing was sliced. "
                          "Update GnomeShell and Bambu Studio, then try again.")
     process.update(layer_height=f"{layer_mm:g}", initial_layer_print_height=f"{layer_mm:g}")
     process.update(process_extra or {})
@@ -369,16 +369,16 @@ def slice_plate(studio, src_3mf, out_path, model, layer_mm=0.28, filament="Bambu
     except subprocess.TimeoutExpired:
         raise SliceError(f"Bambu Studio took too long to slice {what}.")
     except OSError as e:
-        raise SliceError(f"Bambu Studio wouldn't start: {e}")
+        raise SliceError(f"Bambu Studio would not start: {e}")
     if log is not None:
         log.append({"args": args, "code": r.returncode, "out": (r.stdout or "")[-4000:], "err": (r.stderr or "")[-4000:]})
     if not os.path.isfile(tmp_out):
         why = _studio_error(work) or " ".join(((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-3:])
-        raise SliceError(f"Bambu Studio couldn't slice {what}" + (": " + why if why else "."))
+        raise SliceError(f"Bambu Studio could not slice {what}" + (": " + why if why else "."))
     _stamp_model(tmp_out, code)
     got = check_sliced(tmp_out)
     if "M620" in start and not _gcode_has(tmp_out, "M620"):
-        raise SliceError("Bambu Studio's file doesn't load the filament, so it wasn't sent.")
+        raise SliceError("Bambu Studio's file does not load the filament, so it was not sent.")
     shutil.move(tmp_out, out_path)
     shutil.rmtree(work, ignore_errors=True)
     return got

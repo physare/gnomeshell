@@ -29,7 +29,7 @@ def _ctx():
 def _call(base, token, method, path, body=None, headers=None, timeout=30):
     base = (base or DEFAULT_URL).strip().rstrip("/")
     if not token:
-        raise GnomeWorkError("GnomeShell isn't signed in to GnomeWork. Paste the GnomeWork token under Settings, Printing.")
+        raise GnomeWorkError("GnomeShell is not signed in to GnomeWork. Paste the GnomeWork token under Settings, Printing.")
     h = {"Authorization": f"Bearer {token.strip()}", "Accept": "application/json", "User-Agent": "GnomeShell"}
     h.update(headers or {})
     req = urllib.request.Request(base + "/api/gnomeshell" + path, data=body, method=method, headers=h)
@@ -42,12 +42,12 @@ def _call(base, token, method, path, body=None, headers=None, timeout=30):
         except ValueError:
             msg = None
         if e.code == 401:
-            msg = "GnomeWork didn't accept the token. Make a new one in GnomeWork and paste it under Settings, Printing."
+            msg = "GnomeWork did not accept the token. Make a new one in GnomeWork and paste it under Settings, Printing."
         elif e.code == 403 and not msg:
             msg = "GnomeWork said no. The token's account needs the Print Queue permission."
         raise GnomeWorkError(msg or f"GnomeWork answered {e.code}.")
     except (urllib.error.URLError, OSError) as e:
-        raise GnomeWorkError(f"Couldn't reach GnomeWork at {base}. Is the internet on? ({getattr(e, 'reason', e)})")
+        raise GnomeWorkError(f"Could not reach GnomeWork at {base}. Is the internet on? ({getattr(e, 'reason', e)})")
 
 
 def printers(base, token):

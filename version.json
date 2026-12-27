@@ -1,4 +1,4 @@
 {
-  "version": "0.31.2",
-  "notes": "- The Mold advisor's figures are now checked against the makers' own documents, and many blanks are filled: time between coats, working time, mix ratio, cure and drying times, and which release agent or sealer to use.\n- Time until a mold is ready is now complete for more methods. Where no maker publishes a time, it still says so.\n- How many casts to expect from urethane and silicone molds is included in the cost."
+  "version": "0.32.0",
+  "notes": "- The tools have more room: most of a tab now shows without scrolling, and the scene list folds away.\n- GnomeShell now fits a phone or a narrow window, with the model on top and the tools under it.\n- Every scan can be found again: Recent scans has a search box and shows all of them, not only the newest 8.\n- After a build, press a file to open it.\n- Lists, check boxes and sliders have GnomeShell's own look, and long lists can be searched."
 }
