@@ -23,7 +23,8 @@ PRICE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mold_pric
 UNITS = {"kg": ("kg", 1.0), "g": ("kg", 0.001), "lb": ("kg", 0.45359237), "oz": ("kg", 0.028349523),
          "l": ("l", 1.0), "ml": ("l", 0.001), "gal": ("l", 3.785411784), "qt": ("l", 0.946352946), "floz": ("l", 0.0295735296)}
 UNIT_WORD = {"l": "L", "floz": "fl oz"}
-OTHER = {"filament": "Printer filament", "release_agent": "Release agent", "sealer": "Sealer"}
+OTHER = {"filament": "Printer filament", "release_agent": "Release agent", "sealer": "Sealer",
+         "fiber": "Glass fiber"}
 PRINT_SKIN_MM = 0.9  # two printed lines
 BOX_PLATE_MM, BOX_EAR_MM = 6.0, 18.0  # a mold box's base plate, and how far its ends stick out (PLATE and EAR in moldbox.py)
 HOURS = {"min": 1 / 60, "h": 1.0, "d": 24.0, "w": 168.0}
@@ -198,8 +199,9 @@ def _mother_kg(mo, m, waste):
     return None if w is None else w * waste
 
 
-def cost(x, mo, m, inp, data, prices, settings, original=False, built=None):
-    """What one mold costs in materials. built: {"shell" | "box": {"mm3", "mm2"}} for printed parts that are still right."""
+def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, insert_l=None):
+    """What one mold costs in materials. built: {"shell" | "box": {"mm3", "mm2"}} for printed parts that are still right.
+    insert_l: the silicone for the insert, when one is chosen (it goes in the printed mother mold only)."""
     mat, a, built = data["materials"][x["id"]], x["amount"], built or {}
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
     waste, rho = 1 + L["waste_pct"] / 100, advisor._mid(data["mothers"]["printed"]["facts"]["density_g_cc"]["value"])
@@ -215,8 +217,12 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None):
         printed("Mother mold and flange" if with_flange else "Mother mold", (b["mm3"], b["mm2"]) if b else shell_shape(m, a["thickness_mm"] if original else 0.0, settings), b)
         if two and not with_flange:
             printed("Flange", flange_shape(m, settings), None)
+        if insert_l:
+            lines.append({"what": "Insert", "key": "insert_silicone", "name": "Silicone", "kg": None, "l": insert_l, "note": None})
     elif mo:
         lines.append({"what": "Mother mold", "key": mo["id"], "kg": _mother_kg(mo, m, waste), "l": None, "note": None})
+        if mo["id"] == "plaster":  # plaster with fiber: how much fiber isn't known
+            lines.append({"what": "Reinforcement", "key": "fiber", "kg": None, "l": None, "note": None})
         if x["seam"]["id"] in ("two_piece", "multi_piece"):
             printed("Flange", flange_shape(m, settings), None)
     elif x["id"].endswith("_pour"):
@@ -242,14 +248,15 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None):
     word = names(data)
     for q in lines:
         b, sum_kg = got[q["key"]], sum(p["kg"] or 0 for p in lines if p["key"] == q["key"])
-        q["name"] = word.get(q["key"], q["key"])
-        q["used"] = None if b is None or q["kg"] is None else round(b["used"] * q["kg"] / sum_kg, 2)
-        q["missing"] = None if b else "amount" if q["kg"] is None else "price"
+        q["name"] = word.get(q["key"], q.get("name"))
+        share = 1.0 if q["kg"] is None else q["kg"] / sum_kg  # by volume alone: the line is all of its material
+        q["used"] = None if b is None else round(b["used"] * share, 2)
+        q["missing"] = None if b else "amount" if q["kg"] is None and q["l"] is None else "price"
     known = any(got.values())
     out = {"lines": lines, "buys": [dict(b, key=k, name=word.get(k, k)) for k, b in got.items() if b], "complete": whole,
            "used": round(used, 2) if known else None, "buy": round(spent, 2) if known else None, "casts": inp["casts"], "life": None, "molds": [1, 1], "per_cast": None,
            "extras": [dict({q: r.get(q) for q in ("product", "size", "price", "seller", "url", "read", "own")}, name=OTHER[k], key=k)
-                      for k in ("release_agent", "sealer") for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
+                      for k in ["release_agent", "sealer"] + ["fiber"] * any(q["key"] == "fiber" for q in lines) for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
     life = _life(x, mat, inp["casting"])
     if life:
         (lo, hi), src = life
@@ -352,13 +359,13 @@ def ready_text(r):
     return span_text(r["lo"], r["lo"] if not r["complete"] else r["hi"], r["open"] or not r["complete"])
 
 
-def add_to(advice, data, prices, settings, original=False, built=None):
+def add_to(advice, data, prices, settings, original=False, built=None, insert_l=None):
     """Put the cost and the time on every method and mother mold of an advice. The order stays as it is."""
     for x in advice["methods"]:
         opts, by = [], {}  # by mother mold, kept here: the methods share their list of mother molds
         for mo in x["mothers"] or [None]:
             r = ready(x, mo, data)
-            e = {"cost": cost(x, mo, advice["measures"], advice["inputs"], data, prices, settings, original, (built or {}).get(x["id"])),
+            e = {"cost": cost(x, mo, advice["measures"], advice["inputs"], data, prices, settings, original, (built or {}).get(x["id"]), insert_l),
                  "ready": dict(r, text=ready_text(r), steps=[dict(s, text=None if s["lo"] is None else span_text(s["lo"], s["hi"], s["open"])) for s in r["steps"]])}
             opts.append(e)
             if mo is not None:
