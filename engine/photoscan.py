@@ -185,7 +185,7 @@ class Scans:
 
     def add_photo(self, sid, filename, data):
         if not data.startswith(b"\xff\xd8"):
-            raise ValueError("That isn't a JPEG photo.")
+            raise ValueError("That is not a JPEG photo.")
         fn = re.sub(r"[^\w\-.]+", "_", os.path.basename(filename or "photo.jpg"))
         if not fn.lower().endswith((".jpg", ".jpeg")):
             fn += ".jpg"
@@ -357,7 +357,7 @@ def ensure_tools(report, cancel):
         need.append(("OpenMVS", OPENMVS_URL, "openmvs"))
     for what, url, sub in need:
         if not WIN:
-            raise RuntimeError(f"{what} isn't installed. Put it on the PATH (or set GNOMESHELL_COLMAP / GNOMESHELL_OPENMVS).")
+            raise RuntimeError(f"{what} is not installed. Put it on the PATH (or set GNOMESHELL_COLMAP / GNOMESHELL_OPENMVS).")
         report("tools", f"Downloading {what} (first scan only)")
         os.makedirs(TOOLS_DIR, exist_ok=True)
         tmp = os.path.join(TOOLS_DIR, sub + ".zip.part")
@@ -366,7 +366,7 @@ def ensure_tools(report, cancel):
         except Cancelled:
             raise
         except Exception as e:
-            raise RuntimeError(f"Couldn't download {what} ({e}). Check the internet connection and press Build again.")
+            raise RuntimeError(f"Could not download {what} ({e}). Check the internet connection and press Build again.")
         if cancel.is_set():
             raise Cancelled()
         report("tools", f"Unpacking {what}")
@@ -497,7 +497,7 @@ def run(args, log, cancel, set_proc, cwd=None, on_line=None):
 
 _CRASHES = {  # Windows exception codes a program dies with when it crashes rather than reports an error
     0xC0000005: "a memory access fault",
-    0xC000001D: "an instruction this processor doesn't have",
+    0xC000001D: "an instruction this processor does not have",
     0xC0000017: "running out of memory",
     0xC00000FD: "a stack overflow",
     0xC0000409: "an internal check failing",
@@ -533,7 +533,7 @@ def run_failure(args, code, tail):
 def reconstruct(folder, settings, report, cancel, set_proc=lambda p: None):
     photos = sorted(f for f in os.listdir(os.path.join(folder, "photos")) if f.lower().endswith((".jpg", ".jpeg")))
     if len(photos) < 12:
-        raise RuntimeError(f"Only {len(photos)} photos came through. Take at least 30, all the way round, and send them again.")
+        raise RuntimeError(f"Only {len(photos)} photos came through. Take at least 30, all the way around, and send them again.")
     work = os.path.join(folder, "work")
     shutil.rmtree(work, ignore_errors=True)
     images = os.path.join(work, "images")
@@ -602,7 +602,7 @@ def _reconstruct(folder, work, images, photos, settings, report, cancel, set_pro
         log, cancel, set_proc, on_line=counter("cameras", r"Registering image #\d+ \((?:\w+=)?(\d+)\)", len(photos)))
     models = [os.path.join(sparse, d) for d in os.listdir(sparse) if os.path.isdir(os.path.join(sparse, d))]
     if not models:
-        raise RuntimeError("The photos couldn't be pieced together. Take them closer together (a small step "
+        raise RuntimeError("The photos could not be pieced together. Take them closer together (a small step "
                            "between each), keep the object and sheet sharp and filling most of the picture, and try again.")
     best, best_n, model_txt = None, -1, None
     for m in models:
@@ -659,7 +659,7 @@ def _reconstruct(folder, work, images, photos, settings, report, cancel, set_pro
     if not os.path.isfile(mesh_ply):
         cands = [os.path.join(dense, f) for f in os.listdir(dense) if f.endswith(".ply") and "mesh" in f]
         if not cands:
-            raise RuntimeError("OpenMVS didn't make a mesh. The log has the details.")
+            raise RuntimeError("OpenMVS did not make a mesh. The log has the details.")
         mesh_ply = max(cands, key=os.path.getmtime)
 
     report("clean")
@@ -686,7 +686,7 @@ def _reconstruct(folder, work, images, photos, settings, report, cancel, set_pro
     if frame.get("ok"):
         res["message"] = f"Ready: {dims} mm, {used} of {len(photos)} photos used"
     else:
-        res["message"] = (f"Ready, but the scan sheet wasn't found, so the size is a guess ({dims} mm). "
+        res["message"] = (f"Ready, but the scan sheet was not found, so the size is a guess ({dims} mm). "
                           "Set the real size in GnomeShell's Scan tab.")
     if not os.environ.get("GNOMESHELL_KEEP_WORK"):
         shutil.rmtree(os.path.join(work, "dense", "images"), ignore_errors=True)  # the big part; the rest helps if asked
@@ -829,7 +829,7 @@ def sheet_frame(db_path, model_txt, log=None):
     dst = np.column_stack([np.array(dst, float), np.zeros(len(dst))])
     M, inl, rms = ransac_similarity(src, dst, thresh_mm=2.5)
     if M is None or inl.sum() < 10:
-        return {"ok": False, "why": "the sheet points didn't agree", "photos": seen, "points": len(src)}
+        return {"ok": False, "why": "the sheet points did not agree", "photos": seen, "points": len(src)}
     cams = np.array(cams)
     cz = (cams @ M[:3, :3].T + M[:3, 3])[:, 2]
     if np.median(cz) < 0:  # the cameras should look down on the sheet
@@ -1241,7 +1241,7 @@ def _finder(stop):
         s.bind(("", FIND_PORT))
         s.settimeout(1.0)
     except OSError as e:
-        print("  Phone scans: can't listen for the phone app on UDP", FIND_PORT, e, flush=True)
+        print("  Phone scans: cannot listen for the phone app on UDP", FIND_PORT, e, flush=True)
         return
     while not stop.is_set():
         try:
@@ -1280,7 +1280,7 @@ class PhoneLink:
         try:
             self.httpd = PhoneServer(("0.0.0.0", PHONE_PORT), make_phone_handler(scans, app_version))
         except OSError as e:
-            self.error = f"Port {PHONE_PORT} is in use, so the phone app can't send photos ({e})."
+            self.error = f"Port {PHONE_PORT} is in use, so the phone app cannot send photos ({e})."
             print("  Phone scans:", self.error, flush=True)
             return
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()

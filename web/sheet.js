@@ -83,7 +83,7 @@ else if (D) {
       const r = await fetch("/api/sheet_pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: D.id, k, units: U }) });
       const j = await r.json();
       said.textContent = j.error ? j.error : `Saved ${j.file} in the scan's folder.`;
-    } catch (e) { said.textContent = "GnomeShell isn't running, so the PDF wasn't saved."; }
+    } catch (e) { said.textContent = "GnomeShell is not running, so the PDF was not saved."; }
     b.disabled = false;
   };
 }

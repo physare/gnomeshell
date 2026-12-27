@@ -125,8 +125,8 @@ def card_solid(latex_obj, point, out_dir, top, width=50.0, thick=0.56, gap=0.0, 
 
 
 LEAST_FLAP_MM = 5.0  # judgment: a flap narrower than this can't be held or brushed
-SHORT = "The card can't reach along the whole line there. Make it shorter, or cut that opening by hand."
-BLOCKED = "Another part of the model, or the bench, is in the card's way, so the skin wouldn't open along the whole line. Turn it, or cut that opening by hand."
+SHORT = "The card cannot reach along the whole line there. Make it shorter, or cut that opening by hand."
+BLOCKED = "Another part of the model, or the bench, is in the card's way, so the skin would not open along the whole line. Turn it, or cut that opening by hand."
 
 
 def lean_frame(out_dir, along):
@@ -219,7 +219,7 @@ def lean_solid(latex_obj, point, out_dir, along, back, ahead, width=50.0, thick=
     back, ahead = max(0.0, float(back)), max(0.0, float(ahead))
     got = follow(co, tris, point, t, o, back, ahead)
     if got is None:
-        raise RuntimeError("The card doesn't meet the model there. Change its lean or its length.")
+        raise RuntimeError("The card does not meet the model there. Change its lean or its length.")
     line, had_back, had_ahead = got
     if had_back + had_ahead < 0.97 * (back + ahead):
         raise RuntimeError(SHORT)

@@ -63,7 +63,7 @@ class Store:
                 continue
             except (OSError, ValueError):
                 if path == self.backup or not os.path.isfile(self.backup):
-                    raise RuntimeError(f"The mold results can't be read, so nothing was changed. The file is {self.path}.")
+                    raise RuntimeError(f"The mold results cannot be read, so nothing was changed. The file is {self.path}.")
         return {"version": 1, "results": []}
 
     def write(self, d):
@@ -91,7 +91,7 @@ class Store:
             if rid:
                 r = next((x for x in d["results"] if x["id"] == rid), None)
                 if r is None:
-                    raise RuntimeError("That result isn't there any more.")
+                    raise RuntimeError("That result is not there any more.")
                 r["result"] = dict(r["result"], **check(fields, data))
                 r["updated"] = now
             else:
@@ -105,7 +105,7 @@ class Store:
             d = self.read()
             left = [x for x in d["results"] if x["id"] != rid]
             if len(left) == len(d["results"]):
-                raise RuntimeError("That result isn't there any more.")
+                raise RuntimeError("That result is not there any more.")
             d["results"] = left
             self.write(d)
 

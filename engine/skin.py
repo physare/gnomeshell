@@ -144,7 +144,7 @@ def make(original, d, spouts=(), name=NAME, grid=None):
     left = ms._open_edges(obj.data)
     if left or not len(obj.data.polygons):
         ms._remove(obj)
-        raise RuntimeError("Couldn't work out the skin round this model. Try Repair mesh on the Scan tab.")
+        raise RuntimeError("Could not work out the skin round this model. Try Repair mesh on the Scan tab.")
     obj.hide_render = True
     return obj, {"grid_mm": round(grid, 2), "hollows": hollows}
 

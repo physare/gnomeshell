@@ -902,7 +902,7 @@ def split_closed(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None
         if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol, peg_len)):
             continue  # moved this far, a part wouldn't fit the printer any more
         if off and progress:
-            progress(f"A part didn't come out closed; moving the cut {abs(off):g} mm and cutting again")
+            progress(f"A part did not come out closed; moving the cut {abs(off):g} mm and cutting again")
         rep = {}
         parts = split_regrouped(obj, moved, vol, peg_d, peg_len, clear, report=rep, progress=progress)
         bad = sum(1 for q in parts if ms.mend_closed(q))
@@ -1030,7 +1030,7 @@ def split_model(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None,
         if off and not all(fits(p["dims"], vol)[0] for p in part_sizes(co, moved, vol, peg_len if pegs_on and peg_style != "dowel" else 0.0)):
             continue  # moved this far, a part wouldn't fit the printer any more
         if off and progress:
-            progress(f"A part didn't come out closed; moving the cuts {abs(off):g} mm and cutting again")
+            progress(f"A part did not come out closed; moving the cuts {abs(off):g} mm and cutting again")
         rep = {}
         parts = split(obj, moved, peg_d, peg_len, clear, report=rep, progress=progress, pegs_on=pegs_on,
                       peg_count=peg_count, peg_style=peg_style)

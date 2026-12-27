@@ -35,7 +35,7 @@ def bad_limit(data, k, v):
     """Why a limit can't be used, or None if it's fine."""
     L = data["limits"].get(k)
     if L is None:
-        return "There's no limit by that name."
+        return "There is no limit by that name."
     try:
         x = float(v)
     except (TypeError, ValueError):

@@ -108,7 +108,7 @@ def suits(m, L, spouts=()):
     elif not relief:
         out["face"] = ("no", f"It is {b['depth_ratio']:.2f} times as deep as it is wide. An open face suits reliefs up to {L['relief_height']:g} times.")
     elif b["way"][2] > -0.5:
-        out["face"] = ("no", "The flat back isn't on the floor. Press Lay flat on the Scan tab.")
+        out["face"] = ("no", "The flat back is not on the floor. Press Lay flat on the Scan tab.")
     else:
         out["face"] = ("suited", "The back is flat, so the rubber goes over the face and peels off in one piece.")
     if gaps:
@@ -303,7 +303,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     say = progress or (lambda t: None)
     L, spec = limits(data), check(spec, data)
     if ms._open_edges(latex.data):
-        raise RuntimeError("The model has holes in its surface, so the rubber can't be worked out. Press Repair mesh on the Scan tab.")
+        raise RuntimeError("The model has holes in its surface, so the rubber cannot be worked out. Press Repair mesh on the Scan tab.")
     say("Checking which box suits it")
     m = measured or quick(latex, L)
     if measured and measured.get("back"):
@@ -384,7 +384,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
             else:
                 stuck += 1
         if stuck:
-            P["notes"].append(f"{_count(stuck, 'air pocket')} can't be reached by a straight vent. Tip and tap the mold while pouring the cast.")
+            P["notes"].append(f"{_count(stuck, 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
     P["rods"] = rods
     # --- screws up into the original
     P["screws"] = []
@@ -430,9 +430,9 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
             P["notes"].append("Nothing on this model needs a cut: it slides out of the block.")
     deep = (max(P["cav"][5], -P["cav"][2]) if kind == "halves" else P["cav"][5] - face)
     if deep > L["box_brace_mm"]:
-        P["notes"].append(f"The rubber stands {deep:.0f} mm deep. Hold a board against each side so the walls can't bow.")
+        P["notes"].append(f"The rubber stands {deep:.0f} mm deep. Hold a board against each side so the walls cannot bow.")
     if not P["gaps_known"] and kind == "block":
-        P["notes"].append("Closed gaps weren't checked, and one would lock a block. Recommend a mold looks for them.")
+        P["notes"].append("Closed gaps were not checked, and one would lock a block. Recommend a mold looks for them.")
     if kind != "halves" and fit[kind][0] == "possible" and spec["kind"] != "auto":
         P["notes"].append(fit[kind][1])
     if P.get("overhang_pct", 0) > L["thin_skin_overhang"]:
@@ -799,7 +799,7 @@ def build(latex, P, preview=False, progress=None):
         spots, kr = _keys(P, xs[:: max(1, int(0.8 / cell))], ys[:: max(1, int(0.8 / cell))], low[:: max(1, int(0.8 / cell)), :: max(1, int(0.8 / cell))],
                           above[:: max(1, int(0.8 / cell)), :: max(1, int(0.8 / cell))], cell * max(1, int(0.8 / cell)))
         if len(spots) < 2:
-            rep["notes"].append("There's no room for keys on the parting face. Make the rubber wall wider.")
+            rep["notes"].append("There is no room for keys on the parting face. Make the rubber wall wider.")
         for p in spots:
             o = _key(p, kr, sink=1.5)
             ms._fast_bool(bed, o, "UNION")

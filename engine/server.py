@@ -186,8 +186,8 @@ LIMITS = {
     "pour_flare_deg": ("Collar flare", 0, 60, False),
     "max_tilt_deg": ("Auto-cut max tilt", 0, 60, False),
     "draft_deg": ("Overhang tolerance", 0, 15, False),
-    "auto_max_pieces": ("Suggest up to", 2, 16, True),
-    "min_piece_pct": ("Smallest piece", 1, 45, False),
+    "auto_max_pieces": ("Maximum pieces", 2, 16, True),
+    "min_piece_pct": ("Minimum piece", 1, 45, False),
     "contour_mm": ("Contour thickness", 1.5, 20, False),
     "strip_w_mm": ("Strip width", 4, 40, False),
     "strip_t_mm": ("Strip thickness", 2, 15, False),
@@ -358,7 +358,7 @@ def recent():
         r["when"] = max(r["built_at"], r["saved_at"])
         out.append(r)
     out.sort(key=lambda r: r["when"], reverse=True)
-    return out[:8]
+    return out[:1000]  # the screen shows the newest few, searches the rest
 
 
 # The scans open in tabs, so they open again next time.
@@ -415,7 +415,7 @@ def _as_stl(data, filename):
                 with bpy.data.libraries.load(path, link=False) as (src, dst):
                     dst.scenes = list(src.scenes)[:1]
             except Exception:
-                raise RuntimeError(f"{what} won't open here. If it was saved in a newer Blender, "
+                raise RuntimeError(f"{what} will not open here. If it was saved in a newer Blender, "
                                    "export the model as an STL or OBJ from Blender and load that.")
             if not dst.scenes:
                 raise RuntimeError(f"{what} has no scene in it.")
@@ -508,7 +508,7 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
     name = safe_name(filename)
     folder = os.path.join(OUT_ROOT, name)
     if resave and not _readable_stl(stl_bytes):
-        raise RuntimeError(f"{os.path.basename(filename or 'That file')} isn't a 3D model GnomeShell can read. "
+        raise RuntimeError(f"{os.path.basename(filename or 'That file')} is not a 3D model GnomeShell can read. "
                            "Save the scan as an STL again from your scan software and load that.")
     new_folder = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -1085,7 +1085,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     check_settings(settings)
     holes = _open_edge_count(latex)
     if holes:
-        raise RuntimeError(f"The scan has holes in its surface ({holes} open edges), so the shell can't be carved "
+        raise RuntimeError(f"The scan has holes in its surface ({holes} open edges), so the shell cannot be carved "
                            "around it properly. Press Repair mesh on the Scan tab, then build again.")
     for o in [o for o in bpy.data.objects if o.name.upper().startswith(ms.CUT_PREFIX)]:
         ms._remove(o)
@@ -1099,7 +1099,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     two = None
     if two_piece:
         if not any(not c[2] and _same_plane(c, two_piece) for c in cut_list):
-            raise RuntimeError("The two halves of the skin part along a cut that isn't there any more, or that doesn't run right through. Pick the parting cut again on the Mold tab.")
+            raise RuntimeError("The two halves of the skin part along a cut that is not there any more, or that does not run right through. Pick the parting cut again on the Mold tab.")
         outer, spouts, two = _two_outer(latex, two_piece, settings)
     plain = outer
     outer, collar = _with_flaps(latex, outer, seam_cards, settings, bool(two))
@@ -1139,7 +1139,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     ms.on_plane = on_plane
     t0 = time.time()
     try:
-        progress("Shaping the shell round the latex, with its strips and cord notches" if contour and not slices_only else "Building the box")
+        progress("Shaping the shell around the latex, with its strips and cord notches" if contour and not slices_only else "Building the box")
         kw = _shell_kw(settings, spouts, collar, None if slices_only else insert)
         if slices_only:
             pieces, report = ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame, **kw)
@@ -1632,7 +1632,7 @@ def job_send_shell(settings):
     folder = STATE["folder"]
     parts = _print_parts(folder) if folder else None
     if not parts:
-        raise RuntimeError("Build the shell again, then send it. A build from before GnomeShell 0.17.12 can't be sent.")
+        raise RuntimeError("Build shell again, then send it. A build from before GnomeShell 0.17.12 cannot be sent.")
     return _send_plates(parts, settings, "shell", "Turn on Split big pieces (or set the plate to the printer's) and build again.")
 
 
@@ -1652,7 +1652,7 @@ def job_send_box(settings):
     parts = _print_parts(folder, BOX_PARTS) if folder else None
     if not parts:
         raise RuntimeError("Build the mold box first, then send it.")
-    return _send_plates(parts, settings, "mold box", "Turn on Split shell pieces that don't fit the printer (or set the plate to the printer's) and build again.")
+    return _send_plates(parts, settings, "mold box", "Turn on Split shell pieces that do not fit the printer (or set the plate to the printer's) and build again.")
 
 
 def _send_plates(parts, settings, kind, too_big_fix):
@@ -1677,14 +1677,14 @@ def _send_plates(parts, settings, kind, too_big_fix):
     machine = prof.machine(model, nozzle)
     W, D, H = bambu.bed_of(machine)
     if not (W and D):
-        raise RuntimeError(f"Bambu Studio's {model} profile doesn't say how big its plate is.")
+        raise RuntimeError(f"Bambu Studio's {model} profile does not say how big its plate is.")
 
     progress(f"Setting the {kind} out on the {model}'s plates")
     got = {n: (lab, co, tris) for n, lab, co, tris in parts}
     plan = ms.plan_plates([(n, co) for n, _, co, _ in parts], W, D, H)
     big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
     if big:
-        raise RuntimeError(f"{', '.join(big)} won't fit on the {model}'s plate ({W:g} × {D:g} mm). " + too_big_fix)
+        raise RuntimeError(f"{', '.join(big)} will not fit on the {model}'s plate ({W:g} × {D:g} mm). " + too_big_fix)
     who = spread_plates(mine, len(plan))
     if who is None:
         why = "; ".join(f"{r['name']}: {r.get('problem')}" for r in mine if r.get("problem"))
@@ -1807,7 +1807,7 @@ def job_send_test(cuts, settings, pieces=None, frame=None, seam_cards=None):
                 latex.matrix_world = old
                 bpy.context.view_layer.update()
         if not out:
-            raise RuntimeError("The test slice didn't reach the shell. Move its pink dot and try again.")
+            raise RuntimeError("The test slice did not reach the shell. Move its pink dot and try again.")
         progress(f"Cutting {label} into that slice")
         for o in out:
             if ms.engrave_label(o, label, layer) is None:
@@ -1951,7 +1951,7 @@ def _outer(latex):
         if had is not None:
             ms._remove(had)
         if _open_edge_count(latex):
-            raise RuntimeError("The model has holes in its surface, so the skin can't be worked out. Press Repair mesh on the Scan tab.")
+            raise RuntimeError("The model has holes in its surface, so the skin cannot be worked out. Press Repair mesh on the Scan tab.")
         progress("Working out the skin")
         had, info = skin.make(latex, d, sps)
         had["key"] = key
@@ -2168,7 +2168,7 @@ def _scan_snap(latex):
 def _scan_hist(op):
     src, dst = ("scan_undo", "scan_redo") if op == "undo" else ("scan_redo", "scan_undo")
     if not STATE.get(src):
-        raise RuntimeError("There's no scan change to " + op + ".")
+        raise RuntimeError("There is no scan change to " + op + ".")
     latex = _latex()
     STATE.setdefault(dst, []).append(_scan_snap(latex))
     co, tris = _scan_put(latex, STATE[src].pop())
@@ -2259,7 +2259,7 @@ def _prep(op, value, latex, snap):
             groups[key] = groups.get(key, 0.0) + f.calc_area()
         bm.free()
         if not groups:
-            raise RuntimeError("Couldn't find a flat base.")
+            raise RuntimeError("Could not find a flat base.")
         n = Vector(max(groups, key=groups.get)).normalized()
         _apply_matrix(latex, n.rotation_difference(Vector((0, 0, -1))).to_matrix().to_4x4())
     elif op == "scale":
@@ -2312,7 +2312,7 @@ def _prep(op, value, latex, snap):
             except RuntimeError as e:
                 _scan_put(latex, snap)  # all or none: not the ones before it, left on but never saved
                 what = "The pour spout" if v.get("kind") != "vent" else f"Vent {sum(1 for x in todo[:k] if x.get('kind') == 'vent')}"
-                raise RuntimeError(f"{what} didn't join the model, so none were added. Untick it and add the rest. ({e})")
+                raise RuntimeError(f"{what} did not join the model, so none were added. Untick it and add the rest. ({e})")
             old = latex.data
             latex.data = obj.data
             ms._remove(obj)
@@ -2348,14 +2348,14 @@ def _prep(op, value, latex, snap):
         elif r["floor"]:
             said.append("Took away the floor it was scanned on and closed it flat underneath")
         if r["bits"]:
-            said.append(f"removed {r['bits']} loose bit{'s' if r['bits'] != 1 else ''} round it")
+            said.append(f"removed {r['bits']} loose bit{'s' if r['bits'] != 1 else ''} around it")
         if not said:
             said.append("Found no floor or loose bits to take away")
         STATE["clean_note"] = (", and ".join(said) + (f" ({round(100 * r['dropped'])}% of the scan's surface)." if r["dropped"] >= 0.005 else "."))
     elif op == "keep_box":
         v = value or {}
         r = scanclean.keep_box(latex, v["min"], v["max"], v.get("frame"))
-        said = "Kept what's inside the box and closed it flat underneath"
+        said = "Kept what is inside the box and closed it flat underneath"
         # the bottom set a little low leaves a thin slice of the bench top: that's a floor now
         r2 = scanclean.clean_scan(latex, bench=False)
         STATE["moved"] = r2["turn"] @ r["turn"] @ STATE["moved"]
@@ -2363,7 +2363,7 @@ def _prep(op, value, latex, snap):
             said += ", and took off a thin slice of the bench left under the bottom of the box"
             r["dropped"] = 1 - (1 - r["dropped"]) * (1 - r2["dropped"])
         if r["bits"]:
-            said += f", with {r['bits']} loose bit{'s' if r['bits'] != 1 else ''} round it taken away"
+            said += f", with {r['bits']} loose bit{'s' if r['bits'] != 1 else ''} around it taken away"
         said += f" ({round(100 * r['dropped'])}% of the scan's surface went)." if r["dropped"] >= 0.005 else "."
         if r["open"]:
             said += " A side or the top of the box went through the mold, and that cut was closed flat too."
@@ -3067,7 +3067,7 @@ def sheet_pdf(v):
     exe, k = _app_browser(), max(0, min(len(d["sheets"]) - 1, int(v.get("k") or 0)))
     s = d["sheets"][k]
     if not exe:
-        raise RuntimeError("Microsoft Edge wasn't found. Press Print and pick Save as PDF.")
+        raise RuntimeError("Microsoft Edge was not found. Press Print and pick Save as PDF.")
     name = f"{d['scan']} - build sheet - {s['method']['name'].lower()}.pdf"
     units = v.get("units") if v.get("units") in ("mm", "cm", "in") else "mm"
     with tempfile.TemporaryDirectory(prefix="gnomesheet_", ignore_cleanup_errors=True) as tmp:
@@ -3082,12 +3082,12 @@ def sheet_pdf(v):
         except (OSError, subprocess.TimeoutExpired):
             pass
         if not os.path.isfile(made) or not os.path.getsize(made):
-            raise RuntimeError("The PDF couldn't be saved. Press Print and pick Save as PDF.")
+            raise RuntimeError("The PDF could not be saved. Press Print and pick Save as PDF.")
         path = os.path.join(d["folder"], name)
         try:
             shutil.copyfile(made, path)
         except OSError:
-            raise RuntimeError(f"{name} couldn't be replaced. Close it if it's open, then save again.")
+            raise RuntimeError(f"{name} could not be replaced. Close it if it is open, then save again.")
     if v.get("open", True):
         _show_in_folder(path)
     return {"file": name, "path": path}
@@ -3107,7 +3107,7 @@ def job_web_click(point, look):
     progress("Finding the best angle for the gap")
     r = gapweb.best_for_point(_latex(), point, look)
     if not r:
-        raise RuntimeError("There's no closed-in gap there to fill. Click in the middle of a gap you can see through, "
+        raise RuntimeError("There is no closed-in gap there to fill. Click in the middle of a gap you can see through, "
                            "like between the legs, with the model turned so you look straight through it.")
     return r
 
@@ -3571,7 +3571,7 @@ def job_pieces_scan():
     """The model as it is now, for a preview to work from. Written again only when it changed."""
     latex = _latex()
     if _open_edge_count(latex):
-        raise RuntimeError("The model has holes in its surface, so its mold can't be shown. Press Repair mesh on the Scan tab.")
+        raise RuntimeError("The model has holes in its surface, so its mold cannot be shown. Press Repair mesh on the Scan tab.")
     shape, had = _shape_key(latex), PIECES["scan"]
     if not had or had["shape"] != shape or not os.path.isfile(had["path"]):
         path = os.path.join(PREVIEW_DIR, f"pieces-scan-{uuid.uuid4().hex[:8]}.stl")
@@ -3726,7 +3726,7 @@ def pieces_picture(v):
     """Save a picture of the preview in the scan's folder, beside its other files. Never over an earlier one."""
     raw = str(v.get("picture") or "")
     if not raw.startswith("data:image/png;base64,"):
-        raise RuntimeError("There's no picture to save.")
+        raise RuntimeError("There is no picture to save.")
     if not STATE.get("folder") or v.get("scan") != STATE["name"]:
         raise RuntimeError("Another scan is open now. Go back to its tab, then save the picture.")
     base = folder_name(f"{STATE['name']} - {v.get('title') or 'mold pieces'}")
@@ -3800,8 +3800,8 @@ def update_install():
             raise RuntimeError(f"GnomeShell is already restarting into {STATE['restarting']}.")
         info = update_check(force=True)
         if not info.get("newer"):
-            raise RuntimeError("There's no newer version to install." if not info.get("error") else
-                               "Couldn't reach GitHub to download the update. Check the internet connection and try again.")
+            raise RuntimeError("There is no newer version to install." if not info.get("error") else
+                               "Could not reach GitHub to download the update. Check the internet connection and try again.")
         files = _download_update(info)
         running = _engine_on_disk()  # to notice a newer copy unzipped over this one meanwhile
         with GATE:
@@ -3832,7 +3832,7 @@ def _download_update(info):
                 continue
             names["/".join(parts)] = n
         if "engine/server.py" not in names or "web/index.html" not in names:
-            raise RuntimeError("The update download doesn't look like GnomeShell. Nothing was changed.")
+            raise RuntimeError("The update download does not look like GnomeShell. Nothing was changed.")
         files = {}
         for rel, n in names.items():
             new = z.read(n)
@@ -3946,7 +3946,7 @@ def _restart_when_free():
             with GATE:
                 _hold_work(None)
                 STATE["restart_pending"] = None
-                STATE["restart_error"] = (f"The update to {version} couldn't be written, so nothing was changed. "
+                STATE["restart_error"] = (f"The update to {version} could not be written, so nothing was changed. "
                                           "Try Update again after starting GnomeShell afresh, or run GnomeShell-Setup.bat.")
             return
         if os.environ.get("GNOMESHELL_NO_RESTART"):
@@ -3954,7 +3954,7 @@ def _restart_when_free():
                 _hold_work(None)
                 STATE["restart_pending"] = None
             return
-        stuck = (f"GnomeShell {version} is installed, but it couldn't restart by itself. "
+        stuck = (f"GnomeShell {version} is installed, but it could not restart by itself. "
                  "Close this window and open GnomeShell again from its shortcut.")
         _restart_engine()
         end = time.time() + TAKEOVER_S
@@ -4108,7 +4108,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "version": APP_VERSION, "boot": BOOT})
         if p == "/api/phone":
             if PHONE is None:
-                return self._send(200, {"error": "Phone scans aren't running."})
+                return self._send(200, {"error": "Phone scans are not running."})
             return self._send(200, {**PHONE.info(), "scans": PHONE.scans.list(), "busy": PHONE.scans.busy()})
         if p == "/api/phone/sheet.pdf":
             return self._send(200, marker_sheet.pdf_bytes(), "application/pdf")
@@ -4139,7 +4139,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         body = self._body()
         if body is None:
-            return self._send(400, {"error": "That didn't all arrive. Try again."})
+            return self._send(400, {"error": "That did not all arrive. Try again."})
         if p in ("/api/update_check", "/api/update_install"):
             return self._command(p, body)
         with GATE:  # counted, so an update's restart waits for it; none starts once the restart has
@@ -4219,7 +4219,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/show_model":
                 path = os.path.join(STATE["folder"] or "", (STATE["name"] or "") + " - model.stl")
                 if not os.path.isfile(path):
-                    raise RuntimeError("There's no saved model for this scan yet. Press Save model STL first.")
+                    raise RuntimeError("There is no saved model for this scan yet. Press Save model STL first.")
                 _show_in_folder(path)
                 return self._send(200, {"path": path})
             if p == "/api/pour":
@@ -4287,9 +4287,12 @@ class Handler(BaseHTTPRequestHandler):
                 target = os.path.join(folder, os.path.basename(folder) + MASK_FILES + ".3mf") if data.get("what") == "mask" else \
                     os.path.join(folder, "shell.3mf") if data.get("what") == "bambu" else \
                     os.path.join(folder, BOX_FILES + ".3mf") if data.get("what") == "box" else \
-                    os.path.join(folder, "test_slices.3mf") if data.get("what") == "slices" else folder
+                    os.path.join(folder, "test_slices.3mf") if data.get("what") == "slices" else \
+                    os.path.join(folder, os.path.basename(str(data.get("file") or ""))) if data.get("what") == "file" else folder
+                if data.get("what") == "file" and not target.lower().endswith((".stl", ".3mf")):
+                    raise RuntimeError("That is not one of the build's files.")
                 if not os.path.exists(target):
-                    raise RuntimeError("That isn't saved yet. Build first.")
+                    raise RuntimeError("That is not saved yet. Build first.")
                 winfocus.open_front(target)  # the program set for .3mf, or Explorer, brought to the front
                 return self._send(200, {"opened": target})
         except (ValueError, RuntimeError) as e:  # a bad value, or a job that can't run now: say why
@@ -4303,7 +4306,7 @@ class Handler(BaseHTTPRequestHandler):
     def _phone(self, p, data):
         """The Phone scans panel's buttons."""
         if PHONE is None:
-            raise RuntimeError("Phone scans aren't running. Start GnomeShell again.")
+            raise RuntimeError("Phone scans are not running. Start GnomeShell again.")
         sc = PHONE.scans
         if p == "/api/phone/settings":
             return sc.set(**{k: data[k] for k in ("detail", "new_code", "auto_build") if k in data})
@@ -4323,7 +4326,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/phone/open":
             stl = os.path.join(folder, "model.stl")
             if not os.path.isfile(stl):
-                raise RuntimeError("This scan hasn't been built yet.")
+                raise RuntimeError("This scan has not been built yet.")
             with open(stl, "rb") as f:
                 b = f.read()
             return self._busy(job_load, b, sid + ".stl")

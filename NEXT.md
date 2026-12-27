@@ -38,6 +38,8 @@ Done in 0.32.0: the weight of the finished cast in concrete, plaster, resin or w
 
 Done in 0.32.1: a hunt for bugs in the engine, the server, the updater and the phone scans, with tests for what was fixed (`engine/tests/test_server.py`, `test_photoscan.py`, `test_tools.py`).
 
+Done in 0.33.0: the design of every screen outside the Mold tab: a layout for a phone and narrow windows, lists, check boxes and sliders in the app's own style, more room for the tools, a search through every scan instead of the newest 8, and standard terms. The rules are in `DESIGN.md`.
+
 Done in 0.34.0: a choice of product within each mold material (`products` in `engine/mold_materials.json`), the hardness that suits the piece (`hardness` there, our judgment), and prices for fiberglass mother molds.
 
 In order:
@@ -52,3 +54,4 @@ In order:
 8. **Mold boxes, checked against a real pour.** Print and pour one of each kind, and set the joint room, printed wall and brace depth from results instead of judgment. Then: a stronger joint where a thin side is split for the printer, a bed that also fills in under overhangs on the first side, and a pour plug that can be placed by hand.
 9. **Build sheets, checked at the bench.** Follow one for each kind of mold and correct the order of work, which is judgment for brushed skins, hand-laid mother molds and plaster pieces.
 10. **Preview, next steps.** Skins in more than two pieces with edges and keys, once the flange can do them. A slit skin that bends open as a whole, instead of parting at its lips. A comparison picture on the build sheet. A picture on the build sheet without opening the preview first. The pieces a printer split makes, with their pegs.
+11. **Design, next steps.** The same wording pass on the Mold tab, its build sheet and the advisor's own texts. Nick: choose a magnifier icon for the search boxes, and a printer icon for the send buttons.
