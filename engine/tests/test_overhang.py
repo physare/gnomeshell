@@ -170,11 +170,12 @@ class OneNumber(unittest.TestCase):
                 self.assertAlmostEqual(x, tab, delta=0.05, msg=(o.name, n))
                 self.assertAlmostEqual(x, marks, delta=0.05, msg=(o.name, n))
 
-    def test_what_is_kept_says_which_measurement_it_is(self):
-        shapes.clear()
-        m = measure.measure(shapes.dome())
-        self.assertEqual(m["version"], measure.VERSION)
-        self.assertGreaterEqual(m["version"], 2)
+    def test_a_result_measured_before_is_marked_and_can_be_measured_again(self):
+        import results
+        old = {"scan": "Gnome", "app": "0.35.0", "measure_version": 1, "measures": {"cuts": [[2, 0.41]]}}
+        self.assertFalse(results.numbers(old, measure.VERSION)[1])
+        self.assertEqual(results.standing(old, measure.VERSION, lambda scan: True), "older")
+        self.assertEqual(results.standing(dict(old, again={"version": measure.VERSION, "measures": {"cuts": [[2, 0.53]]}}), measure.VERSION, lambda scan: True), "again")
 
     def test_measurements_from_before_are_taken_again(self):
         import server
@@ -184,7 +185,7 @@ class OneNumber(unittest.TestCase):
         s = {k: 2 for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")}
         now = server._advice_key(o, s, lim)
         self.assertEqual(now, server._advice_key(o, s, lim))
-        self.assertNotEqual(now, ["places 4"] + now[2:])
+        self.assertNotEqual(now, ["places 4", 1] + now[2:])
         self.assertNotEqual(now, server._advice_key(o, s, dict(lim, relief_height=0.2)))  # what a relief is decides how its thickness is judged
 
 

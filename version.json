@@ -1,4 +1,4 @@
 {
-  "version": "0.34.1",
-  "notes": "- The build sheet now counts mother mold pieces from the preview, so the two agree. One cut can take the mother mold in two places, which makes one more piece than cuts.\n- Preview the pieces: mother mold pieces pull apart evenly, with none flying far off.\n- The Mold advisor tries one more piece sooner, so a complicated figure can be advised more pieces with less overhang. Press Recommend a mold again on scans measured before.\n- A relief with its flat back standing up or leaning, such as a mask, is now recognized."
+  "version": "0.36.0",
+  "notes": "- Overhang now also counts surface hidden behind another part of the model, such as a chest behind an arm. The Mold advisor, its marks on the model and the Cuts tab give the same number for the same pieces.\n- Slice automatically and Suggest cuts take hidden surface into account.\n- On a flat relief, thin parts are those of the figure. A thin slab behind it no longer counts as a thin part.\n- Press Recommend a mold again on scans measured before. Mold results recorded earlier are marked, and Measure again compares the old and new numbers."
 }

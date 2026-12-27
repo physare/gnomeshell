@@ -13,9 +13,10 @@ import pour
 import seam
 import web as gapweb
 
-# Goes up whenever a number here comes to mean something else, so measurements kept from before are taken again and
-# never held against new ones. Kept with every measurement as "version"; those without one are older than 2.
-# 2: overhang also counts surface hidden behind another part along the pull, and a relief's thin parts leave out its backing.
+# The way the numbers are worked out. Add one whenever a change here gives the same model other numbers: scans are then
+# measured afresh, and recorded mold results say which way they were measured (results.py). 1 is 0.34.1's.
+# 2 (0.36.0): overhang also counts surface hidden behind another part along the pull, the best pull is the Cuts tab's, and
+# a relief's thin parts leave out its backing.
 VERSION = 2
 THIN_RAYS = 4000
 # A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
@@ -303,7 +304,6 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     total = float(area.sum())
     lift = catching.over(~base, (0.0, 0.0, 1.0))
     out = {
-        "version": VERSION,
         "dims": [round(float(x), 1) for x in dims], "size": round(float(dims.max()), 1),
         "closed": not ms._open_edges(latex_obj.data),
         "volume_mm3": ms._tri_volume(co, tris), "area_mm2": total, "skin_mm2": float(area[~base].sum()),
