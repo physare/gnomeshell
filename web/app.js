@@ -5,12 +5,13 @@ import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
 import { MARK, markItems, canShow, frameItems } from "./marks.js";
+import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, leans, moveCard, undoMove } from "./cards.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.27.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.28.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -158,13 +159,14 @@ function placeLabels() {
     if (!off) L.el.style.transform = `translate(${((_lp.x + 1) / 2 * w).toFixed(1)}px, ${((1 - _lp.y) / 2 * h).toFixed(1)}px) translate(-50%, -50%)`;
   }
 }
-(function loop() { orbit.update(); applyHidden(); renderer.render(scene, camera); placeLabels(); drawAxes(); requestAnimationFrame(loop); })();
+(function loop() { orbit.update(); applyHidden(); if (PIECES?.on) PIECES.render(); else renderer.render(scene, camera); placeLabels(); drawAxes(); requestAnimationFrame(loop); })();
 
 const center = () => new V3(...(S.scan?.center || [0, 0, 0]));
 const size = () => Math.max(...(S.scan?.dims || [200, 200, 200]));
 function viewFrom(dir) {
   const c = center(); const d = size() * 2.6;
   const v = { front: [0, -1, 0.12], side: [1, 0, 0.12], top: [0, -0.02, 1], bottom: [0, -0.02, -1], fit: [0.8, -1, 0.55] }[dir];
+  if (PIECES?.on) { PIECES.look(v); return; } // the preview has a camera of its own
   camera.position.copy(c).add(new V3(...v).normalize().multiplyScalar(d));
   orbit.target.copy(c); orbit.update();
 }
@@ -324,11 +326,11 @@ function deleteCuts(ids) {
 let pullCache = {};
 const digest = (v) => v.x.toFixed(2) + v.y.toFixed(2) + v.z.toFixed(2);
 // the cuts, pieces, pulls and overhang, without drawing anything
-function compute() {
-  const T = evaluate(S.cuts, outTri, outPos(), opts());
-  group(T, S.joins);
+function compute(cuts = S.cuts, joins = S.joins, pulls = S.pulls) {
+  const T = evaluate(cuts, outTri, outPos(), opts());
+  group(T, joins);
   T.pull = T.pieces.map((P, i) => {
-    if (S.pulls[P.id]) return new V3(...S.pulls[P.id]).normalize();
+    if (pulls[P.id]) return new V3(...pulls[P.id]).normalize();
     const key = P.cells.map((ci) => { const L = T.cells[ci]; return `${L.id}:${L.faces.length}:${L.hs.map((h) => h.d.toFixed(2) + h.n.x.toFixed(3) + h.n.y.toFixed(3)).join()}`; }).join("/") +
       `|${T.adj[i].map((e) => digest(e.dir)).join()}|${tol()}`;
     if (!pullCache[key]) pullCache[key] = bestPull(outTri, outBins, P.faces, P.natural, T.adj[i].map((e) => e.dir), tol()).dir;
@@ -3445,7 +3447,7 @@ function advCard(x) {
   const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.</p></div>`).join("");
   const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
-  const body = `<div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
+  const body = `<button type="button" class="btn adv-look" data-pieces="${x.id}">${svgI(EYE)}Preview the pieces</button><div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
     ${ADV.sel?.key === x.id + "|seam" ? advPlace(x.id + "|seam") : ""}
     ${advSimilar(x.id)}
     <ul class="adv-list">${reasons}</ul>
@@ -3599,21 +3601,70 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
   } else if (to === "Cuts") { advRender(); advCuts(P.cuts[s.n]); showTab("cuts"); }
 }
-function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
-  const had = S.cuts.length;
-  mark(null);
-  S.cuts = []; S.joins = []; S.pulls = {};
-  const ids = {};
+function cutsFrom(list, id0 = 1) { // the engine's cuts as this screen keeps them, touching nothing
+  const cuts = [], ids = {};
   for (const q of list) {
     const n = new V3(...q.normal), flip = canonical(n).dot(n) < 0;
     const parent = q.parent == null ? null : ["0", ...q.parent.split(".").map((t) => { const [id, f] = ids[t.slice(0, -1)]; return id + ((t.at(-1) === "p") !== f ? "p" : "n"); })].join(".");
-    const c = newCut(parent, n, 0.5); ids[q.id] = [c.id, flip]; c.auto = true;
-    placeFromPoint(c, new V3(...q.point));
+    const c = { id: id0 + cuts.length, parent, ...angles(n), pos: 0.5, auto: true }; ids[q.id] = [c.id, flip]; cuts.push(c);
+    const inf = evaluate(cuts, outTri, outPos(), opts()).info.at(-1);
+    if (inf?.valid) c.pos = clamp((cutNormal(c).dot(new V3(...q.point)) - inf.range[0]) / (inf.range[1] - inf.range[0] || 1), 0.01, 0.99);
   }
+  return cuts;
+}
+function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
+  const had = S.cuts.length;
+  mark(null);
+  S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
   renderCuts(); refresh(); autosaveSoon();
   toast(`Put in the ${advPlural(list.length, "suggested cut")}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
+// ---- the preview of a method's finished pieces (pieces.js draws it, engine/pieces.py makes them)
+// What to show for a method: what is set up here, and the advisor's suggestion for what isn't. Nothing is changed or saved.
+var PIECES = null, suggestedT = { key: null, T: null }; // var: the render loop runs before this line
+const cutsSet = () => S.cuts.length > 0 && !(S.cuts.length === 1 && S.cuts[0].auto); // more than the one cut every scan starts with
+function suggestedPlan(list) { // the suggested cuts, worked out as if they were on the Cuts tab
+  const key = JSON.stringify([list, S.settings.draft_deg, S.settings.wall_mm]) + outMesh.uuid;
+  if (suggestedT.key !== key) { const T = compute(cutsFrom(list), [], {}); T.slicePlans = []; suggestedT = { key, T }; }
+  return suggestedT.T;
+}
+function piecesArgs(id, pick) {
+  const x = ADV.r?.methods.find((m) => m.id === id); if (!x) throw new Error("Press Recommend a mold first.");
+  const P = ADV.r.places, k = S.scan.skin, brushed = x.mothers.length > 0, show = x.seam_show || {}, mine = skinIs() && k.material === id;
+  const mother = brushed ? (x.mothers.find((m) => m.id === pick.mother) || x.mothers[0]).id : null;
+  const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
+  const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
+  const seam = ownTwo ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal } : null;
+  const cards = seam !== "slit" || !brushed ? [] : cardsOn ? seamSpecs() :
+    [...(show.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...(show.limbs || []).map((i) => P.limbs[i]).filter((o) => o?.card).map(limbCard).map(cardSpec)];
+  // the cuts: the person's own once there are any, unless they don't part the shell where the skin parts
+  const rigid = id === "plaster_piece", whole = rigid && seam === "one_piece", needs = (brushed || rigid) && !whole;
+  const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
+  const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
+  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? [{ id: 1, parent: null, ...two }] : P.cuts[n] || Object.values(P.cuts)[0];
+  const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
+  if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} can't come off as set. Change one of their arrows on the Cuts tab.`);
+  const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
+  const pieces = a.pieces.map(({ slice, ...p }) => p);
+  return { mother, model, cuts_from: from,
+    options: { mothers: x.mothers.map((m) => ({ id: m.id, name: m.name })), cuts: needs && cutsSet() && fits ? [{ id: "yours", name: "Yours" }, { id: "suggested", name: "Suggested" }] : [],
+      models: brushed && seam !== "two_piece" ? [{ id: "original", name: "Original" }, { id: "finished", name: "Finished skin" }] : [] },
+    body: { scan: S.scan.name, method: id, mother, model, thickness_mm: mine && model === "original" ? k.thickness_mm : x.amount.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default,
+      seam, cards, cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
+      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
+}
+const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
+function piecesShot(id) { // the last preview of this method, if it still is what it would show
+  try { return PIECES.shot(id, piecesSheetKey(piecesArgs(id, PIECES.P.choice[id] || {}))); } catch (e) { return null; }
+}
+PIECES = initPieces($("#piecesView"), {
+  api, toast, text: advText, icon: (on) => svgI(on ? EYE : EYE_OFF), args: piecesArgs, sheetKey: piecesSheetKey,
+  methods: () => (ADV.r?.methods || []).map((m) => ({ id: m.id, name: m.name })), scan: () => S.scan?.name, measured: () => !!ADV.r, again: () => advAsk(), busy: busyNow,
+  casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); $("#keys").hidden = true; PIECES.hint ??= $("#hint").textContent; $("#hint").textContent = "Click a piece to find it in the list · Double-click fits the view · Esc closes the preview"; },
+  closed: () => { $("#hint").textContent = PIECES.hint ?? ""; PIECES.hint = null; },
+});
+window.__pieces = PIECES; // for testing
 // ---- the build sheet: one method as a page to print, in its own window
 function modelPicture(w = 1000, h = 1000) { // the model on white, light enough to print without color
   if (!latexMesh) return null;
@@ -3644,8 +3695,9 @@ async function sheetOpen(method) {
   if (!win) { toast("The build sheet's window was blocked. Allow pop-ups for GnomeShell, then press Build sheet again."); return; }
   let ok = false;
   await withBusy("Making the build sheet", async () => {
+    const shot = piecesShot(method);
     let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
-    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
       shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
     win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
   }, true);
@@ -3702,6 +3754,8 @@ $("#advOut").addEventListener("click", (e) => {
   if (go) { advCarry(go.dataset.carry === "apart"); return; }
   const pr = e.target.closest("[data-prices]")?.dataset.prices;
   if (pr) { priceOpen(ADV.r.methods.find((m) => m.id === pr)); return; }
+  const pv = e.target.closest("[data-pieces]")?.dataset.pieces;
+  if (pv) { PIECES.open(pv); return; }
   const sh = e.target.closest("[data-sheet]")?.dataset.sheet;
   if (sh) { sheetOpen(sh); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
@@ -4353,6 +4407,7 @@ function curTab() { return $("#paneCut").dataset.tab || "cuts"; }
 function showTab(t) {
   const pane = $("#paneCut"), sc = pane.querySelector(".scroll"), was = curTab();
   if (was === t) return;
+  PIECES?.close(); // it belongs to the Mold tab
   tabScroll[was] = sc.scrollTop;
   pane.dataset.tab = t;
   $$("#ptabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
@@ -4377,6 +4432,7 @@ function paintTabs() {
 function go(step) {
   const offPlates = S.step === "done" && S.show === "plates" && step !== "done"; // the plates are laid out away from the scan
   S.step = step;
+  if (step !== "cut") PIECES?.close();
   $$(".step").forEach((b) => b.classList.toggle("on", b.dataset.step === step));
   $(".step[data-step=cut]").disabled = !S.scan;
   $(".step[data-step=done]").disabled = !S.build;
@@ -4927,7 +4983,7 @@ const resUnsaved = () => !!RES.form || Object.keys(RES.drafts).length > 0;
 const updPing = async () => (await fetch(`/api/ping?hold=${resUnsaved() ? 1 : 0}`)).json();
 const updScreen = (v) => { $("#busy").hidden = false; $("#busyTitle").textContent = `Updating GnomeShell to ${v}…`; $("#busySub").textContent = "Restarting with the new version…"; };
 function updWaitText(v, waiting) {
-  const words = { job: "what it's doing now", "phone scan": "the phone scan", "result form": "the mold result you're typing (save or cancel it)" };
+  const words = { job: "what it's doing now", "phone scan": "the phone scan", "piece preview": "the mold preview", "result form": "the mold result you're typing (save or cancel it)" };
   const what = waiting.map((w) => words[w] || `the ${w} in the queue`).join(" and ");
   return `GnomeShell ${v} is downloaded. It installs and restarts by itself after ${what}. Keep working: the window reloads then.`;
 }

@@ -570,6 +570,21 @@ def make_silicone(s, box):
     return sil
 
 
+def filled(s, box):
+    """All the room the insert takes up in the cast, core included, in the box frame."""
+    L = layout(s, box)
+    bm = bmesh.new()
+    _prism(bm, ring(s, 0), L["z0"], L["z0"] + s["h"], at=L["c"], pts_hi=ring(s, 0, L["out_in"]))
+    return _obj("ms_tmp_filled", bm)
+
+
+def cup_place(s, box):
+    """Where the cup is shown, from its own frame to the box's: beside the shell, on the same face."""
+    x0, y0, z0, x1, y1, z1 = box
+    half = max(s["w"], s["d"]) / 2 + s["hub_lip"] + s["cup_fit"] + s["collar_w"]
+    return Matrix.Translation((x1 + 30 + half, (y0 + y1) / 2, z0))
+
+
 def cup_matrix(s, box):
     """From the box frame to the cup's own (as it prints): the insert stands
     the way it hangs, open end on the cup's floor."""
