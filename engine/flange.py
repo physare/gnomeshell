@@ -551,9 +551,9 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     P["keys"] = _keys_on(M, tree, L, thick, W, region & ~P["drop"], lines, M.y0)
     # what the seam doesn't free
     nn, d0 = np.array(n), pt.dot(n)
-    tol = math.sin(math.radians(float(settings.get("draft_deg", 2.0))))
-    base = (nrm[:, 2] < -0.98) & (cen[:, 2] < float(co[:, 2].min()) + 0.5)
-    P["overhang_pct"] = round(100 * ms._overhang_score(cen[~base], nrm[~base], area[~base], nn, d0, tol) / float(area.sum()), 1)
+    C = ms.Catching(np.asarray(co, float), np.asarray(tris), float(settings.get("draft_deg", 2.0)))
+    base, side = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < float(co[:, 2].min()) + 0.5), C.cen @ nn > d0
+    P["overhang_pct"] = round(100 * (C.over(side & ~base, nn) + C.over(~side & ~base, -nn)) / C.total, 1)
     P["gaps"] = None if webs is None else [dict(w, free=_freed(M, F, w)) for w in webs]
     _say_notes(P, narrow.any())
     return P

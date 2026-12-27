@@ -3,7 +3,7 @@ import { STLLoader } from "./vendor/STLLoader.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
-import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
+import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
 import { MARK, markItems, canShow, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
@@ -180,24 +180,6 @@ async function loadSTL(url) {
 }
 
 // ------------------------------------------------------------ latex triangles
-function prepTriangles(geo) {
-  const p = geo.attributes.position.array; const n = p.length / 9;
-  const cen = new Float32Array(n * 3), nor = new Float32Array(n * 3), area = new Float32Array(n);
-  let mx = 0, my = 0, mz = 0, at = 0;
-  const a = new V3(), b = new V3(), c = new V3(), x = new V3();
-  for (let i = 0; i < n; i++) {
-    a.fromArray(p, i * 9); b.fromArray(p, i * 9 + 3); c.fromArray(p, i * 9 + 6);
-    x.subVectors(b, a).cross(c.clone().sub(a)); const l = x.length();
-    area[i] = l / 2; if (l > 0) x.divideScalar(l);
-    nor.set([x.x, x.y, x.z], i * 3);
-    const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3, cz = (a.z + b.z + c.z) / 3;
-    cen.set([cx, cy, cz], i * 3); mx += cx * area[i]; my += cy * area[i]; mz += cz * area[i]; at += area[i];
-  }
-  mx /= at; my /= at; mz /= at;
-  let s = 0; for (let i = 0; i < n; i++) s += area[i] * ((cen[i * 3] - mx) * nor[i * 3] + (cen[i * 3 + 1] - my) * nor[i * 3 + 1] + (cen[i * 3 + 2] - mz) * nor[i * 3 + 2]);
-  if (s < 0) for (let i = 0; i < nor.length; i++) nor[i] = -nor[i];
-  return { n, cen, nor, area, total: at };
-}
 
 // ------------------------------------------------------------ undo / redo
 const H = { undo: [], redo: [], key: null, t: 0 };
@@ -339,21 +321,10 @@ function compute(cuts = S.cuts, joins = S.joins, pulls = S.pulls) {
     return pullCache[key].clone();
   });
   if (Object.keys(pullCache).length > 600) pullCache = {};
-  const tr = outTri, t = tol(), np = T.pieces.length;
-  const badBy = new Float64Array(np), areaBy = new Float64Array(np);
-  T.badTri = new Uint8Array(tr.n);
-  for (let i = 0; i < tr.n; i++) {
-    const k = T.pieceOf[i];
-    if (k < 0) continue;
-    const d = T.pull[k];
-    areaBy[k] += tr.area[i];
-    if (tr.nor[i * 3] * d.x + tr.nor[i * 3 + 1] * d.y + tr.nor[i * 3 + 2] * d.z < -t) { badBy[k] += tr.area[i]; T.badTri[i] = 1; }
-  }
-  T.badBy = badBy; T.areaBy = areaBy;
-  T.bad = badBy.reduce((a, b) => a + b, 0);
+  countCatching(T, outTri, tol());
   const { order, locked } = removalOrder(T, T.adj, T.pull);
   T.order = order; T.locked = locked;
-  T.cost = T.bad + locked.length * 0.05 * tr.total;
+  T.cost = T.bad + locked.length * 0.05 * outTri.total;
   return T;
 }
 function refresh(o = {}) {
@@ -935,7 +906,7 @@ $("#bestCut").onclick = () => withBusy("Finding the best first cut", async () =>
   if (S.cuts.length) { c.parent = S.cuts[0].parent; S.cuts[0] = c; } else S.cuts.push(c);
   placeFromPoint(c, point); c.auto = true;
   S.active = c.id; S.selCuts = new Set([c.id]); renderCuts(); refresh();
-  if (was === JSON.stringify([c.kind, c.az, c.tilt, +c.pos.toFixed(3)])) toast(`Cut 1 is already the best first cut (${sg.overhang_pct}% overhang on its own).`, true);
+  if (was === JSON.stringify([c.kind, c.az, c.tilt, +c.pos.toFixed(3)])) toast(`Cut 1 is already the best first cut (${slicePct(100 * compute([{ ...c, parent: null }], [], {}).bad / outTri.total)} overhang on its own).`, true);
 });
 // ------------------------------------------------------------ slice it for me
 // Overhang (as a % of the latex) one more piece has to save to be worth it.
@@ -2008,7 +1979,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   groups.latex.clear(); sizerReset(); if (!keepCuts) baseReset(); else if (baseH()) updateBase();
   latexMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
   groups.latex.add(latexMesh);
-  latexTri = prepTriangles(g);
+  latexTri = prepTriangles(g.attributes.position.array);
   latexBins = binFaces(latexTri);
   await skinLoad();
   maskNewMesh(info);
@@ -3375,7 +3346,7 @@ async function skinLoad() {
   if (S.scan !== scan || S.scan.skin !== k) return; // another scan opened meanwhile
   g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
   outMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
-  outTri = prepTriangles(g); outBins = binFaces(outTri);
+  outTri = prepTriangles(g.attributes.position.array); outBins = binFaces(outTri);
   const ghost = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: SKIN_COL, transparent: true, opacity: 0.34, roughness: 0.6, depthWrite: false }));
   ghost.renderOrder = 2;
   const gaps = b && new THREE.Mesh(b, new THREE.MeshStandardMaterial({ color: BRIDGE_COL, transparent: true, opacity: 0.85, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
@@ -3721,17 +3692,7 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
   } else if (to === "Cuts") { advRender(); advCuts(P.cuts[s.n]); showTab("cuts"); }
 }
-function cutsFrom(list, id0 = 1) { // the engine's cuts as this screen keeps them, touching nothing
-  const cuts = [], ids = {};
-  for (const q of list) {
-    const n = new V3(...q.normal), flip = canonical(n).dot(n) < 0;
-    const parent = q.parent == null ? null : ["0", ...q.parent.split(".").map((t) => { const [id, f] = ids[t.slice(0, -1)]; return id + ((t.at(-1) === "p") !== f ? "p" : "n"); })].join(".");
-    const c = { id: id0 + cuts.length, parent, ...angles(n), pos: 0.5, auto: true }; ids[q.id] = [c.id, flip]; cuts.push(c);
-    const inf = evaluate(cuts, outTri, outPos(), opts()).info.at(-1);
-    if (inf?.valid) c.pos = clamp((cutNormal(c).dot(new V3(...q.point)) - inf.range[0]) / (inf.range[1] - inf.range[0] || 1), 0.01, 0.99);
-  }
-  return cuts;
-}
+const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
 function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
   const had = S.cuts.length;
   mark(null);

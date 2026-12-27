@@ -3,6 +3,7 @@
 // the engine's "places" (measure.py). This only draws; it never changes cuts,
 // settings or results.
 import * as THREE from "three";
+import { catchingOf } from "./hidden.js";
 
 const V3 = THREE.Vector3;
 const v3 = (p) => new V3(p[0], p[1], p[2]);
@@ -100,13 +101,18 @@ function thinItems(places, size) {
   items[0].objs.push(dots);
   return items;
 }
-function hangItems(places, show, size, tri, pos) {
-  const parts = (places.overhang[show.n] || []).map((p) => ({ pull: v3(p.pull), hs: p.hs.map(([a, n]) => ({ n: v3(n), d: v3(n).dot(v3(a)) })) })), tol = Math.sin((places.draft_deg || 2) * Math.PI / 180);
-  const hit = [], c = new V3(), n = new V3();
+// the triangles that still catch with the engine's pieces for n pieces, each pulled the way it comes off
+export function hanging(places, n, tri) {
+  const C = catchingOf(tri, Math.sin((places.draft_deg || 2) * Math.PI / 180)), c = new V3(), hit = [];
+  const parts = (places.overhang[n] || []).map((p) => ({ caught: C.mask(v3(p.pull).normalize()), hs: p.hs.map(([a, m]) => ({ n: v3(m), d: v3(m).dot(v3(a)) })) }));
   for (let i = 0; i < tri.n; i++) {
-    c.fromArray(tri.cen, i * 3); n.fromArray(tri.nor, i * 3);
-    if (parts.some((p) => p.hs.every((h) => h.n.dot(c) >= h.d) && n.dot(p.pull) < -tol)) hit.push(i);
+    c.fromArray(tri.cen, i * 3);
+    if (parts.some((p) => p.caught[i] && p.hs.every((h) => h.n.dot(c) >= h.d))) hit.push(i);
   }
+  return hit;
+}
+function hangItems(places, show, size, tri, pos) {
+  const hit = hanging(places, show.n, tri);
   if (!hit.length) return [];
   const xyz = new Float32Array(hit.length * 9); hit.forEach((i, k) => xyz.set(pos.subarray(i * 9, i * 9 + 9), k * 9));
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));

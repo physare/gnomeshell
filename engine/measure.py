@@ -13,6 +13,10 @@ import pour
 import seam
 import web as gapweb
 
+# Goes up whenever a number here comes to mean something else, so measurements kept from before are taken again and
+# never held against new ones. Kept with every measurement as "version"; those without one are older than 2.
+# 2: overhang also counts surface hidden behind another part along the pull, and a relief's thin parts leave out its backing.
+VERSION = 2
 THIN_RAYS = 4000
 # A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
 # molds confirm it: at 0.15 a real figure stayed at 2 pieces (17.7% catching) where 0.10 finds 6 (13.2%).
@@ -26,38 +30,86 @@ def signature(latex_obj):
         [round(ms._tri_volume(co, tris), 0)]
 
 
-def _cuts(latex_obj, pieces, draft_deg):
+def _cuts(latex_obj, pieces, draft_deg, catching, box=None):
     """The overhang left (% of the surface) with one flat cut, and with up to
     `pieces` pieces, and where: (that, {pieces: the cuts}, {pieces: the pieces
-    and the way each comes off}). The scene's own CUT_auto plane is left as it was."""
+    and the way each comes off}). Both numbers are counted as the Cuts tab
+    counts them. box: the shell's settings, which say how far a cut reaches.
+    The scene's own CUT_auto plane is left as it was."""
     import bpy
     had = bpy.data.objects.get("CUT_auto")
     if had is not None:
         had.name = "KEPT_auto"
     try:
-        two = ms.suggest_cut(latex_obj, verbose=False)
-        p, n = list(two["point"]), list(two["normal"])
+        two = ms.suggest_cut(latex_obj, verbose=False, catching=catching)
+        p, n = [float(x) for x in two["point"]], [float(x) for x in two["normal"]]
     finally:
         ms._remove("CUT_auto")
         if had is not None:
             had.name = "CUT_auto"
     halves = [{"id": "1p", "hs": [(p, n)]}, {"id": "1n", "hs": [(p, [-x for x in n])]}]
-    curve = [[2, round(float(two["overhang_pct"]), 2)]]
     first = {"id": 1, "parent": None, "point": p, "normal": n}
-    cuts, parts = {2: [first]}, {2: [{"hs": halves[0]["hs"], "pull": n}, {"hs": halves[1]["hs"], "pull": [-x for x in n]}]}
-    if pieces > 2 and curve[0][1] > 0.2:
-        more = ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2, gain=CUT_GAIN)
-        # the same two pieces can leave less when each comes off at its own best angle, which is what the Cuts tab counts
-        if more["before_pct"] < curve[0][1]:
-            curve[0][1] = more["before_pct"]
-            if not more["cuts"]:
-                parts[2] = [{"hs": q["hs"], "pull": more["pulls"][q["id"]]} for q in halves]
+    left, parts = _left(catching, [q["hs"] for q in halves], box)
+    curve, cuts, parts = [[2, left]], {2: [first]}, {2: parts}
+    if pieces > 2 and left > 0.2:
+        more = ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2, gain=CUT_GAIN, catching=catching)
         k = 2 + len(more["cuts"])
         if k > 2:
-            curve.append([k, min(curve[0][1], more["after_pct"])])
-            cuts[k] = [first] + more["cuts"]
-            parts[k] = [{"hs": _sides(pid, cuts[k]), "pull": d} for pid, d in more["pulls"].items()]
+            all_cuts = [first] + more["cuts"]
+            less, q = _left(catching, [_sides(pid, all_cuts) for pid in more["pulls"]], box)
+            if less < left:
+                curve.append([k, less])
+                cuts[k], parts[k] = all_cuts, q
     return curve, cuts, parts
+
+
+def _left(catching, pieces, box=None):
+    """What still catches (% of the surface) with each piece pulled its best way, and
+    [{"hs", "pull"}]. pieces: the sides of the cuts each one lies on, the first cut's first."""
+    over, out = 0.0, []
+    for hs in pieces:
+        faces = np.all([(catching.cen - np.array(p)) @ np.array(n) >= 0 for p, n in hs], axis=0)
+        near = [np.array(n) for n in _reached(catching.cen, hs, pieces[0][0][1], box or {})]
+        d = catching.best_pull(faces, sum(near, np.zeros(3)), [-n for n in near])
+        over += catching.over(faces, d)
+        out.append({"hs": hs, "pull": [float(x) for x in d]})
+    return round(100 * over / catching.total, 2), out
+
+
+def _reached(pts, hs, first, box):
+    """The sides (their normals) that a piece still has a face on: a cut made
+    later can take the whole face an earlier one made. As on the Cuts tab, the
+    piece ends at the shell's box, square to the first cut."""
+    ey = np.array([first[0], first[1], 0.0])
+    ey = ey / np.linalg.norm(ey) if np.linalg.norm(ey) > 1e-3 else np.array([0.0, 1.0, 0.0])
+    at = pts @ np.array([np.cross(ey, (0.0, 0.0, 1.0)), ey, (0.0, 0.0, 1.0)]).T
+    lo, hi = at.min(0), at.max(0)
+    wall, pour = float(box.get("wall_mm") or 6.35), float(box.get("pour_extend_mm") or 0)
+    side = wall + pour * math.tan(math.radians(float(box.get("pour_flare_deg") or 0)))
+    lo, hi = lo - [side, side, pour - float(box.get("bottom_trim_mm") or 0)], hi + [side, side, wall]
+    axes = [np.cross(ey, (0.0, 0.0, 1.0)), ey, np.array([0.0, 0.0, 1.0])]
+    walls = [(a * l, a) for a, l in zip(axes, lo)] + [(a * h, -a) for a, h in zip(axes, hi)]
+    sides, out = [(np.array(p, float), np.array(n, float)) for p, n in hs], []
+    far = 2 * float(np.linalg.norm(hi - lo)) + float(np.abs([lo, hi]).max())
+    for k, (p, n) in enumerate(sides):
+        u = np.cross(n, (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0))
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        q = [p + far * (a * u + b * v) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        for p2, n2 in walls + sides[:k] + sides[k + 1:]:
+            h, cut = [float((x - p2) @ n2) for x in q], []
+            for i, x in enumerate(q):
+                j = (i + 1) % len(q)
+                if h[i] >= 0:
+                    cut.append(x)
+                if (h[i] >= 0) != (h[j] >= 0):
+                    cut.append(x + (q[j] - x) * (h[i] / (h[i] - h[j])))
+            q = cut
+            if len(q) < 3:
+                break
+        if len(q) >= 3 and np.linalg.norm(sum(np.cross(q[i] - q[0], q[i + 1] - q[0]) for i in range(1, len(q) - 1))) / 2 > 1:
+            out.append(n)
+    return out
 
 
 def _sides(piece, cuts):
@@ -93,11 +145,11 @@ def _cut_lines(co, tris, cuts):
     return out
 
 
-def _upright(latex_obj):
+def _upright(latex_obj, catching=None):
     """The best cut that stands upright, which is what two halves of a skin or
     of a mold box part along."""
     import moldbox  # it uses this file too
-    p, n = moldbox._parting(latex_obj, {})
+    p, n = moldbox._parting(latex_obj, {}, catching)
     return {"id": 1, "parent": None, "point": list(p), "normal": list(n)}
 
 
@@ -180,10 +232,13 @@ def _flat_back(co, cen, nrm, area, flat=0.6):
     return best
 
 
-def _thickness(co, tris, cen, nrm, area, base):
+def _thickness(co, tris, cen, nrm, area, base, back=None):
     """How thick the model is under points spread over its surface: straight in
     to the other side, and which triangles those are. Rays that leave through a
-    side at an angle (near an edge) are left out."""
+    side at an angle (near an edge) are left out. back: (direction, how far out)
+    of a relief's flat back. Going in through the front and out there measures
+    the figure with its backing, which holds it all over, so it says nothing
+    about a thin part: those come back as infinitely thick."""
     tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
     ok = np.nonzero(~base)[0]
     if not len(ok):
@@ -196,7 +251,8 @@ def _thickness(co, tris, cen, nrm, area, base):
         d = Vector((-nrm[i]).tolist())
         h = tree.ray_cast(Vector(cen[i].tolist()) + d * 1e-3, d)
         if h[0] is not None and abs(h[1].normalized().dot(d)) > 0.7:
-            out.append(h[3])
+            held = back is not None and h[1].dot(Vector(back[0])) > 0.98 and h[0].dot(Vector(back[0])) > back[1]
+            out.append(math.inf if held else h[3])
             at.append(i)
     return np.array(out), np.array(at, int)
 
@@ -243,9 +299,11 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     z0, H = float(co[:, 2].min()), float(dims[2])
     draft = float(s.get("draft_deg", 2.0))
     base = (nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2)
+    catching = ms.Catching(co, tris, draft)
     total = float(area.sum())
-    lift = ms._overhang_score(cen[~base], nrm[~base], area[~base], np.array([0.0, 0.0, 1.0]), -1e9, math.sin(math.radians(draft)))
+    lift = catching.over(~base, (0.0, 0.0, 1.0))
     out = {
+        "version": VERSION,
         "dims": [round(float(x), 1) for x in dims], "size": round(float(dims.max()), 1),
         "closed": not ms._open_edges(latex_obj.data),
         "volume_mm3": ms._tri_volume(co, tris), "area_mm2": total, "skin_mm2": float(area[~base].sum()),
@@ -254,13 +312,16 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     back = _flat_back(co, cen, nrm, area, lim("relief_flat", 0.6))
     if back is not None:
         share, ratio, n, depth, wid, length = back
-        on = (nrm @ n > 0.98) & (np.abs(cen @ n - float((co @ n).max())) < 0.02 * depth + 0.2)
-        under = ms._overhang_score(cen[~on], nrm[~on], area[~on], -n, -1e9, math.sin(math.radians(draft)))
+        flush = float((co @ n).max()) - (0.02 * depth + 0.2)
+        on = (nrm @ n > 0.98) & (cen @ n > flush)
+        under = catching.over(~on, -n)
         out["back"] = {"flat": round(min(1.0, share), 2), "depth_ratio": round(float(ratio), 3), "depth": round(depth, 1), "width": round(wid, 1),
                        "length": round(length, 1), "overhang_pct": round(100 * under / total, 2), "down": bool(n[2] < -0.5)}
+    # a relief is judged by its figure, not by the slab it lies on
+    relief = back is not None and out["back"]["flat"] >= lim("relief_flat", 0.6) and out["back"]["depth_ratio"] <= lim("relief_height", 0.35)
     say("Trying cuts for the least overhang")
-    out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft)
-    upright = _upright(latex_obj)
+    out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft, catching, s)
+    upright = _upright(latex_obj, catching)
     places = {"cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]),
               "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
     say("Checking how far a skin has to stretch")
@@ -285,10 +346,12 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     out["gaps_cm2"] = [w["area"] for w in gaps]
     places["gaps"] = [dict(w, loops=q) for w, q in zip(gaps, gapweb.outline(latex_obj, gaps))]
     say("Looking for thin parts")
-    t, under = _thickness(co, tris, cen, nrm, area, base)
+    t, under = _thickness(co, tris, cen, nrm, area, on if relief else base, (n, flush) if relief else None)
     thin = lim("thin_mm", 10)
     out["thin_pct"] = round(100 * float((t < thin).mean()), 1) if len(t) else 0.0
-    out["thinnest"] = round(float(np.percentile(t, 1)), 1) if len(t) else None
+    # what is thicker than a relief is deep is its body, not a part that stands on it
+    free = t[t <= out["back"]["depth"]] if relief else t
+    out["thinnest"] = round(float(np.percentile(free, 1)), 1) if len(free) else None
     places["thin"] = [[round(float(x), 2) for x in (*cen[i], *nrm[i])] for i in under[t < thin][:1500]]
     r = lim("detail_mm", 2)
     tight, fine = _detail(co, tris, r, z0 + 0.01 * H + 0.2)

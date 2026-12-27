@@ -87,10 +87,11 @@ def quick(latex, L):
     """What decides between the three kinds, from the tools the advisor uses,
     without the slow ones (closed gaps come from the advisor, if it ran)."""
     co, tris = ms._world_tris(latex)
-    cen, nrm, area = ms._tri_data(co, tris)
+    C = ms.Catching(co, tris)
+    cen, nrm, area = C.cen, C.nrm, C.area
     z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
     base = (nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2)
-    lift = 100 * ms._overhang_score(cen[~base], nrm[~base], area[~base], np.array([0.0, 0.0, 1.0]), -1e9, math.sin(math.radians(2.0))) / float(area.sum())
+    lift = 100 * C.over(~base, (0.0, 0.0, 1.0)) / C.total
     m = {"lift_pct": lift, "stretch": 1.0 if lift < 1.0 else float(seam.suggest(latex)["ratio"]), "gaps_cm2": None}
     b = measure._flat_back(co, cen, nrm, area, L["relief_flat"])
     if b is not None:
@@ -242,7 +243,7 @@ def _yaw(co):
     return best if area[best] < 0.97 * area[0] else 0
 
 
-def _parting(latex, spec):
+def _parting(latex, spec, catching=None):
     """The parting plane for halves: the person's own cut, or the upright one
     with the least overhang. Returns (point, normal)."""
     p = spec.get("parting")
@@ -259,7 +260,7 @@ def _parting(latex, spec):
     if had is not None:
         had.name = "KEPT_auto"
     try:
-        r = ms.suggest_cut(latex, max_tilt_deg=0.0, verbose=False)
+        r = ms.suggest_cut(latex, max_tilt_deg=0.0, verbose=False, catching=catching)
         return Vector(r["point"]), Vector(r["normal"])
     finally:
         ms._remove("CUT_auto")
@@ -325,18 +326,17 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
         say("Finding the parting plane")
         P["point"], P["normal"] = _parting(latex, spec)
         n = P["normal"]
-        cen, nrm, area = ms._tri_data(co, tris)
+        C = ms.Catching(co, tris)
         d = P["point"].dot(n)
         # The bed opens straight up from the lowest point of whatever is under the
         # parting plane, so the first half reaches down round it. What still
-        # catches is what the upper side has facing down: pour the better side first.
-        s_, up_ = cen @ np.array(n) - d, nrm @ np.array(n)
-        tol = math.sin(math.radians(2.0))
-        a, b = float(area[(s_ > 0) & (up_ < -tol)].sum()), float(area[(s_ < 0) & (up_ > tol)].sum())
+        # catches is what the upper side has facing down or under another part: pour the better side first.
+        s_ = C.cen @ np.array(n) - d
+        a, b = C.over(s_ > 0, np.array(n)), C.over(s_ < 0, -np.array(n))
         if b < a:
             n, d, a = -n, -d, b
             P["normal"] = n
-        P["overhang_pct"] = round(100 * a / float(area.sum()), 1)
+        P["overhang_pct"] = round(100 * a / C.total, 1)
         side = (co @ np.array(n)) - d
         if side.max() < 2 or side.min() > -2:
             raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
