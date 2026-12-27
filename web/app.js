@@ -4144,7 +4144,7 @@ function spotRender() {
   const at = S.box?.pour_at, hand = $("#boxSpot [data-v=hand]");
   $("#boxSpot [data-v=auto]").setAttribute("aria-pressed", String(!at && !BOX.picking)); hand.setAttribute("aria-pressed", String(!!at || !!BOX.picking));
   $("#boxSpotWhy").innerHTML = at && !BOX.picking && BOX.r?.unsuited && BOX.r.pour?.bad ? `<li class="stop"><span>${advText(BOX.r.unsuited)}</span></li>` : "";
-  hand.textContent = BOX.picking ? "Click the model…" : at ? "Placed by hand" : "Place on model"; hand.title = at ? "Click to choose another place" : "";
+  hand.textContent = BOX.picking ? "Click the model…" : at ? "Placed by hand" : "Place on model"; hand.title = at && !BOX.picking ? "Click to choose another place" : "";
   const g = groups.boxSpot; dispose(g); g.clear();
   if (!at || !S.scan) return;
   const d = +S.settings?.pour_d_mm || 20, bad = BOX.r?.unsuited && BOX.r.pour?.bad;
