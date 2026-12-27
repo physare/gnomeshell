@@ -1,4 +1,4 @@
 {
-  "version": "0.38.0",
+  "version": "0.40.0",
   "notes": "- Hard mother mold pieces now pull straight off. Where a piece would hook behind an arm or a leg, the shell leaves a hollow, and it says how much to fill over the skin before you cast. The Cuts tab warns you too.\n- The printed flange of a two-piece skin fills the gap between the legs. If the rubber would still lock through a gap, the preview shows the gap web it needs.\n- The preview marks air pockets with no vent in red on the cast."
 }

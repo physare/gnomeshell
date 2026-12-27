@@ -90,7 +90,7 @@ def _smooth(o, c):
     bpy.data.meshes.remove(old)
 
 
-def _hollow(co, tree, pull, hs, c, flex):
+def _hollow(co, tree, pull, hs, c, flex, wide=False):
     """What one block of a piece would have to pass through, as a solid, or None."""
     z = Vector([float(x) for x in pull]).normalized()
     x = (Vector((0, 0, 1)).cross(z) if abs(z.z) < 0.99 else Vector((1, 0, 0))).normalized()
@@ -98,7 +98,11 @@ def _hollow(co, tree, pull, hs, c, flex):
     q = co @ np.array(F)
     lo, hi = q.min(0) - 2 * c, q.max(0) + 2 * c
     nu, nv, nh = (int(math.ceil((hi[k] - lo[k]) / c)) + 1 for k in range(3))
-    H = _taken_in(_first(tree, F, nu, nv, lo, c, float(hi[2])), max(1.0, 0.4 * flex / c))
+    H = _taken_in(_first(tree, F, nu, nv, lo, c, float(hi[2])), max(1.0, 0.4 * flex / c) if flex else 0)
+    if wide:  # nothing may be left to catch: past an edge the hollow goes a step further out
+        P = np.pad(H, 1, constant_values=-np.inf)
+        most = np.max([P[1 + i:P.shape[0] - 1 + i, 1 + j:P.shape[1] - 1 + j] for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
+        H = np.where(most - np.where(np.isfinite(H), H, -1e9) > 3 * c, most, H)
     h = lo[2] + np.arange(nh) * c
     on = h[None, None, :] < H[:, :, None] - c
     # a little over the cuts, to be trimmed exactly there
@@ -126,13 +130,14 @@ def _hollow(co, tree, pull, hs, c, flex):
     return o
 
 
-def join(outer, specs, flex=ms.FLEX_MM, progress=None, name=NAME, finest=CELL):
+def join(outer, specs, flex=ms.FLEX_MM, progress=None, name=NAME, finest=CELL, held=None, wide=False):
     """The outside of the skin with room behind whatever holds a piece:
     (object, what was done), or (outer, []) when every piece comes off as it
     is. What was done, a piece each: its number from 1, how deep it hooked,
     where, and the volume to fill (None: no room could be made). finest: a
-    coarser grid, for something only looked at."""
-    held = ms.held_pieces(outer, specs)
+    coarser grid, for something only looked at. held: what holds each piece,
+    where that is known already. wide: a step further out past every edge."""
+    held = ms.held_pieces(outer, specs) if held is None else held
     if not any(held):
         return outer, []
     me = outer.data.copy()
@@ -149,7 +154,7 @@ def join(outer, specs, flex=ms.FLEX_MM, progress=None, name=NAME, finest=CELL):
             progress(f"Making room for mother mold {k} to come off")
         was = ms._volume(o)
         for hs in spec.get("cells") or [spec.get("hs") or []]:
-            part = _hollow(co, tree, spec["pull"], hs, c, flex)
+            part = _hollow(co, tree, spec["pull"], hs, c, flex, wide)
             if part is not None:
                 if len(part.data.polygons):
                     ms._fast_bool(o, part, "UNION")

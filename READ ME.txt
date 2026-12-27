@@ -144,7 +144,10 @@ USE
          Casts planned and what the original is made of, then press Recommend
          a mold. It measures the model: size, volume, the overhang left after
          the best cuts, how far a skin has to stretch to come off, closed
-         gaps, thin parts, fine detail and the cast's weight. Then it ranks
+         gaps, thin parts, fine detail and the cast's weight. On a flat
+         relief, thin parts are those of the figure: the slab behind it holds
+         everything that rests on it, so its own thickness does not count.
+         Then it ranks
          brushed latex, brushed urethane, brushed silicone, poured urethane,
          poured silicone and a rigid plaster piece mold as Suited, Possible or
          Unsuitable, best first. Open one to see its seam (one-piece glove,
@@ -203,10 +206,12 @@ USE
          build to within about a millimeter. A piece too big for your printer
          is shown whole; the build splits it. A plaster mold shows its pieces
          with their keys. The box and the dams they are poured with are in the
-         list too: turn one on with its eye. Pieces marked Approximate can't
-         be built by GnomeShell yet: mother molds laid up by hand, and skins
-         in more than two pieces. The ? next to one says
-         how thick it is drawn and why.
+         list too: turn one on with its eye. A mother mold laid up by hand
+         shows its real pieces with flanges, keys and bolt holes, and its
+         printed shims are in the list the same way. The ? next to a piece
+         says how thick it is and why. If a piece catches, the preview says
+         Not ready and shows where in red. Pieces marked Approximate can't be
+         built by GnomeShell yet: skins in more than two pieces.
          Seam cards you placed on the Scan tab show with the rubber flap at
          each one, and the mother mold has the same room for it as a build.
          Pull apart opens the flaps and shows the cards. If a piece would
@@ -373,6 +378,31 @@ USE
          container size and price to replace one; Reset puts the built-in
          one back. Yours are kept in Documents\Mold Shells\mold prices.json,
          clear of updates.
+       - Hand-laid mother mold (Mold tab): a rigid shell laid up by hand over
+         the rubber skin in plaster bandage, plaster with fiber, troweled
+         plastic or fiberglass, in the pieces of the cuts on the Cuts tab. It
+         goes over the skin planned on the Scan tab, or over a finished skin
+         as scanned. Type a measured skin thickness there if you have one.
+         Show the mother mold works out the pieces and the printed shims: flat
+         plates that stand on the skin along each parting line, so a piece can
+         be laid up against them. They form its flange, with keys and a small
+         point at each bolt hole, and come off before the next piece is laid
+         against that flange. Show steps through it piece by piece, and Order
+         of work has the whole job, with a two-piece skin's printed flange and
+         seam cards included.
+         The shell is rigid, so every piece is followed along its arrow first.
+         One that catches on the skin is named and shown in red, and the shims
+         of such a mother mold are not saved. Change the cuts, turn the arrow
+         or fill the undercut.
+         Save shim files puts "<scan> - shims.3mf" and an STL for each shim in
+         the scan's folder, split to fit your printer; they print flat on
+         their backs. Send shims to printers works as it does for a shell.
+         Troweled plastic is as thick as its maker's data sheet says at least.
+         No maker gives a thickness for the others, so set it there yourself:
+         the defaults, the 50 mm flange, the 4 mm shim, its gap to the skin,
+         the keys, the bolt holes and their spacing are our judgment, under
+         Limits. No mother mold has been made with these shims yet, so try it
+         on something small first. The shims are not in the estimated cost.
        - Build sheet (Mold tab, on every method): the method as a page for the
          bench, on US Letter. It opens in its own window with Print and Save as
          PDF, which saves "<scan> - build sheet - <method>.pdf" in the scan's
@@ -391,8 +421,9 @@ USE
          The insert, seam cards, gap webs, spouts, planned skin and two-piece
          skin you chose are on it. With the insert on, the concrete is what
          goes around it. For a brushed skin, Mother mold at the top picks another
-         kind. Mother molds laid up by hand get a sheet too: it says those
-         parts are made by hand.
+         kind. A mother mold laid up by hand lists its pieces, shims,
+         keys, bolts and order of work once it was shown or its shims were
+         saved.
          Not published means no value was found, with a line to write your
          own. A star means the value isn't confirmed against the maker's data
          sheet yet. Out of date means the model, cuts, planned skin or
@@ -610,7 +641,12 @@ USE
          handle in the view: the arrow slides the cut, the two rings turn and
          tilt it. Hold Shift while dragging to snap to 5 degrees or 5%.
          The overhang number in the bottom right of the view updates as you
-         go, and shows what your last change did (for example 2.3 lower). The target button
+         go, and shows what your last change did (for example 2.3 lower).
+         It counts the surface that faces the wrong way for its piece, and
+         surface that another part of the model is in front of along the
+         pull, such as a chest behind an arm. The Mold advisor and its marks
+         on the model count the same way, so the same pieces give the same
+         number. The target button
          beside each slider finds the setting with the least overhang;
          "Optimize cut" tries them together. "Cut through the whole
          shell" adds a cut that splits every piece it crosses.
@@ -831,6 +867,8 @@ USE
        <scan> - seam card.stl               only with seam cards placed
        <scan> - flange.stl, flange foot...  only with a two-piece skin: print
                                             these first and brush against them
+       <scan> - shims.3mf, shim 1.stl...    only after Save shim files, for a
+                                            mother mold laid up by hand
        preview_with_latex.3mf               everything together, for looking
      The 3MFs come laid out on the plate, each part flat and apart from the
      others, ready to slice. The Plates view (top left, after a build) shows
