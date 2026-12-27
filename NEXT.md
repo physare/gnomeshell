@@ -36,6 +36,8 @@ Done in 0.31.2: the Mold advisor's figures checked against the makers' own docum
 
 Done in 0.32.0: the weight of the finished cast in concrete, plaster, resin or wax, without the rubber of a scanned skin, spouts, vents or an insert.
 
+Done in 0.32.1: a hunt for bugs in the engine, the server, the updater and the phone scans, with tests for what was fixed (`engine/tests/test_server.py`, `test_photoscan.py`, `test_tools.py`).
+
 Done in 0.33.0: the design of every screen outside the Mold tab: a layout for a phone and narrow windows, lists, check boxes and sliders in the app's own style, more room for the tools, a search through every scan instead of the newest 8, and standard terms. The rules are in `DESIGN.md`.
 
 In order:

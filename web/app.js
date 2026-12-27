@@ -4662,7 +4662,7 @@ async function loadPhone() {
       : st === "building" ? `${s.message || "Building"} · ${s.percent || 0}%`
       : st === "done" ? (s.message || "Ready") + (s.seconds ? ` · took ${Math.max(1, Math.round(s.seconds / 60))} min` : "")
       : st === "failed" ? "Not built: " + (s.error || s.message || "")
-      : st === "stopped" ? "Stopped." : (s.message || "");
+      : st === "stopped" ? (s.message && s.message !== "Stopped" ? s.message : "Stopped.") : (s.message || "");
     msg.classList.toggle("ok", st === "done"); msg.classList.toggle("bad", st === "failed");
     if (st === "building" || st === "queued") {
       const b = document.createElement("div"); b.className = "ps-bar"; b.innerHTML = "<i></i>";

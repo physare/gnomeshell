@@ -40,8 +40,8 @@ def load(name, planned=True):
         os.remove(kept)
     with open(path, "rb") as f:
         server.job_load(f.read(), name + ".stl")
-    if planned:
-        server.job_prep("skin", {"model": "original", "material": "latex", "thickness_mm": SKIN, "clearance_mm": CLEAR})
+    # said either way: the same file loaded again keeps what it was before
+    server.job_prep("skin", {"model": "original", "material": "latex", "thickness_mm": SKIN, "clearance_mm": CLEAR} if planned else {"model": "finished"})
     return server._latex()
 
 

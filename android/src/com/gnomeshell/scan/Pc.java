@@ -30,6 +30,12 @@ final class Pc {
     static final int FIND_PORT = 8771;
     static final int DEFAULT_PORT = 8770;
 
+    /** GnomeShell answered, and said no. */
+    static final class Refused extends Exception {
+        final int code;
+        Refused(int code, String why) { super(why); this.code = code; }
+    }
+
     final Context ctx;
     final SharedPreferences prefs;
 
@@ -183,7 +189,7 @@ final class Pc {
         c.disconnect();
         JSONObject j;
         try { j = new JSONObject(b.toString("UTF-8")); } catch (Exception e) { j = new JSONObject(); }
-        if (code >= 400) throw new Exception(j.optString("error", "GnomeShell said no (" + code + ")"));
+        if (code >= 400) throw new Refused(code, j.optString("error", "GnomeShell said no (" + code + ")"));
         return j;
     }
 }

@@ -286,6 +286,7 @@ def _taubin(P, tris, fixed, passes=4, lam=0.5, mu=-0.53):
     return P
 
 
+SMOOTH_MOST_MM = 0.5  # smoothing moves no corner further than this: with few, big triangles it would pull a box's corners right in
 PINHOLE_MM = 12.0  # an opening with a shorter edge than this (about 4 mm across), or round just one corner or two, is filled in
 
 
@@ -366,7 +367,9 @@ def build(co, tris, field, thickness=1.2, gap=0.1, fine_edge=True, edge_mm=0.45,
         nv = len(P)
     P = P.copy()
     if smooth:
-        P = _taubin(P, patch, np.zeros(nv, dtype=bool))
+        step = _taubin(P, patch, np.zeros(nv, dtype=bool)) - P
+        far = np.linalg.norm(step, axis=1)[:, None]
+        P = P + step * np.minimum(1.0, SMOOTH_MOST_MM / np.maximum(far, 1e-9))
     t = np.full(nv, thickness)
     if fine_edge and holes and thickness > edge_mm:
         hv = np.unique(np.concatenate(holes))

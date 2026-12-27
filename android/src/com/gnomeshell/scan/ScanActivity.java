@@ -32,7 +32,12 @@ public class ScanActivity extends Activity {
     private ProgressBar bar;
     private Button send;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private volatile boolean sending, visible;
+    /** The scans being sent now: kept past this page, so opening it again can't send twice. */
+    private static final java.util.Set<String> SENDING = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    private volatile boolean visible;
+    private volatile int following;  // which follower is the current one: an older one stops
+
+    private boolean sending() { return SENDING.contains(scan.getPath()); }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -103,7 +108,14 @@ public class ScanActivity extends Activity {
                         .setTitle("Delete this scan from the phone?")
                         .setMessage("Anything already sent stays on your PC.")
                         .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int w) { Store.delete(scan); finish(); }
+                            public void onClick(DialogInterface d, int w) {
+                                if (sending()) {
+                                    android.widget.Toast.makeText(ScanActivity.this, "Wait until the photos are sent.", android.widget.Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                Store.delete(scan);
+                                finish();
+                            }
                         })
                         .setNegativeButton("Cancel", null)
                         .show();
@@ -112,14 +124,16 @@ public class ScanActivity extends Activity {
         col.addView(del, Ui.wide(this, 10));
         setContentView(sv);
         refresh();
-        if (getIntent().getBooleanExtra("send", false)) sendAll();
+        if (b == null && getIntent().getBooleanExtra("send", false)) sendAll();  // not again when Android brings the page back
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         visible = true;
+        refresh();
         follow();
+        if (sending()) watch();
     }
 
     @Override
@@ -135,7 +149,11 @@ public class ScanActivity extends Activity {
         JSONObject cap = j.optJSONObject("capture");
         sub.setText(n + " photos · " + j.optString("created") + (cap != null ? " · rings " + cap.optString("coverage") + " filled" : ""));
         String st = j.optString("state");
-        if (!sending) {
+        send.setEnabled(!sending());
+        if (sending()) {
+            status.setText("Sending the photos…");
+            status.setTextColor(Ui.TEXT);
+        } else {
             if (st.equals("ready")) {
                 status.setText(j.optString("message", "Ready") + "\nIn GnomeShell, open it from Phone scans on the Load scan screen.");
                 status.setTextColor(Ui.OK);
@@ -167,15 +185,27 @@ public class ScanActivity extends Activity {
         });
     }
 
+    /** Another opening of this page is sending: look again until it's done. */
+    private void watch() {
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (!visible) return;
+                if (sending()) { watch(); return; }
+                refresh();
+                follow();
+            }
+        }, 1500);
+    }
+
     private void sendAll() {
-        if (sending) return;
-        sending = true;
+        if (!SENDING.add(scan.getPath())) return;
         send.setEnabled(false);
         new Thread(new Runnable() {
             public void run() {
                 PowerManager.WakeLock wl = ((PowerManager) getSystemService(POWER_SERVICE))
                         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gnomeshell:send");
                 wl.acquire(30 * 60 * 1000L);
+                String why = null;
                 try {
                     say("Finding GnomeShell on your PC…", Ui.TEXT, 0);
                     JSONObject h = null;
@@ -192,7 +222,11 @@ public class ScanActivity extends Activity {
                         say("Sending photo " + (i + 1) + " of " + ph.length + "…", Ui.TEXT, Math.round(100f * i / ph.length));
                         Exception last = null;
                         for (int attempt = 0; attempt < 3; attempt++) {
-                            try { pc.putPhoto(id, ph[i]); last = null; break; } catch (Exception e) { last = e; Thread.sleep(1500); }
+                            try { pc.putPhoto(id, ph[i]); last = null; break; } catch (Exception e) {
+                                last = e;
+                                if (e instanceof Pc.Refused && ((Pc.Refused) e).code == 403) break;  // the code changed: asking again won't help
+                                Thread.sleep(1500);
+                            }
                         }
                         if (last != null) throw last;
                     }
@@ -203,15 +237,20 @@ public class ScanActivity extends Activity {
                     Store.put(scan, "message", r.optString("message", "Sent"));
                     say("All " + ph.length + " photos sent. GnomeShell is building the model; this page follows along.", Ui.OK, 0);
                 } catch (Exception e) {
-                    say("Not sent: " + e.getMessage(), Ui.BAD, -1);
+                    why = "Not sent: " + (e.getMessage() == null ? "the connection to your PC dropped. Press Send to try again." : e.getMessage());
                 } finally {
-                    wl.release();
-                    sending = false;
+                    if (wl.isHeld()) wl.release();  // it lets go by itself after half an hour
+                    SENDING.remove(scan.getPath());
+                    final String bad = why;
                     ui.post(new Runnable() {
                         public void run() {
-                            send.setEnabled(true);
                             refresh();
-                            follow();
+                            if (bad != null) {
+                                status.setText(bad);
+                                status.setTextColor(Ui.BAD);
+                            } else {
+                                follow();
+                            }
                         }
                     });
                 }
@@ -223,10 +262,11 @@ public class ScanActivity extends Activity {
     private void follow() {
         final String id = Store.load(scan).optString("pc_id");
         String st = Store.load(scan).optString("state");
-        if (id.isEmpty() || !(st.equals("sent") || st.equals("building")) || sending) return;
+        if (id.isEmpty() || !(st.equals("sent") || st.equals("building")) || sending()) return;
+        final int mine = ++following;
         new Thread(new Runnable() {
             public void run() {
-                while (visible && !sending) {
+                while (visible && mine == following && !sending()) {
                     try {
                         JSONObject s = pc.status(id);
                         String state = s.optString("state");
@@ -245,6 +285,17 @@ public class ScanActivity extends Activity {
                         }
                         ui.post(new Runnable() { public void run() { refresh(); } });
                         if (state.equals("done") || state.equals("failed") || state.equals("stopped")) return;
+                    } catch (Pc.Refused e) {
+                        if (e.code == 404) {
+                            Store.put(scan, "state", "failed");
+                            Store.put(scan, "message", "This scan isn't on your PC any more. Send it again.");
+                            ui.post(new Runnable() { public void run() { refresh(); } });
+                            return;
+                        }
+                        if (e.code == 403) {
+                            say(e.getMessage(), Ui.BAD, -1);
+                            return;
+                        }
                     } catch (Exception e) {
                         // the PC may be busy or asleep; keep trying while the page is open
                     }

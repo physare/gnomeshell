@@ -50,6 +50,7 @@ COLMAP_URL = "https://github.com/colmap/colmap/releases/download/4.2.1/colmap-x6
 OPENMVS_URL = "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip"
 TOOLS_DIR = os.environ.get("GNOMESHELL_PHOTOSCAN_TOOLS") or os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "GnomeShell", "photoscan-tools")
+UNPACK_DIR = TOOLS_DIR + "-unpacking"
 
 DETAIL = {  # OpenMVS: how far to scale the photos down for the dense surface
     "quick": {"level": 2, "max": 1600, "label": "Quick"},
@@ -95,6 +96,7 @@ class Scans:
         self.sending = 0      # phone requests being written now
         self.sent_at = 0.0    # when the last one finished
         self.settings = self._load_settings()
+        self._left_over()
 
     # ---- settings: the pairing code and the detail level
     def _load_settings(self):
@@ -103,6 +105,7 @@ class Scans:
                 s = json.load(f)
         except (OSError, ValueError):
             s = {}
+        s = s if isinstance(s, dict) else {}
         if not re.fullmatch(r"\d{6}", str(s.get("code", ""))):
             s["code"] = "%06d" % random.SystemRandom().randrange(10 ** 6)
         if s.get("detail") not in DETAIL:
@@ -121,12 +124,22 @@ class Scans:
         with self.lock:
             if kw.get("new_code"):
                 self.settings["code"] = "%06d" % random.SystemRandom().randrange(10 ** 6)
+                with _GUESSES_LOCK:
+                    _GUESSES.clear()  # what was guessed against the old code says nothing about this one
             if kw.get("detail") in DETAIL:
                 self.settings["detail"] = kw["detail"]
             if "auto_build" in kw:
                 self.settings["auto_build"] = bool(kw["auto_build"])
             self._save_settings(self.settings)
             return dict(self.settings)
+
+    def _left_over(self):
+        """A build GnomeShell was closed in the middle of isn't going any more: say so,
+        or the screen shows it building for good with a Stop that does nothing."""
+        for d in os.listdir(self.root):
+            if os.path.isdir(os.path.join(self.root, d)) and self.status(d).get("state") in ("building", "queued"):
+                self.put_status(d, state="stopped", step=None, percent=None,
+                                message="GnomeShell closed before this was built. Press Build to start it again.")
 
     # ---- folders
     def folder(self, sid):
@@ -177,8 +190,10 @@ class Scans:
         if not fn.lower().endswith((".jpg", ".jpeg")):
             fn += ".jpg"
         d = os.path.join(self.folder(sid), "photos")
-        with open(os.path.join(d, fn), "wb") as f:
+        path = os.path.join(d, fn)
+        with open(path + ".part", "wb") as f:
             f.write(data)
+        os.replace(path + ".part", path)
         n = len([x for x in os.listdir(d) if x.lower().endswith((".jpg", ".jpeg"))])
         self.put_status(sid, photos=n)
         return n
@@ -241,6 +256,7 @@ class Scans:
             with self.lock:
                 if not self.queue:
                     self.current = None
+                    self.worker = None  # said while build() can't look: it starts a new one from here on
                     self.wake.clear()
                     return
                 sid = self.queue.pop(0)
@@ -312,7 +328,7 @@ def find_tool(name):
     return shutil.which(exe)
 
 
-def _download(url, dest, report, what):
+def _download(url, dest, report, what, cancel):
     req = urllib.request.Request(url, headers={"User-Agent": "GnomeShell"})
     with urllib.request.urlopen(req, timeout=60) as r:
         total = int(r.headers.get("Content-Length") or 0)
@@ -324,8 +340,12 @@ def _download(url, dest, report, what):
                     break
                 f.write(chunk)
                 got += len(chunk)
+                if cancel.is_set():
+                    raise Cancelled()
                 if total:
                     report("tools", f"Downloading {what}: {got // (1 << 20)} of {total // (1 << 20)} MB", got / total)
+        if got < total:
+            raise OSError("the download was cut off")
 
 
 def ensure_tools(report, cancel):
@@ -342,7 +362,9 @@ def ensure_tools(report, cancel):
         os.makedirs(TOOLS_DIR, exist_ok=True)
         tmp = os.path.join(TOOLS_DIR, sub + ".zip.part")
         try:
-            _download(url, tmp, report, what)
+            _download(url, tmp, report, what, cancel)
+        except Cancelled:
+            raise
         except Exception as e:
             raise RuntimeError(f"Could not download {what} ({e}). Check the internet connection and press Build again.")
         if cancel.is_set():
@@ -350,8 +372,11 @@ def ensure_tools(report, cancel):
         report("tools", f"Unpacking {what}")
         dest = os.path.join(TOOLS_DIR, sub)
         shutil.rmtree(dest, ignore_errors=True)
+        half = os.path.join(UNPACK_DIR, sub)  # not where the tools are looked for: closing GnomeShell now would leave half a program there
+        shutil.rmtree(half, ignore_errors=True)
         with zipfile.ZipFile(tmp) as z:
-            z.extractall(dest)
+            z.extractall(half)
+        os.replace(half, dest)
         os.remove(tmp)
     missing = [n for n in ("colmap", "InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh") if not find_tool(n)]
     if missing:
@@ -574,7 +599,7 @@ def _reconstruct(folder, work, images, photos, settings, report, cancel, set_pro
     os.makedirs(sparse)
     run([colmap, "mapper", "--database_path", db, "--image_path", images, "--output_path", sparse]
         + (["--image_list_path", os.path.join(work, "photos.txt")] if colmap_has("mapper", "image_list_path") else []),
-        log, cancel, set_proc, on_line=counter("cameras", r"Registering image #\d+ \((\d+)\)", len(photos)))
+        log, cancel, set_proc, on_line=counter("cameras", r"Registering image #\d+ \((?:\w+=)?(\d+)\)", len(photos)))
     models = [os.path.join(sparse, d) for d in os.listdir(sparse) if os.path.isdir(os.path.join(sparse, d))]
     if not models:
         raise RuntimeError("The photos could not be pieced together. Take them closer together (a small step "
@@ -674,7 +699,7 @@ def read_images_txt(path):
     """images.txt: {image_id: {name, points2D: (N, 3) array of x, y, point3D_id}}."""
     out = {}
     with open(path, encoding="utf-8") as f:
-        lines = [ln for ln in f.read().splitlines() if ln and not ln.startswith("#")]
+        lines = [ln for ln in f.read().splitlines() if not ln.startswith("#")]  # two for each photo, the second blank when it has no points
     for i in range(0, len(lines) - 1, 2):
         h = lines[i].split()
         iid, name = int(h[0]), " ".join(h[9:])
@@ -1014,7 +1039,7 @@ def clean_mesh(co, tris, frame, floor_mm=1.0, aim=None, aim_share=0.6):
     ids, counts = np.unique(comp, return_counts=True)
     order = np.argsort(-counts)
     big = counts[order[0]]
-    keep_ids = ids[order[counts[order] >= max(200, 0.3 * big)]]
+    keep_ids = ids[order[counts[order] >= max(min(200, big), 0.3 * big)]]
     if scaled:  # among big pieces, the one standing nearest the middle of the sheet wins
         def dist(i):
             v = co[np.unique(tris[comp == i])]
@@ -1068,13 +1093,15 @@ def lan_addresses():
     return out
 
 
-_GUESSES = []  # times of wrong codes in the last 10 minutes
+_GUESSES = {}  # wrong codes in the last 10 minutes, and when each was last tried
 _GUESSES_LOCK = threading.Lock()
+GUESSES_MAX = 30
 
 
 def make_phone_handler(scans, app_version):
     class PhoneHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 60  # a phone that walks out of the Wi-Fi mid-photo: without this it counts as sending for good, and an update never goes in
 
         def log_message(self, *a):
             pass
@@ -1088,30 +1115,63 @@ def make_phone_handler(scans, app_version):
             self.wfile.write(b)
 
         def _paired(self):
-            """The right code, and not too many wrong guesses lately (it's only 6 digits)."""
-            now = time.time()
+            """The right code, and not too many wrong guesses lately (it's only 6 digits).
+            The same wrong code again is no new guess: a phone still using the code
+            from before asks every few seconds, and would lock out the right one."""
+            now, said = time.time(), (self.headers.get("X-GnomeShell-Code") or "")[:20]
             with _GUESSES_LOCK:
-                _GUESSES[:] = [t for t in _GUESSES if now - t < 600]
-                if len(_GUESSES) >= 30:
+                for c in [c for c, t in _GUESSES.items() if now - t >= 600]:
+                    del _GUESSES[c]
+                if len(_GUESSES) >= GUESSES_MAX:
                     return False
-                ok = self.headers.get("X-GnomeShell-Code", "") == scans.settings["code"]
-                if not ok and self.headers.get("X-GnomeShell-Code"):
-                    _GUESSES.append(now)
+                ok = said == scans.settings["code"]
+                if not ok and said:
+                    _GUESSES[said] = now
                 return ok
 
+        def _refuse(self):
+            """Not paired: nothing it sends is read, so the connection ends here too."""
+            self.close_connection = True
+            with _GUESSES_LOCK:
+                full = len(_GUESSES) >= GUESSES_MAX
+            self._drain()
+            return self._send(403, {"error": "Too many wrong codes. Wait 10 minutes, or press New code in GnomeShell under Phone scans." if full else
+                                    "Wrong code. Type the code shown in GnomeShell under Phone scans."})
+
+        def _length(self):
+            try:
+                return max(0, int(self.headers.get("Content-Length") or 0))
+            except ValueError:
+                return 0
+
+        def _drain(self):
+            """Take in what's being sent and drop it, a little at a time: a phone still
+            sending when the connection closes never sees the answer."""
+            left = min(self._length(), MAX_PHOTO)
+            while left > 0:
+                got = self.rfile.read(min(left, 1 << 16))
+                if not got:
+                    return
+                left -= len(got)
+
         def _body(self, limit):
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > limit:
+                self.close_connection = True
                 raise ValueError("Too big.")
-            return self.rfile.read(n) if n else b""
+            b = self.rfile.read(n) if n else b""
+            if len(b) < n:
+                self.close_connection = True
+                raise ValueError("The connection dropped before it all arrived. Send it again.")
+            return b
 
         def do_GET(self):
             p = self.path.split("?")[0].rstrip("/")
             if p == "/phone/hello":
                 return self._send(200, {"app": "GnomeShell", "name": socket.gethostname(), "version": app_version,
-                                        "paired": self._paired()})
+                                        "paired": self._paired(), "locked": len(_GUESSES) >= GUESSES_MAX})
             if not self._paired():
-                return self._send(403, {"error": "Wrong code. Type the code shown in GnomeShell under Phone scans."})
+                return self._refuse()
             m = re.fullmatch(r"/phone/scans/([^/]+)", p)
             if m:
                 from urllib.parse import unquote
@@ -1132,14 +1192,13 @@ def make_phone_handler(scans, app_version):
             from urllib.parse import unquote
             p = self.path.split("?")[0].rstrip("/")
             if not self._paired():
-                self._body(MAX_PHOTO)
-                return self._send(403, {"error": "Wrong code. Type the code shown in GnomeShell under Phone scans."})
+                return self._refuse()
             with scans.lock:
                 held = scans.held
                 if not held:
                     scans.sending += 1
             if held:
-                self._body(MAX_PHOTO)
+                self._drain()
                 return self._send(503, {"error": "GnomeShell is restarting to update. Try again in a moment."})
             try:
                 if how == "POST" and p == "/phone/scans":
@@ -1162,6 +1221,8 @@ def make_phone_handler(scans, app_version):
                 return self._send(404, {"error": "not found"})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
+            except (TimeoutError, ConnectionError):  # the phone is gone: nobody to answer
+                self.close_connection = True
             except Exception as e:
                 traceback.print_exc()
                 return self._send(500, {"error": str(e)})
@@ -1197,6 +1258,19 @@ def _finder(stop):
                 pass
 
 
+class PhoneServer(ThreadingHTTPServer):
+    """Takes the port only when nothing else has it: on Windows, Python's own
+    server would share it with an older GnomeShell still running, and photos
+    would go to either."""
+    allow_reuse_address = not WIN
+    daemon_threads = True
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class PhoneLink:
     def __init__(self, scans, app_version):
         self.scans = scans
@@ -1204,8 +1278,7 @@ class PhoneLink:
         self.httpd = None
         self.error = None
         try:
-            self.httpd = ThreadingHTTPServer(("0.0.0.0", PHONE_PORT), make_phone_handler(scans, app_version))
-            self.httpd.daemon_threads = True
+            self.httpd = PhoneServer(("0.0.0.0", PHONE_PORT), make_phone_handler(scans, app_version))
         except OSError as e:
             self.error = f"Port {PHONE_PORT} is in use, so the phone app cannot send photos ({e})."
             print("  Phone scans:", self.error, flush=True)

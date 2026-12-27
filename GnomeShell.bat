@@ -6,7 +6,7 @@ set "HERE=%~dp0"
 set "BL="
 if exist "%HERE%blender_path.txt" set /p BL=<"%HERE%blender_path.txt"
 if defined BL set "BL=%BL:"=%"
-if not defined BL for /d %%D in ("%ProgramFiles%\Blender Foundation\Blender 5*") do set "BL=%%D\blender.exe"
+if not exist "%BL%" for /d %%D in ("%ProgramFiles%\Blender Foundation\Blender 5*") do set "BL=%%D\blender.exe"
 if not exist "%BL%" for /f "delims=" %%P in ('where blender 2^>nul') do set "BL=%%P"
 if not exist "%BL%" if exist "%ProgramFiles(x86)%\Steam\steamapps\common\Blender\blender.exe" set "BL=%ProgramFiles(x86)%\Steam\steamapps\common\Blender\blender.exe"
 if not exist "%BL%" (

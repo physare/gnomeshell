@@ -14,11 +14,11 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureFailure;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
@@ -76,6 +76,14 @@ public class CaptureActivity extends Activity implements SensorEventListener {
     private final float[] rot = new float[9];
     private float az0 = Float.NaN, curAz, curDown;
     private float spin = 1f;
+    private boolean gyro;             // without one, how still the phone is comes from the way it points
+    private float lastAz = Float.NaN, lastDown;
+    private long lastTurn;
+    private volatile boolean resumed; // the camera answers late: not after the screen has gone
+    private boolean asked;            // for the camera, once: a no would ask again for good
+    private boolean leaving;
+    private float shotAz, shotDown;
+    private int had;                  // photos from before this visit
     private long stillSince;
     private long lastShot;
     private volatile boolean shooting;
@@ -89,7 +97,9 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         scan = new File(getIntent().getStringExtra("scan"));
-        next = Store.photos(scan).length + 1;
+        had = Store.photos(scan).length;
+        next = lastNumber() + 1;
+        asked = b != null && b.getBoolean("asked");
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
@@ -97,7 +107,7 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         int w = getResources().getDisplayMetrics().widthPixels;
         root.addView(tv, new FrameLayout.LayoutParams(w, w * 4 / 3, Gravity.TOP));
         dial = new DialView(this);
-        dial.count = next - 1;
+        dial.count = had;
         root.addView(dial, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout bar = Ui.row(this);
@@ -140,7 +150,7 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         });
         tv.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) {
-                if (cam == null && camH != null) openCamera();
+                if (resumed && cam == null) openCamera();
             }
             public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) { }
             public boolean onSurfaceTextureDestroyed(SurfaceTexture s) { return true; }
@@ -150,9 +160,25 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         hint("Stand the object on the scan sheet", Ui.TEXT);
     }
 
+    private int lastNumber() {
+        int n = 0;
+        for (File f : Store.photos(scan)) {
+            try { n = Math.max(n, Integer.parseInt(f.getName().replaceAll("\\D", ""))); } catch (NumberFormatException ignored) { }
+        }
+        return n;
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putBoolean("asked", asked);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        shooting = false;
         camThread = new HandlerThread("camera");
         camThread.start();
         camH = new Handler(camThread.getLooper());
@@ -160,9 +186,11 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         if (rv == null) rv = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
         if (rv != null) sm.registerListener(this, rv, SensorManager.SENSOR_DELAY_GAME);
         Sensor gy = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        if (gy != null) sm.registerListener(this, gy, SensorManager.SENSOR_DELAY_GAME);
+        gyro = gy != null && sm.registerListener(this, gy, SensorManager.SENSOR_DELAY_GAME);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, ASK_CAMERA);
+            if (!asked) requestPermissions(new String[]{Manifest.permission.CAMERA}, ASK_CAMERA);
+            else noCamera();
+            asked = true;
         } else if (tv.isAvailable()) {
             openCamera();
         }  // otherwise the TextureView's listener opens it once its surface is ready
@@ -170,6 +198,7 @@ public class CaptureActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onPause() {
+        resumed = false;
         sm.unregisterListener(this);
         closeCamera();
         camThread.quitSafely();
@@ -180,11 +209,15 @@ public class CaptureActivity extends Activity implements SensorEventListener {
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         if (code == ASK_CAMERA) {
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
-                if (tv.isAvailable()) openCamera();
+                if (resumed && cam == null && tv.isAvailable()) openCamera();  // not back on screen yet: onResume opens it
             } else {
-                hint("GnomeShell Scan needs the camera to take the photos", Ui.BAD);
+                noCamera();
             }
         }
+    }
+
+    private void noCamera() {
+        hintFor("Allow the camera for GnomeShell Scan in the phone's settings", Ui.BAD, 24 * 3600 * 1000L);
     }
 
     // ------------------------------------------------------------ camera
@@ -209,6 +242,7 @@ public class CaptureActivity extends Activity implements SensorEventListener {
 
     private void openCamera() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return;
+        hintUntil = 0;  // allowed now, whatever was said before
         CameraManager mgr = (CameraManager) getSystemService(CAMERA_SERVICE);
         try {
             String id = null;
@@ -225,11 +259,21 @@ public class CaptureActivity extends Activity implements SensorEventListener {
                 public void onImageAvailable(ImageReader r) { saveImage(r); }
             }, camH);
             mgr.openCamera(id, new CameraDevice.StateCallback() {
-                public void onOpened(CameraDevice d) { cam = d; startPreview(); }
-                public void onDisconnected(CameraDevice d) { d.close(); cam = null; }
+                public void onOpened(CameraDevice d) {
+                    if (!resumed) { d.close(); return; }
+                    cam = d;
+                    startPreview();
+                }
+                public void onDisconnected(CameraDevice d) {
+                    d.close();
+                    cam = null;
+                    shooting = false;
+                    if (resumed) hint("Another app took the camera. Leave this screen and come back.", Ui.BAD);
+                }
                 public void onError(CameraDevice d, int e) {
                     d.close();
                     cam = null;
+                    shooting = false;
                     hint("The camera couldn't open (error " + e + ")", Ui.BAD);
                 }
             }, camH);
@@ -257,8 +301,8 @@ public class CaptureActivity extends Activity implements SensorEventListener {
                     hint("The camera couldn't start", Ui.BAD);
                 }
             }, camH);
-        } catch (CameraAccessException e) {
-            hint("The camera couldn't start: " + e.getMessage(), Ui.BAD);
+        } catch (Exception e) {  // the screen may have closed in between
+            if (resumed) hint("The camera couldn't start: " + e.getMessage(), Ui.BAD);
         }
     }
 
@@ -279,6 +323,8 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         if (Float.isNaN(az0)) az0 = curAz;   // the first photo is 0 degrees round
         dial.started = true;
         pendingRing = dial.ring;
+        shotAz = rel(curAz);
+        shotDown = curDown;
         pendingSeg = dial.ring >= 0 ? DialView.segmentOf(dial.ring, rel(curAz)) : -1;
         try {
             CaptureRequest.Builder r = cam.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
@@ -287,7 +333,10 @@ public class CaptureActivity extends Activity implements SensorEventListener {
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
             r.set(CaptureRequest.JPEG_ORIENTATION, 0);   // every photo the same way round, so they share one lens
             r.set(CaptureRequest.JPEG_QUALITY, (byte) 92);
-            session.capture(r.build(), null, camH);
+            session.capture(r.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override
+                public void onCaptureFailed(CameraCaptureSession s, CaptureRequest q, CaptureFailure f) { shooting = false; }
+            }, camH);
             dial.flash = true;
             dial.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             dial.invalidate();
@@ -297,10 +346,11 @@ public class CaptureActivity extends Activity implements SensorEventListener {
     }
 
     private void saveImage(ImageReader r) {
-        Image img = r.acquireNextImage();
+        Image img = null;
+        try { img = r.acquireNextImage(); } catch (IllegalStateException ignored) { }  // closed as it arrived
         if (img == null) { shooting = false; return; }
         final int ringAt = pendingRing, segAt = pendingSeg;
-        final float down = curDown, az = rel(curAz);
+        final float down = shotDown, az = shotAz;
         final File f = new File(scan, String.format(java.util.Locale.US, "IMG_%03d.jpg", next++));
         try {
             ByteBuffer buf = img.getPlanes()[0].getBuffer();
@@ -308,6 +358,9 @@ public class CaptureActivity extends Activity implements SensorEventListener {
             buf.get(b);
             try (FileOutputStream out = new FileOutputStream(f)) { out.write(b); }
         } catch (Exception e) {
+            f.delete();  // part of a photo is no photo
+            next--;
+            hintFor("That photo couldn't be saved. Is the phone's storage full?", Ui.BAD, 6000);
             shooting = false;
             return;
         } finally {
@@ -390,9 +443,7 @@ public class CaptureActivity extends Activity implements SensorEventListener {
     public void onSensorChanged(SensorEvent e) {
         if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
             float m = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
-            spin = 0.8f * spin + 0.2f * m;
-            if (spin > 0.12f) stillSince = 0;
-            else if (stillSince == 0) stillSince = System.currentTimeMillis();
+            turned(m);
             return;
         }
         SensorManager.getRotationMatrixFromVector(rot, e.values);
@@ -400,6 +451,16 @@ public class CaptureActivity extends Activity implements SensorEventListener {
         float fx = -rot[2], fy = -rot[5], fz = -rot[8];
         curDown = (float) Math.toDegrees(Math.asin(Math.max(-1f, Math.min(1f, -fz))));
         curAz = (float) Math.toDegrees(Math.atan2(fx, fy));
+        if (!gyro) {
+            long t = e.timestamp;
+            if (!Float.isNaN(lastAz) && t > lastTurn) {
+                double a = Math.toRadians(Math.IEEEremainder(curAz - lastAz, 360)) * Math.cos(Math.toRadians(curDown)), d = Math.toRadians(curDown - lastDown);
+                turned((float) (Math.sqrt(a * a + d * d) / ((t - lastTurn) / 1e9)));
+            }
+            lastAz = curAz;
+            lastDown = curDown;
+            lastTurn = t;
+        }
         int ring = curDown < 5 ? -1 : curDown < 35 ? 0 : curDown < 58 ? 1 : curDown < 88 ? 2 : -1;
         dial.ring = ring;
         dial.azimuth = rel(curAz);
@@ -416,6 +477,13 @@ public class CaptureActivity extends Activity implements SensorEventListener {
             shoot(false);
         }
         dial.invalidate();
+    }
+
+    /** How fast the phone is turning, in radians a second. */
+    private void turned(float speed) {
+        spin = 0.8f * spin + 0.2f * speed;
+        if (spin > 0.12f) stillSince = 0;
+        else if (stillSince == 0) stillSince = System.currentTimeMillis();
     }
 
     private String nextHint() {
@@ -471,14 +539,25 @@ public class CaptureActivity extends Activity implements SensorEventListener {
     }
 
     private void done(int n) {
+        if (leaving) return;  // Done and Back pressed together
+        leaving = true;
         if (n == 0) {
             Store.delete(scan);
             finish();
             return;
         }
+        if (n == had) {  // nothing new was taken: what was sent before still stands
+            Intent i = new Intent(this, ScanActivity.class);
+            i.putExtra("scan", scan.getAbsolutePath());
+            startActivity(i);
+            finish();
+            return;
+        }
         try {
             JSONObject cap = new JSONObject();
-            JSONArray a = new JSONArray();
+            JSONObject was = Store.load(scan).optJSONObject("capture");
+            JSONArray a = was == null ? null : was.optJSONArray("shots");  // from before "Take more photos"
+            if (a == null) a = new JSONArray();
             synchronized (shots) { for (JSONObject j : shots) a.put(j); }
             cap.put("shots", a);
             cap.put("coverage", dial.filled() + "/" + dial.total());
