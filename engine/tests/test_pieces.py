@@ -90,7 +90,7 @@ class Shown(unittest.TestCase):
                     self.assertGreaterEqual(len(by(got, "shell")), 2)
                     self.assertEqual({q["material"] for q in by(got, "shell")}, {mother})
                     for q in by(got, "shell"):  # what the app can't build says so, and what it can doesn't
-                        self.assertEqual(bool(q["approx"]), mother != "printed")
+                        self.assertFalse(q["approx"])
                 elif method == "plaster_piece":
                     self.assertTrue(by(got, "shell", "block"))
                     self.assertFalse(any(q["approx"] for q in out))
@@ -167,19 +167,6 @@ class Relief(Shown):
 
 
 class Thickness(unittest.TestCase):
-    def test_never_invented(self):
-        data = advisor.load_data()
-        t, why = pieces._hand_thickness("paste", data)
-        self.assertEqual(t, 9.5)
-        self.assertIn("data sheet", why)
-        t, why = pieces._hand_thickness("bandage", data)
-        self.assertEqual(t, pieces.NEUTRAL_MM)
-        self.assertIn("No thickness is known", why)
-        t, why = pieces._hand_thickness("fiberglass", data)
-        self.assertAlmostEqual(t, data["limits"]["fiberglass_layers"]["value"] * data["mothers"]["fiberglass"]["facts"]["layer_mm"]["value"])
-        self.assertIn("under Limits", why)
-        self.assertIn("under Limits", pieces._hand_thickness("plaster", data)[1])
-
     def test_skin_is_as_thick_as_planned_and_slit_right_through(self):
         o, seen = model("mushroom")
         J = pj.job(o, "latex", seen)

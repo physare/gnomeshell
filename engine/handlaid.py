@@ -27,6 +27,7 @@ the thickness where a maker gives one (thickness below)."""
 import math
 
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
+import bmesh
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -271,7 +272,7 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
             got = dict(got, mm=more["mm"], at=more["at"])
         turned = math.degrees(math.acos(min(1.0, max(-1.0, float(d @ given)))))
         if turned > 1.0 and got["mm"] <= pull.tol:
-            P["notes"].append(f"Piece {k + 1} comes off {turned:.0f}° from its arrow on the Cuts tab, the nearest way where nothing catches.")
+            P["notes"].append(f"Piece {k + 1} comes off {turned:.0f}° from its arrow on the Cuts tab, a way where nothing catches.")
         pieces.append({"pull": d, "order": order[k], "catch": None})
         if got["mm"] > pull.tol:
             pieces[-1]["catch"] = {"mm": round(got["mm"], 2), "cm2": round(got["cm2"], 1), "at": got["at"]}
@@ -334,7 +335,7 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
         ks, both = pl._keys_on(fake, room, mask, tree, cells, b, a, n, d1, d2, order[a] == order[b], L["hand_key_mm"], P["keys"])
         if not both:
             loose.append((a, b))
-        ks = [dict(q, male=b, female=a) for q in ks]
+        ks = [dict(q, male=b, female=a) if q["kind"] == "cone" else dict(q, male=b, female=a, long=_way_out(M, q, n)) for q in ks]
         P["keys"] += ks
         marks = _marks_on(P, M, mask, ks, tree, n)
         P["bolts"] += [{"at": q, "n": [float(x) for x in n], "male": b, "female": a} for q in marks]
@@ -356,6 +357,19 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
             pieces[k]["order"] = i
     P.update(pieces=pieces, lay=lay, off=off, second=next((i for i, k in enumerate(lay) if second[k]), None), fill_mm=round(fill, 1))
     return P
+
+
+def _way_out(M, q, n):
+    """How long a ridge has to be to leave the flange over its whole width: the flange's edge is round, so one side of it gets there later."""
+    at, u = np.array(q["at"]), np.array(q["along"])
+    w, F, o = np.cross(n, u), np.array(M.F.to_3x3()), np.array(M.F.translation)
+    far = 0.0
+    for y in np.linspace(-q["r"], q["r"], 5):
+        go = np.arange(0.0, q["long"] + 2 * M.reach, M.cell / 2)
+        pts = (at + w * y + u * go[:, None] - o) @ F
+        out = [M.at(M.skin, x, z, 1e9) > M.reach for x, z, _ in pts]
+        far = max(far, float(go[out.index(True)]) if True in out else q["long"])
+    return far + 6.0
 
 
 def _with(co, tris, objs):
@@ -461,7 +475,7 @@ def _shell(outer, P, say):
     return out
 
 
-def _shims(outer, P, plates, say):
+def _shims(outer, P, plates, edge, say):
     """The printed shims, in the scan's own coordinates: [(solid, its shim in the plan)]."""
     T, gap, reach, z0, g = P["shim"], P["gap"], P["reach"], P["z0"], P["L"]["box_gap_mm"]
     lo, hi = P["lo"] - (20, 20, 20), P["hi"] + 20
@@ -525,6 +539,8 @@ def _shims(outer, P, plates, say):
             for r in P["keys"]:
                 if (r["male"], r["female"]) == (face["later"], face["earlier"]) and _on(r, face) and on(r["at"]):
                     s = pl.key_solid(r, sink=min(1.5, T / 2))
+                    if r["kind"] == "ridge":
+                        ms._fast_bool(s, edge, "INTERSECT")
                     pl._bool(o, s, "UNION")
                     ms._remove(s)
             for r in P["bolts"]:
@@ -535,6 +551,22 @@ def _shims(outer, P, plates, say):
             out.append((o, q))
         ms._remove(plate)
     return out
+
+
+def _sound(obj):
+    """One clean closed solid for a slicer. Where two cuts meet in a point, a hair of an edge can be left that four faces share: it is closed up."""
+    ins._tidy(obj)
+    for near in (0.02, 0.06):
+        if not ms._welded_open_edges(obj.data):
+            return
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=near)
+        bmesh.ops.dissolve_degenerate(bm, edges=bm.edges[:], dist=1e-3)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        if all(e.is_manifold for e in bm.edges):
+            bm.to_mesh(obj.data)
+        bm.free()
 
 
 def _on(r, face):
@@ -557,31 +589,33 @@ def build(outer, P, plates=(), progress=None):
     edge = None
     if any(q["kind"] == "ridge" for q in P["keys"]):
         edge = _edge(outer, P, 0.1)  # a hair short of the flange, so no two faces lie in one another
-    keys = bolts = 0
+    held = []
     for q in P["keys"]:
         at, n = np.array(q["at"]), np.array(q["n"])
         a, b = pl._holds(mine[q["female"]], at - n * min(1.0, t / 3)), pl._holds(mine[q["male"]], at + n * min(1.0, t / 3))
-        if a is None or b is None:
-            continue
-        s = pl.key_solid(q)
+        if a is not None and b is not None:
+            held.append((q, a, b))
+    for q, a, _ in held:  # first what stands out behind the keys, all of it, or it would fill the next key's hollow again
         over = _boss(q, t)
-        if over is not None:
-            room = pl._cells(P["specs"][q["female"]])
-            room = pl._join([ms._region(pl._hs(c + [(np.array((0, 0, P["z0"])), np.array((0, 0, 1.0)))]), lo, hi, "ms_look_room") for c in room], "ms_look_room")
-            ms._fast_bool(over, room, "INTERSECT")
-            ms._remove(room)
-            if edge is not None and q["kind"] == "ridge":
-                ms._fast_bool(over, edge, "INTERSECT")
-            ms._fast_bool(over, outer, "DIFFERENCE")
-            for o in pl._bits(over, 1.0):
-                pl._bool(a, o, "UNION")
-                ms._remove(o)
+        if over is None:
+            continue
+        room = pl._join([ms._region(pl._hs(c + [(np.array((0, 0, P["z0"])), np.array((0, 0, 1.0)))]), lo, hi, "ms_look_room") for c in P["cells"][q["female"]]], "ms_look_room")
+        ms._fast_bool(over, room, "INTERSECT")
+        ms._remove(room)
+        if edge is not None and q["kind"] == "ridge":
+            ms._fast_bool(over, edge, "INTERSECT")
+        ms._fast_bool(over, outer, "DIFFERENCE")
+        for o in pl._bits(over, 1.0):
+            pl._bool(a, o, "UNION")
+            ms._remove(o)
+    for q, a, b in held:
+        s = pl.key_solid(q)
         pl._bool(a, s, "DIFFERENCE")
         if edge is not None and q["kind"] == "ridge":  # the hollow is open to the outside, the ridge ends with the flange
             ms._fast_bool(s, edge, "INTERSECT")
         pl._bool(b, s, "UNION")
         ms._remove(s)
-        keys += 1
+    keys, bolts = len(held), 0
     for q in P["bolts"]:  # drilled at the points, once both sides are laid
         at, n = np.array(q["at"]), np.array(q["n"])
         a, b = pl._holds(mine[q["female"]], at - n * min(1.0, t / 3)), pl._holds(mine[q["male"]], at + n * min(1.0, t / 3))
@@ -593,10 +627,10 @@ def build(outer, P, plates=(), progress=None):
             pl._bool(o, s, "DIFFERENCE")
             ms._remove(s)
         bolts += 1
+    say("Shaping the shims")
+    made = _shims(outer, P, list(plates), edge, say)
     if edge is not None:
         ms._remove(edge)
-    say("Shaping the shims")
-    made = _shims(outer, P, list(plates), say)
     # --- what it all comes to
     shells, label, more = [], {}, len(P["specs"])
     for k in range(len(P["specs"])):
@@ -612,7 +646,7 @@ def build(outer, P, plates=(), progress=None):
         R = P["faces"][q["face"]]["M"].F.to_3x3()
         shims.append(pl._part(o, f"SHIM_{i}", f"Shim {i}", "shim", n, 0, n, later=q["later"], earlier=q["earlier"], way=[[float(x) for x in R @ Vector(w)] for w in q["part"].way]))
     for q in shims + shells:
-        ins._tidy(q["obj"])
+        _sound(q["obj"])
         q["obj"].name = q["obj"].data.name = q["name"]
     rep["open_parts"] = [q["label"] for q in shims + shells if ms.mend_closed(q["obj"])]
     say("Checking the pieces against each other")
