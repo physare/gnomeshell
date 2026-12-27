@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 37, 1),
+    "version": (0, 38, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -203,28 +203,145 @@ def _overhang_score(cen, nrm, area, n, d, tol):
     return float(np.sum(area[bad]))
 
 
-def _trapped_score(bvh, cen, nrm, area, n, d, tol, eps):
-    """Extra check: surfaces that face the right way but are blocked by
-    another part of the sculpture further along the pull (deep ears, curls)."""
-    total = 0.0
-    side = cen @ n - d
-    dots = nrm @ n
-    for i in range(len(cen)):
-        pull = n if side[i] > 0 else -n
-        facing = dots[i] if side[i] > 0 else -dots[i]
-        if facing < 0.1:
-            continue  # overhangs are already counted; grazing walls give false hits
-        o = Vector(cen[i]) + Vector(pull) * eps + Vector(nrm[i]) * eps
-        hit = bvh.ray_cast(o, Vector(pull))
-        if hit[0] is not None:
-            # only blocked if the hit is on the same side of the cut
-            if (np.dot(np.array(hit[0]), n) - d) * side[i] > 0:
-                total += area[i]
-    return total
+# Surface that faces the right way can still be held: another part of the model
+# is in front of it along the pull (a base under a hat, a chest behind an arm).
+# A height map of the model as seen along the pull tells, much faster than a
+# ray for every triangle. web/hidden.js and bestPull in web/tree.js do the same
+# as Hidden and Catching, step for step, so the advisor, the marks on the model
+# and the Cuts tab give one number for one set of pieces. Change both.
+FINE, QUICK = 500_000, 100_000  # points spread over the model: for a number that is shown, and to compare hundreds of pulls
+SPOTS = 8000     # triangles asked about when hundreds of pulls are compared
+PER_CELL = 3.0   # points for each cell of the map
+AHEAD = 2.0      # cells: nearer than this in front of a surface is the roughness of a scan, not another part
 
 
-def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True):
+class Hidden:
+    """Which triangles have the model in front of them, for any pull."""
+
+    def __init__(self, co, tris, points=FINE):
+        a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
+        upto = np.cumsum(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1))
+        total = float(upto[-1])
+        j = np.arange(points) + 0.5
+        k = np.minimum(np.searchsorted(upto, j * (total / points)), len(tris) - 1)
+        r, s = (j * 0.7548776662466927) % 1.0, (j * 0.5698402909980532) % 1.0  # evenly over each triangle
+        over = r + s > 1
+        r[over], s[over] = 1 - r[over], 1 - s[over]
+        lo, hi = co.min(0), co.max(0)
+        half = math.sqrt(float((hi - lo) @ (hi - lo))) / 2
+        self.mid = (lo + hi) / 2
+        self.points = (a[k] + (b[k] - a[k]) * r[:, None] + (c[k] - a[k]) * s[:, None] - self.mid).astype(np.float32)
+        self.cell = max(math.sqrt(PER_CELL * total / points), half / 1000)
+        self.n = 2 * (int(half / self.cell) + 4)
+
+    def __call__(self, d, cen, nrm):
+        g, n = self.cell, self.n
+        u = np.array([-d[1], d[0], 0.0]) if abs(d[2]) < 0.9 else np.array([0.0, -d[2], d[1]])
+        u /= math.sqrt(float(u @ u))
+        v = np.cross(d, u)
+        q = self.points @ np.array([u / g, v / g, d], np.float32).T
+        top = np.full(n * n, -np.inf, np.float32)
+        np.maximum.at(top, (q[:, 0] + n / 2).astype(np.int32) + n * (q[:, 1] + n / 2).astype(np.int32), q[:, 2])
+        c = cen - self.mid
+        # looked up one cell off the surface, so a wall is not in its own way
+        x = (c @ u) / g + nrm @ u + n / 2 - 0.5
+        y = (c @ v) / g + nrm @ v + n / 2 - 0.5
+        i = x.astype(np.int32) + n * y.astype(np.int32)
+        # all four cells round the spot: what only touches one of them is beside it, not in front
+        return np.minimum(np.minimum(top[i], top[i + 1]), np.minimum(top[i + n], top[i + n + 1])) > c @ d + AHEAD * g
+
+
+class Catching:
+    """What of the model catches for a pull: surface that faces against it, and
+    surface with another part of the model in front of it."""
+
+    def __init__(self, co, tris, draft_deg=2.0):
+        self.cen, self.nrm, self.area = _tri_data(co, tris)
+        self.tol = math.sin(math.radians(draft_deg))
+        self.total = float(self.area.sum())
+        self._mesh, self._maps, self._seen, self._search = (co, tris), {}, {}, None
+        self.spots = np.minimum(np.searchsorted(np.cumsum(self.area), (np.arange(SPOTS) + 0.5) * (self.total / SPOTS)), len(self.area) - 1)
+        self.spot = self.total / SPOTS  # the surface each of them stands for
+
+    def _map(self, points):
+        if points not in self._maps:
+            self._maps[points] = Hidden(*self._mesh, points)
+        return self._maps[points]
+
+    def mask(self, d):
+        """Every triangle that catches when pulled along d."""
+        d = np.asarray(d, float)
+        d = d / math.sqrt(float(d @ d))
+        key = ("all", *np.round(d, 6))
+        if key not in self._seen:
+            self._seen[key] = (self.nrm @ d < -self.tol) | self._map(FINE)(d, self.cen, self.nrm)
+        return self._seen[key]
+
+    def held(self, d):
+        """Which of the spots face the right way and still have something in front of them (the quick map)."""
+        d = np.asarray(d, float)
+        d = d / math.sqrt(float(d @ d))
+        key = tuple(np.round(d, 6))
+        if key not in self._seen:
+            nrm = self.nrm[self.spots]
+            self._seen[key] = (nrm @ d >= -self.tol) & self._map(QUICK)(d, self.cen[self.spots], nrm)
+        return self._seen[key]
+
+    def over(self, faces, d):
+        """How much of the faces (a mask) catches, mm\u00b2."""
+        return float(self.area[faces & self.mask(d)].sum())
+
+    def best_pull(self, faces, natural, seams=()):
+        """The way a piece comes off with the least that catches, as the Cuts
+        tab picks it (bestPull in web/tree.js). faces: a mask. natural: away
+        from its neighbors. seams: unit vectors into each neighbor."""
+        if self._search is None:
+            self._search = _PullSearch(self.nrm, self.area, self.tol, catching=self)
+        P, spots = self._search, faces[self.spots]
+        w = np.bincount(P.bins[faces], weights=self.area[faces], minlength=P.nb)
+        tot = float(w.sum())
+        over = w @ P.M + P.held(spots)
+        g = np.array(natural, float)
+        g[2] = max(0.0, g[2])
+        size = math.sqrt(float(g @ g))
+        g = g / size if size > 1e-9 else None
+        lean = (lambda D: 0.03 * tot * (1 - D @ g)) if g is not None else (lambda D: 0.0 * D[..., 0])
+        clear = lambda D: np.all([D @ np.asarray(s, float) <= 0.05 for s in seams], axis=0) if len(seams) else np.ones(D.shape[:-1], bool)  # noqa: E731
+        score = over + lean(P.dirs)
+        k = int(np.argmin(score))
+        free = clear(P.dirs)
+        kept = False
+        if free.any():
+            f = int(np.argmin(np.where(free, score, np.inf)))
+            if over[f] - over[k] <= 0.02 * tot:  # rather one that leaves the neighbors alone, unless that costs
+                k, kept = f, True
+        # straight away from its neighbors, and a fine search round the winner
+        nrm, area = self.nrm[faces], self.area[faces]
+        cost = lambda d: float(area[nrm @ d < -self.tol].sum()) + self.spot * int((self.held(d) & spots).sum()) + float(lean(d))  # noqa: E731
+        d0 = P.dirs[k]
+        best = (cost(d0), d0)
+        if g is not None and (not kept or clear(g)):
+            c = cost(g)
+            if c < best[0]:
+                best = (c, g)
+        az0, el0 = math.atan2(d0[1], d0[0]), math.asin(min(1.0, d0[2]))
+        for i in range(-2, 3):
+            for j in range(-2, 3):
+                if not i and not j:
+                    continue
+                el, az = max(0.0, el0 + math.radians(3 * j)), az0 + math.radians(3 * i)
+                d = np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])
+                if kept and not clear(d):
+                    continue
+                c = cost(d)
+                if c < best[0]:
+                    best = (c, d)
+        return best[1]
+
+
+def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True, catching=None):
     """Find the flat cut with the least overhang and place it as CUT_auto.
+    catching: this model's Catching, when there is one already.
     Returns dict(point, normal, overhang_pct, object)."""
     max_tilt = DEFAULTS["max_tilt_deg"] if max_tilt_deg is None else max_tilt_deg
     co, tris = _world_tris(latex_obj)
@@ -239,6 +356,8 @@ def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True):
         s_cen, s_nrm, s_area = cen, nrm, area
     tol = math.sin(math.radians(2.0))
 
+    C = catching or Catching(co, tris)
+    p_cen = cen[C.spots]
     cands = []
     tilts = [0.0]
     t = 10.0
@@ -249,27 +368,27 @@ def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True):
         for az in range(0, 180, 5):
             a, p = math.radians(az), math.radians(tilt)
             n = np.array([math.cos(a) * math.cos(p), math.sin(a) * math.cos(p), math.sin(p)])
-            proj = s_cen @ n
+            proj, dots = s_cen @ n, s_nrm @ n
+            # what catches on the + side pulled along +n, and on the - side along -n, as in _overhang_score
+            wrong = [np.nonzero(dots < -tol)[0], np.nonzero(dots > tol)[0]]
+            up, down = [(proj[k], s_area[k]) for k in wrong]
+            at = p_cen @ n
+            hid_up, hid_down = at[C.held(n)], at[C.held(-n)]
             for d in np.percentile(proj, np.linspace(30, 70, 9)):
-                s = _overhang_score(s_cen, s_nrm, s_area, n, d, tol)
+                s = float(up[1][up[0] > d].sum() + down[1][down[0] <= d].sum()) + C.spot * int((hid_up > d).sum() + (hid_down <= d).sum())
                 # small nudges toward level cuts through the middle
                 s_adj = s + total_area * (abs(tilt) * 2e-5)
                 cands.append((s_adj, s, n, float(d)))
     cands.sort(key=lambda c: c[0])
 
-    # re-rank the best few with a ray test for trapped pockets
-    bvh = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
-    k = min(len(s_cen), 4000)
-    ridx = rng.choice(len(s_cen), k, replace=False)
-    r_cen, r_nrm = s_cen[ridx], s_nrm[ridx]
-    r_area = s_area[ridx] * (total_area / s_area[ridx].sum())
-    eps = float(np.ptp(co, axis=0).max()) * 1e-3
+    # the best few again, on every triangle
     best = None
     for s_adj, s, n, d in cands[:12]:
-        trapped = _trapped_score(bvh, r_cen, r_nrm, r_area, n, d, tol, eps)
-        score = s_adj + trapped
+        side = cen @ n - d > 0
+        raw = C.over(side, n) + C.over(~side, -n)
+        score = s_adj - s + raw
         if best is None or score < best[0]:
-            best = (score, s + trapped, n, d)
+            best = (score, raw, n, d)
     _, raw, n, d = best
 
     nv = Vector(n)
@@ -303,7 +422,7 @@ class _PullSearch:
     """Best pull direction for a set of latex faces, fast: face normals are
     binned on a 4-degree grid and tested against a few hundred directions."""
 
-    def __init__(self, nrm, area, tol, extra_dirs=()):
+    def __init__(self, nrm, area, tol, extra_dirs=(), catching=None):
         th = np.arccos(np.clip(nrm[:, 2], -1, 1))
         ph = np.arctan2(nrm[:, 1], nrm[:, 0])
         nt, npf = 45, 90
@@ -325,16 +444,23 @@ class _PullSearch:
         ring = np.array([[math.cos(x), math.sin(x), 0.0] for x in np.radians(np.arange(0, 360, 5))])
         extra = [np.asarray(e, float) / np.linalg.norm(e) for e in extra_dirs if np.linalg.norm(e) > 1e-9]
         self.dirs = np.vstack([d, ring] + ([np.array(extra)] if extra else []))
-        self.M = (bdirs @ self.dirs.T < -tol).astype(np.float32)
+        # a hair more than tol: the bins of upright walls lie right on it, and rounding must not decide
+        self.M = (bdirs @ self.dirs.T < -tol - 1e-6).astype(np.float32)
         self.area = area
+        # and what is hidden for each of them, at the catching's own spots
+        self.H = None if catching is None else np.array([catching.held(d) for d in self.dirs], np.float32).T * catching.spot
 
-    def best(self, mask, natural=None, seams=()):
-        """mask: faces in the piece. natural: preferred direction (ties go to
+    def held(self, spots):
+        """The hidden surface for each direction, of the spots in a piece (a mask)."""
+        return spots.astype(np.float32) @ self.H
+
+    def best(self, mask, natural=None, seams=(), held=0.0):
+        """mask: faces in the piece. held: its hidden surface for each direction. natural: preferred direction (ties go to
         it). seams: unit vectors pointing from this piece into a neighbour;
         the pull may not drive into them. Returns (overhang area, direction)."""
         w = np.bincount(self.bins[mask], weights=self.area[mask], minlength=self.nb).astype(np.float32)
         tot = float(w.sum())
-        over = w @ self.M
+        over = w @ self.M + held
         score = over.astype(float)
         if natural is not None:
             g = np.array(natural, float)
@@ -350,7 +476,7 @@ class _PullSearch:
 
 
 def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, frame=None,
-                      target_pct=1.0, sample=60000, gain=0.15):
+                      target_pct=1.0, sample=60000, gain=0.15, catching=None):
     """Keep splitting the piece with the most overhang.
 
     pieces: list of {"id": str, "hs": [(point, normal), ...]} as they stand now,
@@ -366,26 +492,23 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
     if len(cen) > sample:
         idx = np.random.default_rng(0).choice(len(cen), sample, replace=False)
         cen, nrm, area = cen[idx], nrm[idx], area[idx] * (total / area[idx].sum())
+    C = catching or Catching(co, tris, draft_deg)
+    spots = C.cen[C.spots]
     tol = math.sin(math.radians(draft_deg))
     ex = np.array(frame[0], float) if frame else np.array([1.0, 0, 0])
     ey = np.array(frame[1], float) if frame else np.array([0, 1.0, 0])
-    search = _PullSearch(nrm, area, tol, extra_dirs=[ex, -ex, ey, -ey, ex + ey, ex - ey, -ex + ey, -ex - ey])
+    search = _PullSearch(nrm, area, tol, extra_dirs=[ex, -ex, ey, -ey, ex + ey, ex - ey, -ex + ey, -ex - ey], catching=C)
 
     leaves = []
     for pc in pieces:
         # a piece is one convex block ("hs") or several joined blocks ("cells")
         cells = pc.get("cells") or [pc["hs"]]
         cells = [[(np.array(a, float), np.array(b, float) / np.linalg.norm(b)) for a, b in c] for c in cells]
-        m = np.zeros(len(cen), bool)
-        for c in cells:
-            mc = np.ones(len(cen), bool)
-            for a, b in c:
-                mc &= (cen - a) @ b >= 0
-            m |= mc
+        m, ms_ = (np.any([np.all([(q - a) @ b >= 0 for a, b in c], axis=0) for c in cells], axis=0) for q in (cen, spots))
         hs = [h for c in cells for h in c]
         nat = sum((b for _, b in hs), np.zeros(3)) / len(cells)
-        over, d = search.best(m, nat)
-        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "nat": nat, "over": over, "pull": d, "stuck": False})
+        over, d = search.best(m, nat, held=search.held(ms_))
+        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "spots": ms_, "nat": nat, "over": over, "pull": d, "stuck": False})
     before = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
 
     # upright cuts every 15 degrees plus the box's own axes, and level cuts
@@ -403,21 +526,23 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         if not live or 100 * sum(l["over"] for l in leaves) / total < target_pct:
             break
         L = max(live, key=lambda l: l["over"])
-        m = L["mask"]
-        la = float(area[m].sum())
+        m, ms_ = L["mask"], L["spots"]
+        la, held = float(area[m].sum()), search.held(ms_)
         best = None
         for n in normals:
             proj = cen[m] @ n
             if len(proj) < 50:
                 break
+            at = spots @ n
             for dval in np.percentile(proj, np.linspace(12.5, 87.5, 7)):
                 side = (cen @ n - dval) >= 0
                 mp, mn = m & side, m & ~side
                 ap, an = float(area[mp].sum()), float(area[mn].sum())
                 if min(ap, an) < 0.06 * la:
                     continue
-                op, dp = search.best(mp, L["nat"] + n, seams=[-n])
-                on, dn = search.best(mn, L["nat"] - n, seams=[n])
+                hp = search.held(ms_ & (at >= dval))
+                op, dp = search.best(mp, L["nat"] + n, seams=[-n], held=hp)
+                on, dn = search.best(mn, L["nat"] - n, seams=[n], held=held - hp)
                 sc = op + on
                 # prefer cuts square to the box, and not stacking layers inside a piece
                 if not (abs(n @ normals[0]) > 0.999 or abs(n @ normals[1]) > 0.999 or n[2] > 0.999):
@@ -432,10 +557,11 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         sc, n, dval, mp, mn, op, on, dp, dn = best
         c = cen[m].mean(0)
         point = c - n * (c @ n - dval)
+        right = spots @ n >= dval
         cuts.append({"id": cid, "parent": L["id"], "point": point.tolist(), "normal": n.tolist()})
         leaves.remove(L)
-        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "nat": L["nat"] + n, "over": op, "pull": dp, "stuck": False})
-        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "nat": L["nat"] - n, "over": on, "pull": dn, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "spots": ms_ & right, "nat": L["nat"] + n, "over": op, "pull": dp, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "spots": ms_ & ~right, "nat": L["nat"] - n, "over": on, "pull": dn, "stuck": False})
         cid += 1
     after = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
     return {"cuts": cuts, "before_pct": round(100 * before / total, 2), "after_pct": round(100 * after / total, 2),

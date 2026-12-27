@@ -100,10 +100,11 @@ def quick(latex, L):
     """What decides between the three kinds, from the tools the advisor uses,
     without the slow ones (closed gaps come from the advisor, if it ran)."""
     co, tris = ms._world_tris(latex)
-    cen, nrm, area = ms._tri_data(co, tris)
+    C = ms.Catching(co, tris)
+    cen, nrm, area = C.cen, C.nrm, C.area
     z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
     base = (nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2)
-    lift = 100 * ms._overhang_score(cen[~base], nrm[~base], area[~base], np.array([0.0, 0.0, 1.0]), -1e9, math.sin(math.radians(2.0))) / float(area.sum())
+    lift = 100 * C.over(~base, (0.0, 0.0, 1.0)) / C.total
     m = {"lift_pct": lift, "stretch": 1.0 if lift < 1.0 else float(seam.suggest(latex)["ratio"]), "gaps_cm2": None}
     b = measure._flat_back(co, cen, nrm, area, L["relief_flat"])
     if b is not None:
@@ -255,7 +256,7 @@ def _yaw(co):
     return best if area[best] < 0.97 * area[0] else 0
 
 
-def _parting(latex, spec):
+def _parting(latex, spec, catching=None):
     """The parting plane for halves: the person's own cut, or the upright one
     with the least overhang. Returns (point, normal)."""
     p = spec.get("parting")
@@ -272,7 +273,7 @@ def _parting(latex, spec):
     if had is not None:
         had.name = "KEPT_auto"
     try:
-        r = ms.suggest_cut(latex, max_tilt_deg=0.0, verbose=False)
+        r = ms.suggest_cut(latex, max_tilt_deg=0.0, verbose=False, catching=catching)
         return Vector(r["point"]), Vector(r["normal"])
     finally:
         ms._remove("CUT_auto")

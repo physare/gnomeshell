@@ -3,6 +3,7 @@
 // Each piece is the box cut down to the kept side of its planes, so it is a
 // convex block; we keep it as a list of polygon faces.
 import * as THREE from "three";
+import { catchingOf } from "./hidden.js";
 
 const V3 = THREE.Vector3;
 export const rad = (d) => d * Math.PI / 180;
@@ -475,7 +476,9 @@ export function removalOrder(T, adj, pulls) {
 
 // ------------------------------------------------------------ pull search
 // Face normals binned on a 4 degree grid; a few hundred candidate pulls on the
-// upper half of the sphere. Then a fine search right around the winner.
+// upper half of the sphere. Then a fine search right around the winner. What is
+// hidden behind another part counts too. best_pull in engine/mold_shell.py picks
+// the same way: change both.
 const NT = 45, NP = 90;
 export function binFaces(tri) {
   const bins = new Uint16Array(tri.n);
@@ -503,11 +506,11 @@ function searchTables(tol) {
     bd[b * 3] = Math.sin(th) * Math.cos(ph); bd[b * 3 + 1] = Math.sin(th) * Math.sin(ph); bd[b * 3 + 2] = Math.cos(th);
   }
   const M = new Uint8Array(dirs.length * B); // [k][b]
-  dirs.forEach((d, k) => { for (let b = 0; b < B; b++) M[k * B + b] = bd[b * 3] * d.x + bd[b * 3 + 1] * d.y + bd[b * 3 + 2] * d.z < -tol ? 1 : 0; });
+  dirs.forEach((d, k) => { for (let b = 0; b < B; b++) M[k * B + b] = bd[b * 3] * d.x + bd[b * 3 + 1] * d.y + bd[b * 3 + 2] * d.z < -tol - 1e-6 ? 1 : 0; }); // a hair more than tol: the bins of upright walls lie right on it, and rounding must not decide
   SEARCH = { tol, dirs, M, B };
   return SEARCH;
 }
-export function overhangExact(tri, faces, d, tol) {
+function overhangExact(tri, faces, d, tol) {
   let bad = 0;
   for (const f of faces) if (tri.nor[f * 3] * d.x + tri.nor[f * 3 + 1] * d.y + tri.nor[f * 3 + 2] * d.z < -tol) bad += tri.area[f];
   return bad;
@@ -520,32 +523,92 @@ export function bestPull(tri, bins, faces, natural, seams, tol) {
   const w = new Float64Array(B); let tot = 0;
   for (const f of faces) { w[bins[f]] += tri.area[f]; tot += tri.area[f]; }
   const nz = []; for (let b = 0; b < B; b++) if (w[b] > 0) nz.push(b);
+  const C = catchingOf(tri, tol), spots = C.spotsIn(faces);
+  const hid = (d) => { let k = 0; const m = C.held(d); for (const i of spots) k += m[i]; return k * C.spot; };
+  const exact = (d) => overhangExact(tri, faces, d, tol) + hid(d);
   const g = natural.clone(); g.z = Math.max(0, g.z);
   const hasG = g.length() > 1e-9; if (hasG) g.normalize();
-  let best = [Infinity, null, 0], bestFree = [Infinity, null, 0];
+  const faced = new Float64Array(dirs.length), least = new Float64Array(dirs.length);
   for (let k = 0; k < dirs.length; k++) {
     let over = 0; const row = k * B;
     for (const b of nz) if (M[row + b]) over += w[b];
-    const d = dirs[k];
-    const score = over + (hasG ? 0.03 * tot * (1 - d.dot(g)) : 0);
+    faced[k] = over; least[k] = over + (hasG ? 0.03 * tot * (1 - dirs[k].dot(g)) : 0);
+  }
+  // what is hidden only adds to that, so directions that already lose without it are never looked at
+  let best = [Infinity, null, 0], bestFree = [Infinity, null, 0];
+  for (const k of Array.from(least.keys()).sort((a, b) => least[a] - least[b] || a - b)) {
+    if (least[k] > best[0] && least[k] > bestFree[0]) break;
+    const d = dirs[k], free = !seams.some((s) => d.dot(s) > 0.05);
+    if (least[k] > best[0] && !free) continue;
+    const more = hid(d), score = least[k] + more, over = faced[k] + more;
     if (score < best[0]) best = [score, d, over];
-    if (score < bestFree[0] && !seams.some((s) => d.dot(s) > 0.05)) bestFree = [score, d, over];
+    if (free && score < bestFree[0]) bestFree = [score, d, over];
   }
   let pick = bestFree[1] && bestFree[2] - best[2] <= 0.02 * tot ? bestFree : best;
   if (!pick[1]) return { dir: hasG ? g : new V3(0, 0, 1), over: 0 };
-  // fine search around it, exact
+  // straight away from its neighbors, and a fine search around the winner, exact
   const d0 = pick[1];
   const az0 = Math.atan2(d0.y, d0.x), el0 = Math.asin(Math.min(1, d0.z));
   const free = pick === bestFree;
-  let fin = { dir: d0.clone(), over: overhangExact(tri, faces, d0, tol) };
+  let fin = { dir: d0.clone(), over: exact(d0) };
   let fs = fin.over + (hasG ? 0.03 * tot * (1 - d0.dot(g)) : 0);
+  if (hasG && !(free && seams.some((s) => g.dot(s) > 0.05))) { const o = exact(g); if (o < fs) { fs = o; fin = { dir: g.clone(), over: o }; } }
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
     if (!i && !j) continue;
     const el = Math.max(0, el0 + rad(3 * j)), az = az0 + rad(3 * i);
     const d = new V3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el));
     if (free && seams.some((s) => d.dot(s) > 0.05)) continue;
-    const o = overhangExact(tri, faces, d, tol), sc = o + (hasG ? 0.03 * tot * (1 - d.dot(g)) : 0);
+    const o = exact(d), sc = o + (hasG ? 0.03 * tot * (1 - d.dot(g)) : 0);
     if (sc < fs) { fs = sc; fin = { dir: d, over: o }; }
   }
   return fin;
+}
+
+// What catches with each piece pulled along T.pull: T.badTri (each triangle), T.badBy and T.areaBy (each piece), T.bad (all of it)
+export function countCatching(T, tr, tol) {
+  const C = catchingOf(tr, tol), np = T.pieces.length;
+  const badBy = new Float64Array(np), areaBy = new Float64Array(np);
+  T.badTri = new Uint8Array(tr.n);
+  const caught = T.pull.map((d) => C.mask(d));
+  for (let i = 0; i < tr.n; i++) {
+    const k = T.pieceOf[i];
+    if (k < 0) continue;
+    areaBy[k] += tr.area[i];
+    if (caught[k][i]) { badBy[k] += tr.area[i]; T.badTri[i] = 1; }
+  }
+  T.badBy = badBy; T.areaBy = areaBy;
+  T.bad = badBy.reduce((a, b) => a + b, 0);
+}
+
+// the engine's cuts as the Cuts tab keeps them
+export function cutsFromEngine(list, tri, verts, opts, id0 = 1) {
+  const cuts = [], ids = {};
+  for (const q of list) {
+    const n = new V3(...q.normal), flip = canonical(n).dot(n) < 0;
+    const parent = q.parent == null ? null : ["0", ...q.parent.split(".").map((t) => { const [id, f] = ids[t.slice(0, -1)]; return id + ((t.at(-1) === "p") !== f ? "p" : "n"); })].join(".");
+    const c = { id: id0 + cuts.length, parent, ...angles(n), pos: 0.5, auto: true }; ids[q.id] = [c.id, flip]; cuts.push(c);
+    const inf = evaluate(cuts, tri, verts, opts).info.at(-1);
+    if (inf?.valid) c.pos = Math.min(0.99, Math.max(0.01, (cutNormal(c).dot(new V3(...q.point)) - inf.range[0]) / (inf.range[1] - inf.range[0] || 1)));
+  }
+  return cuts;
+}
+
+// what is worked out once for each triangle. p: nine numbers for each, its three corners
+export function prepTriangles(p) {
+  const n = p.length / 9;
+  const cen = new Float32Array(n * 3), nor = new Float32Array(n * 3), area = new Float32Array(n);
+  let mx = 0, my = 0, mz = 0, at = 0;
+  const a = new V3(), b = new V3(), c = new V3(), x = new V3();
+  for (let i = 0; i < n; i++) {
+    a.fromArray(p, i * 9); b.fromArray(p, i * 9 + 3); c.fromArray(p, i * 9 + 6);
+    x.subVectors(b, a).cross(c.clone().sub(a)); const l = x.length();
+    area[i] = l / 2; if (l > 0) x.divideScalar(l);
+    nor.set([x.x, x.y, x.z], i * 3);
+    const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3, cz = (a.z + b.z + c.z) / 3;
+    cen.set([cx, cy, cz], i * 3); mx += cx * area[i]; my += cy * area[i]; mz += cz * area[i]; at += area[i];
+  }
+  mx /= at; my /= at; mz /= at;
+  let s = 0; for (let i = 0; i < n; i++) s += area[i] * ((cen[i * 3] - mx) * nor[i * 3] + (cen[i * 3 + 1] - my) * nor[i * 3 + 1] + (cen[i * 3 + 2] - mz) * nor[i * 3 + 2]);
+  if (s < 0) for (let i = 0; i < nor.length; i++) nor[i] = -nor[i];
+  return { n, cen, nor, area, total: at, pos: p };
 }
