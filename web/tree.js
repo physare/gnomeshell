@@ -506,7 +506,7 @@ function searchTables(tol) {
     bd[b * 3] = Math.sin(th) * Math.cos(ph); bd[b * 3 + 1] = Math.sin(th) * Math.sin(ph); bd[b * 3 + 2] = Math.cos(th);
   }
   const M = new Uint8Array(dirs.length * B); // [k][b]
-  dirs.forEach((d, k) => { for (let b = 0; b < B; b++) M[k * B + b] = bd[b * 3] * d.x + bd[b * 3 + 1] * d.y + bd[b * 3 + 2] * d.z < -tol ? 1 : 0; });
+  dirs.forEach((d, k) => { for (let b = 0; b < B; b++) M[k * B + b] = bd[b * 3] * d.x + bd[b * 3 + 1] * d.y + bd[b * 3 + 2] * d.z < -tol - 1e-6 ? 1 : 0; }); // a hair more than tol: the bins of upright walls lie right on it, and rounding must not decide
   SEARCH = { tol, dirs, M, B };
   return SEARCH;
 }
@@ -546,12 +546,13 @@ export function bestPull(tri, bins, faces, natural, seams, tol) {
   }
   let pick = bestFree[1] && bestFree[2] - best[2] <= 0.02 * tot ? bestFree : best;
   if (!pick[1]) return { dir: hasG ? g : new V3(0, 0, 1), over: 0 };
-  // fine search around it, exact
+  // straight away from its neighbors, and a fine search around the winner, exact
   const d0 = pick[1];
   const az0 = Math.atan2(d0.y, d0.x), el0 = Math.asin(Math.min(1, d0.z));
   const free = pick === bestFree;
   let fin = { dir: d0.clone(), over: exact(d0) };
   let fs = fin.over + (hasG ? 0.03 * tot * (1 - d0.dot(g)) : 0);
+  if (hasG && !(free && seams.some((s) => g.dot(s) > 0.05))) { const o = exact(g); if (o < fs) { fs = o; fin = { dir: g.clone(), over: o }; } }
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
     if (!i && !j) continue;
     const el = Math.max(0, el0 + rad(3 * j)), az = az0 + rad(3 * i);

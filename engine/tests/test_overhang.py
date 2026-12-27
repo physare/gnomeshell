@@ -154,7 +154,7 @@ class OneNumber(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_same_percentage_everywhere(self):
-        for make in (shapes.figure, shapes.relief, shapes.hip_arm, ball_behind_plate, lambda: shapes.intricate()):
+        for make in (shapes.figure, shapes.relief, shapes.hip_arm, ball_behind_plate, lambda: plaque(BLOCK, FIN), shapes.intricate):  # the plaque's upright walls lie right between two bins of the pull search
             shapes.clear()
             o = make()
             co, tris = ms._world_tris(o)

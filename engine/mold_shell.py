@@ -315,11 +315,15 @@ class Catching:
             f = int(np.argmin(np.where(free, score, np.inf)))
             if over[f] - over[k] <= 0.02 * tot:  # rather one that leaves the neighbors alone, unless that costs
                 k, kept = f, True
-        # a fine search round it
+        # straight away from its neighbors, and a fine search round the winner
         nrm, area = self.nrm[faces], self.area[faces]
         cost = lambda d: float(area[nrm @ d < -self.tol].sum()) + self.spot * int((self.held(d) & spots).sum()) + float(lean(d))  # noqa: E731
         d0 = P.dirs[k]
         best = (cost(d0), d0)
+        if g is not None and (not kept or clear(g)):
+            c = cost(g)
+            if c < best[0]:
+                best = (c, g)
         az0, el0 = math.atan2(d0[1], d0[0]), math.asin(min(1.0, d0[2]))
         for i in range(-2, 3):
             for j in range(-2, 3):
@@ -440,7 +444,8 @@ class _PullSearch:
         ring = np.array([[math.cos(x), math.sin(x), 0.0] for x in np.radians(np.arange(0, 360, 5))])
         extra = [np.asarray(e, float) / np.linalg.norm(e) for e in extra_dirs if np.linalg.norm(e) > 1e-9]
         self.dirs = np.vstack([d, ring] + ([np.array(extra)] if extra else []))
-        self.M = (bdirs @ self.dirs.T < -tol).astype(np.float32)
+        # a hair more than tol: the bins of upright walls lie right on it, and rounding must not decide
+        self.M = (bdirs @ self.dirs.T < -tol - 1e-6).astype(np.float32)
         self.area = area
         # and what is hidden for each of them, at the catching's own spots
         self.H = None if catching is None else np.array([catching.held(d) for d in self.dirs], np.float32).T * catching.spot

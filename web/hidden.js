@@ -90,6 +90,9 @@ class Catching {
   // which of the given triangles have something in front of them, by the quick map
   ahead(d, faces) { return this.map(QUICK).mark(d, this.tri, faces, new Uint8Array(faces.length)); }
 
+  // whether a place on the surface (at, facing n) can be seen from the direction d
+  inView(at, n, d) { return !this.map(QUICK).mark(d, { cen: at.toArray(), nor: n.toArray(), n: 1 }, null, [0])[0]; }
+
   // which of the spots face the right way and still have something in front of them
   held(d) {
     const key = `${d.x.toFixed(6)},${d.y.toFixed(6)},${d.z.toFixed(6)}`;

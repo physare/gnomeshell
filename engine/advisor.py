@@ -607,7 +607,7 @@ def not_judged(m, inp, data, original=False):
         out.append("Whether fine detail is real or scan noise.")
     if m.get("limbs_seen") is False:
         out.append("Whether an arm or a leg needs an opening of its own: the mesh is too open to measure them one by one.")
-    out += ["Parts hidden behind other parts. Overhang is checked for a straight pull.",
+    out += ["Pieces that come off by turning or tipping. Overhang is checked for one straight pull for each piece.",
             "How strong, porous or sticky the original's surface is."]
     if not original:
         out.append("Whether the scan is of the piece or of a skin already on it. Rubber amounts are for the shape as loaded. The cast's weight has the skin's thickness taken off.")
