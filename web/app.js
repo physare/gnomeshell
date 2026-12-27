@@ -5,12 +5,14 @@ import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
 import { MARK, markItems, canShow, frameItems } from "./marks.js";
+import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, leans, moveCard, undoMove } from "./cards.js";
+import { moveWeb, moveSplit, still } from "./follow.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.27.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.29.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -158,13 +160,14 @@ function placeLabels() {
     if (!off) L.el.style.transform = `translate(${((_lp.x + 1) / 2 * w).toFixed(1)}px, ${((1 - _lp.y) / 2 * h).toFixed(1)}px) translate(-50%, -50%)`;
   }
 }
-(function loop() { orbit.update(); applyHidden(); renderer.render(scene, camera); placeLabels(); drawAxes(); requestAnimationFrame(loop); })();
+(function loop() { orbit.update(); applyHidden(); if (PIECES?.on) PIECES.render(); else renderer.render(scene, camera); placeLabels(); drawAxes(); requestAnimationFrame(loop); })();
 
 const center = () => new V3(...(S.scan?.center || [0, 0, 0]));
 const size = () => Math.max(...(S.scan?.dims || [200, 200, 200]));
 function viewFrom(dir) {
   const c = center(); const d = size() * 2.6;
   const v = { front: [0, -1, 0.12], side: [1, 0, 0.12], top: [0, -0.02, 1], bottom: [0, -0.02, -1], fit: [0.8, -1, 0.55] }[dir];
+  if (PIECES?.on) { PIECES.look(v); return; } // the preview has a camera of its own
   camera.position.copy(c).add(new V3(...v).normalize().multiplyScalar(d));
   orbit.target.copy(c); orbit.update();
 }
@@ -231,9 +234,9 @@ function scanStep(dir) {
   withBusy(dir === "undo" ? "Undoing the scan change" : "Redoing the scan change", async () => {
     let info;
     try { info = await api("/api/prep", { op: dir }); } catch (e) { from.push(entry); undoButtons(); throw e; }
-    const moved = JSON.parse(entry.slice(4)).moved;
-    to.push("SCAN" + JSON.stringify({ ...JSON.parse(snapshot()), moved }));
-    if (moved) seamMove(dir === "undo" ? undoMove(moved) : moved);
+    const { moved, before, after } = JSON.parse(entry.slice(4)), back = dir === "undo", now = placedNow();
+    if (moved) placedMove(back ? undoMove(moved) : moved, back ? after : before, back ? before : after);
+    to.push("SCAN" + JSON.stringify({ ...JSON.parse(snapshot()), moved, before: back ? placedNow() : now, after: back ? now : placedNow() }));
     await showScan(info, true);
     restore(entry.slice(4)); H.key = null; H.scanMark = null; undoButtons(); drawSizer();
   });
@@ -324,11 +327,11 @@ function deleteCuts(ids) {
 let pullCache = {};
 const digest = (v) => v.x.toFixed(2) + v.y.toFixed(2) + v.z.toFixed(2);
 // the cuts, pieces, pulls and overhang, without drawing anything
-function compute() {
-  const T = evaluate(S.cuts, outTri, outPos(), opts());
-  group(T, S.joins);
+function compute(cuts = S.cuts, joins = S.joins, pulls = S.pulls) {
+  const T = evaluate(cuts, outTri, outPos(), opts());
+  group(T, joins);
   T.pull = T.pieces.map((P, i) => {
-    if (S.pulls[P.id]) return new V3(...S.pulls[P.id]).normalize();
+    if (pulls[P.id]) return new V3(...pulls[P.id]).normalize();
     const key = P.cells.map((ci) => { const L = T.cells[ci]; return `${L.id}:${L.faces.length}:${L.hs.map((h) => h.d.toFixed(2) + h.n.x.toFixed(3) + h.n.y.toFixed(3)).join()}`; }).join("/") +
       `|${T.adj[i].map((e) => digest(e.dir)).join()}|${tol()}`;
     if (!pullCache[key]) pullCache[key] = bestPull(outTri, outBins, P.faces, P.natural, T.adj[i].map((e) => e.dir), tol()).dir;
@@ -1929,8 +1932,9 @@ $("#cleanWarnOff").onclick = () => {
 };
 async function showScan(info, keepCuts, restore, quiet) {
   if (info.moved && H.scanMark) { // what was placed on the model goes along, and back again with Ctrl+Z
-    H.scanMark = "SCAN" + JSON.stringify({ ...JSON.parse(H.scanMark.slice(4)), moved: info.moved });
-    seamMove(info.moved);
+    const before = placedNow();
+    placedMove(info.moved);
+    H.scanMark = "SCAN" + JSON.stringify({ ...JSON.parse(H.scanMark.slice(4)), moved: info.moved, before, after: placedNow() });
   }
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
@@ -2442,7 +2446,7 @@ function renderSplit() {
       if (w) opts.push(`<option value="w" selected>Through the ${b != null ? bandName(b, lv) : "model"}, ${cut.within.map(([q, s]) => sideName(q, s)).join(" and ")}</option>`);
       scope = `<select class="split-scope" title="Which part of the model this cut goes through">${opts.join("")}</select>`;
     }
-    return `<div class="split-cut" data-k="${k}"><span>Cut ${k + 1} · ${lab}</span><input type="range" min="${lo}" max="${hi}" step="1" value="${cut.point[a]}"><input type="number" class="mono" step="1" value="${cut.point[a]}"><button type="button" class="btn sm" title="Remove this cut">×</button>${scope}</div>`;
+    return `<div class="split-cut" data-k="${k}"><span>Cut ${k + 1} · ${lab}</span><input type="range" min="${lo}" max="${hi}" step="1" value="${cut.point[a]}"><input type="number" class="mono" step="1" value="${cut.point[a]}"><button type="button" class="btn sm" title="Remove this cut">×</button>${scope}</div>${cut.note ? `<ul class="adv-list split-note"><li class="less"><span>${maskEsc(cut.note)}</span></li></ul>` : ""}`;
   }).join("");
   renderSplitParts();
 }
@@ -2460,6 +2464,8 @@ function splitChanged() {
 }
 function renderSplitParts() {
   $("#splitParts").innerHTML = SPLIT.parts.map((p, k) => `<div><i class="sw" style="background:${pieceColor(k)}"></i> Part ${k + 1}: <span class="mono">${p.dims.map((x) => Math.round(x)).join(" × ")} mm</span> · <span class="${p.fits ? "ok" : "bad"}">${p.fits ? "fits" : `${p.over} mm too big`}</span>${Math.min(...p.dims) < 20 ? ` · <span class="bad">a thin sliver: move or remove a cut</span>` : ""}${p.file ? ` · ${p.file}` : ""}</div>`).join("");
+  const big = SPLIT.moved ? SPLIT.parts.map((p, k) => [p, k + 1]).filter(([p]) => !p.fits).map(([, k]) => k) : [];
+  if (big.length) $("#splitParts").innerHTML += `<ul class="adv-list"><li class="less"><span>The cuts went along with the model, but ${big.length > 1 ? `parts ${big.slice(0, -1).join(", ")} and ${big.at(-1)} don't` : `part ${big[0]} doesn't`} fit your printer now. Move a cut, or press Suggest cuts.</span></li></ul>`;
   $("#splitGo").disabled = !SPLIT.cuts.length;
   $("#splitSend").hidden = SPLIT.saved !== SPLIT.for || !SPLIT.parts.some((p) => p.file);
   pegFields();
@@ -2471,11 +2477,13 @@ $("#splitCuts").addEventListener("input", (e) => {
     if (v === "w") return;
     delete cut.within;
     if (v === "all") delete cut.band; else cut.band = +v;
+    delete cut.note;
     renderSplit(); splitChanged();
     return;
   }
   const cut = SPLIT.cuts[+row.dataset.k], a = cutAxis(cut), val = +e.target.value;
   if (!Number.isFinite(val)) return;
+  if (cut.note) { delete cut.note; row.nextElementSibling?.classList.contains("split-note") && row.nextElementSibling.remove(); } // it was looked at
   cut.point[a] = val;
   row.querySelectorAll("input").forEach((el) => { if (el !== e.target) el.value = val; });
   splitChanged();
@@ -2525,7 +2533,7 @@ $("#splitAddX").onclick = () => addSplitCut("x");
 $("#splitAddY").onclick = () => addSplitCut("y");
 $("#splitSuggest").onclick = () => withBusy("Finding cuts that fit your printer", async () => {
   const r = await api("/api/split_plan", { suggest: true });
-  SPLIT.cuts = r.cuts; SPLIT.parts = r.parts; $("#splitSpread").value = 0; renderSplit(); drawPrinter();
+  SPLIT.cuts = r.cuts; SPLIT.parts = r.parts; SPLIT.moved = false; $("#splitSpread").value = 0; renderSplit(); drawPrinter();
   toast(r.cuts.length ? `${r.cuts.length} ${r.cuts.length === 1 ? "cut makes" : "cuts make"} ${r.parts.length} parts that ${r.parts.every((p) => p.fits) ? "all fit" : "mostly fit"} your printer. Move them if you like, then press Split and save parts.` : "The model fits your printer in one piece, so it doesn't need splitting.", true);
 });
 $("#splitGo").onclick = () => withBusy("Splitting the model", async () => {
@@ -2565,7 +2573,7 @@ $("#showPrinter").onchange = () => drawPrinter();
 
 function drawSizer() {
   const g = groups.sizer;
-  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; $("#splitSpread").value = 0; spoutReset(); airReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
+  if (S.scan) { if (SPLIT.for !== S.scan.name) { SPLIT.for = S.scan.name; SPLIT.cuts = []; SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; SPLIT.moved = false; $("#splitSpread").value = 0; spoutReset(); airReset(); seamReset(); webReset(); } renderSplit(); drawPrinter(); drawSpout(); drawSeamVis(); drawWebVis(); }
   groups.base.visible = !!(S.step === "cut" && S.scan && curTab() === "scan" && !insViewOn());
   g.clear();
   g.visible = sizerOn();
@@ -3039,15 +3047,21 @@ function renderSeam() {
 const seamDeg = (v) => `${v > 0 ? "+" : ""}${v || 0}°`;
 const seamSpecs = () => SEAM.cards.map(cardSpec);
 const seamKey = () => JSON.stringify([seamSpecs(), S.scan?.stl_url, ...["seam_w_mm", "seam_t_mm", "seam_gap_mm", "seam_rim_w_mm", "seam_rim_t_mm"].map((k) => S.settings?.[k])]);
+// the cards whose flap the shell leaves room for: all that can be made, on an original with a planned skin.
+// null while they are still being worked out
+function flapSpecs() {
+  if (!SEAM?.cards.length || !skinIs()) return [];
+  return SEAM.info?.key === seamKey() ? seamSpecs().filter((_, k) => !SEAM.info.cards[k]?.error) : null;
+}
 // What's wrong with each card, as {k, stop, text}: one that can't be made, or that the mother mold would catch on
 function seamTrouble() {
   const info = SEAM.info?.key === seamKey() ? SEAM.info.cards : [], T = S.T, out = [];
   const pieces = T?.pieces.map((P, i) => ({ pull: T.pull[i].toArray(), cells: P.cells.map((ci) => T.cells[ci].hs.map((h) => ({ n: h.n.toArray(), d: h.d }))) })) || [];
   info.forEach((q, k) => {
     if (q.error) { out.push({ k, stop: true, text: q.error }); return; }
-    if (!q.normal || !S.cuts.length) return; // an upright card has always gone in as it is
-    const on = cardCatches(q, pieces, tol(), Math.max(2, skinIs() ? S.scan.skin.thickness_mm : 0) + (q.thick || 0) / 2).map((i) => i + 1);
-    if (on.length) out.push({ k, stop: false, text: `Mother mold ${on.length > 1 ? "pieces" : "piece"} ${on.join(" and ")} would catch on this card coming off. Change Turn or Lean, or the ${on.length > 1 ? "pieces' arrows" : "piece's arrow"} or cut on the Cuts tab.` });
+    if (!q.normal || !S.cuts.length || !(skinIs() || leans(SEAM.cards[k]))) return; // round a finished skin an upright card has always gone in as it is
+    const on = cardCatches(q, pieces, tol(), Math.max(2, skinIs() ? skinMM() : 0) + (q.thick || 0) / 2).map((i) => i + 1);
+    if (on.length) out.push({ k, stop: false, text: `Mother mold ${on.length > 1 ? "pieces" : "piece"} ${on.join(" and ")} would catch on this card${skinIs() ? "'s flap" : ""} coming off. ${leans(SEAM.cards[k]) ? `Change Turn or Lean, or the ${on.length > 1 ? "pieces' arrows" : "piece's arrow"} or cut on the Cuts tab.` : "Place the card where a cut runs, or turn a cut on the Cuts tab to run along it."}` });
   });
   return out;
 }
@@ -3058,12 +3072,29 @@ function seamNotes() {
     if (el.innerHTML !== html) el.innerHTML = html;
     el.hidden = !html;
   });
+  $("#seamFit").hidden = !SEAM.cards.length || skinIs();
 }
-function seamMove(M) { // the model was sized or turned
-  if (!SEAM.cards.length) return;
-  SEAM.cards = SEAM.cards.map((c) => moveCard(c, M));
-  groups.seam.clear(); // it was drawn for the model as it stood
-  setTimeout(() => { renderSeam(); updateSeam(); }, 0);
+// What was placed on the model and isn't part of it yet: seam cards, gap webs and the printer's cuts. They go
+// along when the model is turned or sized. Untouched since, undo puts back exactly what was there
+const placedNow = () => ({ seam: JSON.stringify(SEAM.cards), webs: JSON.stringify(WEB.webs.map(({ err, ...w }) => w)), split: JSON.stringify(SPLIT.cuts) });
+function placedMove(M, was, then) {
+  if (still(M)) return;
+  const now = placedNow(), kept = (k) => (was && then && was[k] === now[k] ? JSON.parse(then[k]) : null);
+  if (SEAM.cards.length || kept("seam")?.length) {
+    SEAM.cards = kept("seam") || SEAM.cards.map((c) => moveCard(c, M));
+    groups.seam.clear(); // it was drawn for the model as it stood
+    setTimeout(() => { renderSeam(); updateSeam(); }, 0);
+  }
+  if (WEB.webs.length || kept("webs")?.length) {
+    WEB.webs = kept("webs") || WEB.webs.map((w) => moveWeb(w, M));
+    groups.web.clear();
+    setTimeout(() => { renderWebs(); updateWebs(); }, 0);
+  }
+  if (SPLIT.cuts.length || kept("split")?.length) {
+    SPLIT.cuts = kept("split") || moveSplit(SPLIT.cuts, M);
+    SPLIT.parts = []; SPLIT.pins = null; SPLIT.saved = null; SPLIT.moved = true;
+    setTimeout(() => { renderSplit(); splitChanged(); }, 0);
+  }
 }
 function drawSeamVis() { groups.seam.visible = !!(S.scan && S.step === "cut" && $("#tSeam").checked && !insViewOn()); }
 $("#tSeam").onchange = () => drawSeamVis();
@@ -3074,6 +3105,7 @@ function updateSeam() {
     try {
       const key = seamKey(), r = await api("/api/seam", { cards: seamSpecs() });
       SEAM.info = { key, cards: r.cards }; seamNotes();
+      if (S.T && skinIs()) measureRoom(S.T);
       if (!r.url) { groups.seam.clear(); return; }
       const g = await loadSTL(r.url);
       groups.seam.clear();
@@ -3161,7 +3193,7 @@ function renderWebs() {
   $("#webAdd").textContent = WEB.webs.length > 1 ? `Add ${WEB.webs.length} webs` : "Add web";
   $("#webSum").textContent = WEB.webs.length ? `${WEB.webs.length} placed` : "";
 }
-const webSpec = (w) => ({ point: w.point, az: w.az + w.dAz, tilt: Math.max(-80, Math.min(80, w.tilt + w.dTilt)) });
+const webSpec = (w) => ({ point: w.point, az: w.az + w.dAz, tilt: Math.max(-Math.max(80, Math.abs(w.tilt)), Math.min(Math.max(80, Math.abs(w.tilt)), w.tilt + w.dTilt)) }); // steeper only for one that went over with the model
 function drawWebVis() { groups.web.visible = !!(S.scan && curTab() === "scan" && S.step === "cut"); }
 function updateWebs() {
   clearTimeout(webT);
@@ -3445,7 +3477,7 @@ function advCard(x) {
   const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.</p></div>`).join("");
   const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
-  const body = `<div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
+  const body = `<button type="button" class="btn adv-look" data-pieces="${x.id}">${svgI(EYE)}Preview the pieces</button><div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
     ${ADV.sel?.key === x.id + "|seam" ? advPlace(x.id + "|seam") : ""}
     ${advSimilar(x.id)}
     <ul class="adv-list">${reasons}</ul>
@@ -3541,7 +3573,7 @@ function advMarks() { // drawn again whenever the advice or the pick changes
   });
 }
 function marksVis() { // every frame, like the rest of the scene list
-  groups.seam.position.copy(groups.latex.position); groups.seam.scale.copy(groups.latex.scale); groups.seam.quaternion.copy(groups.latex.quaternion);
+  for (const g of [groups.seam, groups.web]) { g.position.copy(groups.latex.position); g.scale.copy(groups.latex.scale); g.quaternion.copy(groups.latex.quaternion); }
   if (!MARKS) return;
   const on = !!(MARKS.items.length && S.step === "cut" && S.scan && $("#tMarks").checked && !insViewOn() && !KEEP?.on && curTab() !== "mask" && (ADV.sel || (curTab() === "mold" && !boxOn() && !twoOn())));
   groups.marks.visible = on; $("#markLabels").hidden = !on;
@@ -3599,21 +3631,70 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
   } else if (to === "Cuts") { advRender(); advCuts(P.cuts[s.n]); showTab("cuts"); }
 }
-function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
-  const had = S.cuts.length;
-  mark(null);
-  S.cuts = []; S.joins = []; S.pulls = {};
-  const ids = {};
+function cutsFrom(list, id0 = 1) { // the engine's cuts as this screen keeps them, touching nothing
+  const cuts = [], ids = {};
   for (const q of list) {
     const n = new V3(...q.normal), flip = canonical(n).dot(n) < 0;
     const parent = q.parent == null ? null : ["0", ...q.parent.split(".").map((t) => { const [id, f] = ids[t.slice(0, -1)]; return id + ((t.at(-1) === "p") !== f ? "p" : "n"); })].join(".");
-    const c = newCut(parent, n, 0.5); ids[q.id] = [c.id, flip]; c.auto = true;
-    placeFromPoint(c, new V3(...q.point));
+    const c = { id: id0 + cuts.length, parent, ...angles(n), pos: 0.5, auto: true }; ids[q.id] = [c.id, flip]; cuts.push(c);
+    const inf = evaluate(cuts, outTri, outPos(), opts()).info.at(-1);
+    if (inf?.valid) c.pos = clamp((cutNormal(c).dot(new V3(...q.point)) - inf.range[0]) / (inf.range[1] - inf.range[0] || 1), 0.01, 0.99);
   }
+  return cuts;
+}
+function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
+  const had = S.cuts.length;
+  mark(null);
+  S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
   renderCuts(); refresh(); autosaveSoon();
   toast(`Put in the ${advPlural(list.length, "suggested cut")}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
+// ---- the preview of a method's finished pieces (pieces.js draws it, engine/pieces.py makes them)
+// What to show for a method: what is set up here, and the advisor's suggestion for what isn't. Nothing is changed or saved.
+var PIECES = null, suggestedT = { key: null, T: null }; // var: the render loop runs before this line
+const cutsSet = () => S.cuts.length > 0 && !(S.cuts.length === 1 && S.cuts[0].auto); // more than the one cut every scan starts with
+function suggestedPlan(list) { // the suggested cuts, worked out as if they were on the Cuts tab
+  const key = JSON.stringify([list, S.settings.draft_deg, S.settings.wall_mm]) + outMesh.uuid;
+  if (suggestedT.key !== key) { const T = compute(cutsFrom(list), [], {}); T.slicePlans = []; suggestedT = { key, T }; }
+  return suggestedT.T;
+}
+function piecesArgs(id, pick) {
+  const x = ADV.r?.methods.find((m) => m.id === id); if (!x) throw new Error("Press Recommend a mold first.");
+  const P = ADV.r.places, k = S.scan.skin, brushed = x.mothers.length > 0, show = x.seam_show || {}, mine = skinIs() && k.material === id;
+  const mother = brushed ? (x.mothers.find((m) => m.id === pick.mother) || x.mothers[0]).id : null;
+  const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
+  const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
+  const seam = ownTwo ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal } : null;
+  const cards = seam !== "slit" || !brushed ? [] : cardsOn ? seamSpecs() :
+    [...(show.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...(show.limbs || []).map((i) => P.limbs[i]).filter((o) => o?.card).map(limbCard).map(cardSpec)];
+  // the cuts: the person's own once there are any, unless they don't part the shell where the skin parts
+  const rigid = id === "plaster_piece", whole = rigid && seam === "one_piece", needs = (brushed || rigid) && !whole;
+  const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
+  const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
+  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? [{ id: 1, parent: null, ...two }] : P.cuts[n] || Object.values(P.cuts)[0];
+  const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
+  if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} can't come off as set. Change one of their arrows on the Cuts tab.`);
+  const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
+  const pieces = a.pieces.map(({ slice, ...p }) => p);
+  return { mother, model, cuts_from: from,
+    options: { mothers: x.mothers.map((m) => ({ id: m.id, name: m.name })), cuts: needs && cutsSet() && fits ? [{ id: "yours", name: "Yours" }, { id: "suggested", name: "Suggested" }] : [],
+      models: brushed && seam !== "two_piece" ? [{ id: "original", name: "Original" }, { id: "finished", name: "Finished skin" }] : [] },
+    body: { scan: S.scan.name, method: id, mother, model, thickness_mm: mine && model === "original" ? k.thickness_mm : x.amount.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default,
+      seam, cards, cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
+      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
+}
+const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
+function piecesShot(id) { // the last preview of this method, if it still is what it would show
+  try { return PIECES.shot(id, piecesSheetKey(piecesArgs(id, PIECES.P.choice[id] || {}))); } catch (e) { return null; }
+}
+PIECES = initPieces($("#piecesView"), {
+  api, toast, text: advText, icon: (on) => svgI(on ? EYE : EYE_OFF), args: piecesArgs, sheetKey: piecesSheetKey,
+  methods: () => (ADV.r?.methods || []).map((m) => ({ id: m.id, name: m.name })), scan: () => S.scan?.name, measured: () => !!ADV.r, again: () => advAsk(), busy: busyNow,
+  casting: () => ($("#advCasting").selectedOptions[0]?.textContent || "Cast"), opened: () => { closeMenu(); $("#keys").hidden = true; PIECES.hint ??= $("#hint").textContent; $("#hint").textContent = "Click a piece to find it in the list · Double-click fits the view · Esc closes the preview"; },
+  closed: () => { $("#hint").textContent = PIECES.hint ?? ""; PIECES.hint = null; },
+});
+window.__pieces = PIECES; // for testing
 // ---- the build sheet: one method as a page to print, in its own window
 function modelPicture(w = 1000, h = 1000) { // the model on white, light enough to print without color
   if (!latexMesh) return null;
@@ -3644,8 +3725,9 @@ async function sheetOpen(method) {
   if (!win) { toast("The build sheet's window was blocked. Allow pop-ups for GnomeShell, then press Build sheet again."); return; }
   let ok = false;
   await withBusy("Making the build sheet", async () => {
+    const shot = piecesShot(method);
     let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
-    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+    const r = await api("/api/sheet", { scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
       shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
     win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
   }, true);
@@ -3702,6 +3784,8 @@ $("#advOut").addEventListener("click", (e) => {
   if (go) { advCarry(go.dataset.carry === "apart"); return; }
   const pr = e.target.closest("[data-prices]")?.dataset.prices;
   if (pr) { priceOpen(ADV.r.methods.find((m) => m.id === pr)); return; }
+  const pv = e.target.closest("[data-pieces]")?.dataset.pieces;
+  if (pv) { PIECES.open(pv); return; }
   const sh = e.target.closest("[data-sheet]")?.dataset.sheet;
   if (sh) { sheetOpen(sh); return; }
   const to = e.target.closest("[data-advgo]")?.dataset.advgo; if (!to) return;
@@ -4353,6 +4437,7 @@ function curTab() { return $("#paneCut").dataset.tab || "cuts"; }
 function showTab(t) {
   const pane = $("#paneCut"), sc = pane.querySelector(".scroll"), was = curTab();
   if (was === t) return;
+  PIECES?.close(); // it belongs to the Mold tab
   tabScroll[was] = sc.scrollTop;
   pane.dataset.tab = t;
   $$("#ptabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
@@ -4377,6 +4462,7 @@ function paintTabs() {
 function go(step) {
   const offPlates = S.step === "done" && S.show === "plates" && step !== "done"; // the plates are laid out away from the scan
   S.step = step;
+  if (step !== "cut") PIECES?.close();
   $$(".step").forEach((b) => b.classList.toggle("on", b.dataset.step === step));
   $(".step[data-step=cut]").disabled = !S.scan;
   $(".step[data-step=done]").disabled = !S.build;
@@ -4555,16 +4641,18 @@ function engineCuts(T) {
 // bigger so the bungee channels stay clear of the latex. It says by how much,
 // and the printer fit and the insert's holder go by that box. The cuts are
 // placed across T.boxLo to T.boxHi, which stays as it is, so none of them move.
-const ROOM = { key: null, base: null, mesh: null, tight: false, grown: 0, timer: 0, box: null }; // box: the whole box, with a two-piece skin's edges in it
+const ROOM = { key: null, base: null, mesh: null, tight: false, grown: 0, timer: 0, box: null }; // box: the whole box, with a two-piece skin's edges and the seam cards' flaps in it
 const shellBox = (T) => ROOM.box ? { lo: ROOM.box.slice(0, 3), hi: ROOM.box.slice(3) } : ({ lo: [T.boxLo[0] - ROOM.grown, T.boxLo[1] - ROOM.grown, T.boxLo[2]], hi: [T.boxHi[0] + ROOM.grown, T.boxHi[1] + ROOM.grown, T.boxHi[2]] });
 function measureRoom(T) {
   const s = S.settings;
   if (ROOM.mesh !== outMesh.uuid) Object.assign(ROOM, { mesh: outMesh.uuid, base: null, tight: false, grown: 0, box: null });
   const two = twoFresh() ? twoSpec() : null; // once it is worked out, so this doesn't hold up the engine
-  if (ROOM.box && !two) Object.assign(ROOM, { box: null, base: null, key: null });
-  const none = contourStyle() || (!(+s.holes_per_corner >= 1) && !two) || !S.cuts.length;
+  const flaps = flapSpecs();
+  if (flaps === null) return; // it comes back once the cards are worked out
+  if (ROOM.box && !two && !flaps.length) Object.assign(ROOM, { box: null, base: null, key: null });
+  const none = contourStyle() || (!(+s.holes_per_corner >= 1) && !two && !flaps.length) || !S.cuts.length;
   const base = none ? "" : JSON.stringify([outMesh.uuid, T.frame.ex.toArray(), T.frame.ey.toArray(),
-    ...["wall_mm", "bottom_trim_mm", "hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm", "pour_extend_mm", "pour_flare_deg"].map((k) => s[k]), two && TWO.key]);
+    ...["wall_mm", "bottom_trim_mm", "hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm", "pour_extend_mm", "pour_flare_deg"].map((k) => s[k]), two && TWO.key, flaps.length ? SEAM.info.key : 0]);
   const cuts = none ? [] : engineCuts(T), key = base + (ROOM.base === base && !ROOM.tight ? "" : JSON.stringify(cuts));
   if (key === ROOM.key) return;
   clearTimeout(ROOM.timer);
@@ -4572,7 +4660,7 @@ function measureRoom(T) {
   if (none) { ROOM.base = base; ROOM.tight = false; ROOM.grown = 0; ROOM.box = null; return; }
   if (ROOM.base === base && !ROOM.tight) return;
   ROOM.timer = setTimeout(async () => {
-    const r = await api("/api/box", { cuts, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: s, two_piece: two }).catch(() => null);
+    const r = await api("/api/box", { cuts, frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: s, two_piece: two, seam_cards: flaps }).catch(() => null);
     if (ROOM.key !== key) return; // something changed since: that has its own turn
     if (!r) { ROOM.key = null; return; } // asked again at the next change
     const was = JSON.stringify([ROOM.grown, ROOM.box]);
@@ -4597,9 +4685,9 @@ async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam
     toast("Paste the GnomeWork token under Settings, Printing first. GnomeWork makes it with php artisan gnomeshell:token.");
     showTab("settings"); return;
   }
-  if (!slicesOnly && !cards) {
+  if (!cards && (!slicesOnly || skinIs())) { // test slices need the room for a flap too
     cards = seamSpecs();
-    if (cards.some((c) => c.along)) {
+    if (cards.some((c) => c.along) || (cards.length && skinIs())) {
       if (SEAM.info?.key !== seamKey()) await withBusy("Checking the seam cards", async () => {
         clearTimeout(seamT);
         for (let k = 0; ; k++) {
@@ -4610,7 +4698,8 @@ async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam
         }
       });
       if (SEAM.info?.key !== seamKey()) return; // it said why
-      const bad = seamTrouble(); seamNotes();
+      const bad = slicesOnly ? [] : seamTrouble(); seamNotes();
+      if (slicesOnly) cards = flapSpecs() || [];
       if (bad.length) { askSeamCards(bad, cards, send, checked); return; }
     }
   }
@@ -4623,7 +4712,7 @@ async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam
     if (r && ((r.risky && r.risky.length) || (r.spouts && r.spouts.length))) { askRiskyCuts(r.risky || [], send, r.spouts || [], cards); return; }
   }
   // it goes in the engine's queue and builds in the background; buildFinished() shows it when it's done
-  api("/api/build", { ...shellArgs(T, cuts), settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: slicesOnly ? [] : cards })
+  api("/api/build", { ...shellArgs(T, cuts), settings: S.settings, slices_only: !!slicesOnly, send: !!send, insert: slicesOnly ? null : insSpec(), seam_cards: cards || [] })
     .then((j) => {
       if (tab) { tab.job = j; tab.unseen = false; }
       renderTabs(); pollBuilds();
@@ -4749,14 +4838,15 @@ async function showBuild(res) {
     <dt>Holder</dt><dd>${res.insert.holder_mm.join(" × ")} mm</dd>
     <dt>Air holes</dt><dd>${res.insert.air_holes === 1 ? "1 (core too narrow for 3)" : res.insert.air_holes}</dd>
     <dt>Insert mold</dt><dd>${res.insert.cup_mm.join(" × ")} mm${res.insert.taper ? `, ${res.insert.taper}° taper` : ""}</dd>` : "") + (res.seam_cards ? `
-    <dt>Seam cards</dt><dd>${res.seam_cards}, on the plate${(res.plates || []).filter((p) => p.kind !== "test").length > 1 ? "s" : ""}</dd>` : "");
+    <dt>Seam cards</dt><dd>${res.seam_cards}, on the plate${(res.plates || []).filter((p) => p.kind !== "test").length > 1 ? "s" : ""}${res.flap_room ? `. The shell leaves room for ${res.flap_room.cards > 1 ? "their flaps" : "its flap"}${Math.max(...res.flap_room.bigger_mm) >= 1 ? `, and is bigger there` : ""}` : ""}</dd>` : "");
   if (res.two_piece) $("#doneKv").innerHTML += twoNumbers(res.two_piece);
   const ord = (res.order || []).filter((o) => o.order);
   const steps = [...new Set(ord.map((o) => o.order))].sort((a, b) => a - b);
   $("#doneOrder").innerHTML = ord.length && steps.length > 1 ? `<h2>Take them off in this order</h2><div class="order">${steps.map((s) =>
     `<div><span class="chip">${ordinal(s)}</span><span>${ord.filter((o) => o.order === s).map((o) => o.name.replace("SHELL_", "Piece ")).join(", ")}</span></div>`).join("")}</div>` :
     ord.length ? '<p class="muted small">The pieces can come off in any order.</p>' : "";
-  if (res.two_piece?.notes.length) $("#doneOrder").innerHTML += `<h2>Watch for</h2><ul class="adv-list">${res.two_piece.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>`;
+  const held = res.flap_room?.caught || [], watch = [...(res.two_piece?.notes || []), ...(held.length ? [`Shell piece${held.length > 1 ? "s" : ""} ${held.join(" and ")} would catch on a seam card's flap coming off. Move the card, the cut or the piece's arrow and build again.`] : [])];
+  if (watch.length) $("#doneOrder").innerHTML += `<h2>Watch for</h2><ul class="adv-list">${watch.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>`;
   showFolder(res.folder);
   renderOutliner();
 }
@@ -4927,7 +5017,7 @@ const resUnsaved = () => !!RES.form || Object.keys(RES.drafts).length > 0;
 const updPing = async () => (await fetch(`/api/ping?hold=${resUnsaved() ? 1 : 0}`)).json();
 const updScreen = (v) => { $("#busy").hidden = false; $("#busyTitle").textContent = `Updating GnomeShell to ${v}…`; $("#busySub").textContent = "Restarting with the new version…"; };
 function updWaitText(v, waiting) {
-  const words = { job: "what it's doing now", "phone scan": "the phone scan", "result form": "the mold result you're typing (save or cancel it)" };
+  const words = { job: "what it's doing now", "phone scan": "the phone scan", "piece preview": "the mold preview", "result form": "the mold result you're typing (save or cancel it)" };
   const what = waiting.map((w) => words[w] || `the ${w} in the queue`).join(" and ");
   return `GnomeShell ${v} is downloaded. It installs and restarts by itself after ${what}. Keep working: the window reloads then.`;
 }
@@ -6743,7 +6833,7 @@ $("#insOnly").onclick = () => {
   if (!insValid(S.insert)) { toast("The insert's wall leaves no room for the core."); return; }
   const T = S.T;
   withBusy("Making the holder and cup", async () => {
-    const r = await api("/api/insert", { insert: insSpec(), cuts: engineCuts(T), frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: S.settings, two_piece: twoSpec() });
+    const r = await api("/api/insert", { insert: insSpec(), cuts: engineCuts(T), frame: [T.frame.ex.toArray(), T.frame.ey.toArray()], settings: S.settings, two_piece: twoSpec(), seam_cards: flapSpecs() || [] });
     const i = r.insert;
     toast(`Saved holder.3mf (${i.holder_mm.slice(0, 2).join(" × ")} mm) and insert_cup.3mf in the scan's folder. Mix about ${i.silicone_l} L of silicone.${i.fits_plate ? "" : " The holder is bigger than your plate."}`, true);
   }, true);

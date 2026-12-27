@@ -263,12 +263,13 @@ def _arrays(bm):
 
 def _level_and_cut(bm, p, n, cut):
     """Turn bm so n points up (+z), then cut away everything below the plane
-    through p raised by cut."""
+    through p raised by cut. Returns the turn."""
     R = Vector(tuple(float(x) for x in n)).rotation_difference(Vector((0, 0, 1))).to_matrix().to_4x4()
     bm.transform(R)
     pz = (R.to_3x3() @ Vector(tuple(float(x) for x in p))).z
     bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:],
                            plane_co=(0, 0, pz + cut), plane_no=(0, 0, 1), clear_inner=True)
+    return R
 
 
 def _keep_biggest(bm):
@@ -335,6 +336,7 @@ def clean_scan(obj, min_floor=0.12, bench=True):
     _, _, area0 = _faces(co, tris)
     total0 = float(area0.sum())
     out = {"floor": False, "bench": False, "cut": 0.0, "dropped": 0.0, "bits": 0}
+    turn = Matrix.Identity(4)
     z_bottom = float(co[:, 2].min()) if len(co) else 0.0
     fl = find_floor(co, tris)
     if is_floor(fl, min_floor):
@@ -347,7 +349,7 @@ def clean_scan(obj, min_floor=0.12, bench=True):
         # just above the floor's bumps (the highest few being spikes, not floor)
         cut = float(np.percentile(h[floor], 99)) + 0.004 * diag if floor.any() else tol
         out.update(floor=True, cut=cut, share=round(share, 3))
-        _level_and_cut(bm, p, n, cut)  # stand it up: floor normal to +z
+        turn = _level_and_cut(bm, p, n, cut)  # stand it up: floor normal to +z
         z_bottom = min((v.co.z for v in bm.verts), default=0.0)
     out["bits"] = _keep_biggest(bm)
     # a bench or table under it: the floor's gone (or never was), so the bench top
@@ -358,7 +360,7 @@ def clean_scan(obj, min_floor=0.12, bench=True):
         if bn is not None:
             p, n, cut, _ = bn
             out.update(bench=True, bench_cut=round(float(p @ n + cut - z_bottom), 1))
-            _level_and_cut(bm, p, n, cut)
+            turn = _level_and_cut(bm, p, n, cut) @ turn
             out["bits"] += _keep_biggest(bm)
     # close the cut: the open edges lying in the cut plane
     if out["floor"] or out["bench"]:
@@ -369,6 +371,7 @@ def clean_scan(obj, min_floor=0.12, bench=True):
     bm.to_mesh(me)
     bm.free()
     me.update()
+    out["turn"] = turn  # how it was stood up, for what was placed on it
     return out
 
 
@@ -430,4 +433,5 @@ def keep_box(obj, lo, hi, frame=None):
     bm.to_mesh(me)
     bm.free()
     me.update()
+    out["turn"] = tilt
     return out

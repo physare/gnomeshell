@@ -18,7 +18,7 @@ CONFIRMED = "data sheet"  # what a source's `how` says once its full data sheet 
 AGENT = re.compile(r"release agent|castor oil|separator|\bseal|\bsoak", re.I)
 OLD_BUILD = "Built before build sheets kept track of changes. Check the parts against this model."
 CHANGED = {"model": "the model", "skin": "the planned skin", "spouts": "the spouts", "cuts": "the cuts", "insert": "the insert",
-           "seam_cards": "the seam cards", "two_piece": "the two-piece skin", "settings": "the settings", "spec": "the box choices", "limits": "the limits"}
+           "seam_cards": "the seam cards", "flap_room": "the room for the seam cards' flaps", "two_piece": "the two-piece skin", "settings": "the settings", "spec": "the box choices", "limits": "the limits"}
 SEAM_WHAT = {"glove": "in one piece", "slit": "along one seam"}
 
 

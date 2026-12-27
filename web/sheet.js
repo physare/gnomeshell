@@ -45,6 +45,7 @@ function render(k) {
       <section class="move"><h2>${esc(s.parts.title)}</h2>${partsHTML(s.parts)}</section>
       <section class="move"><h2>Risks</h2><ul class="risks">${s.risks.map((q) => `<li class="${q.stop ? "stop" : ""}">${txt(q.text)}${star(q)}</li>`).join("")}</ul></section>
     </div></div>
+    ${D.pieces_picture && (D.pieces_mother || null) === (s.mother?.id || null) ? `<section class="pieces"><h2>Mold pieces</h2><img src="${D.pieces_picture}" alt="The pieces of this mold, pulled apart, with a key to the material colors"></section>` : ""}
     <section class="record"><h2>Mold result</h2>
       <div class="blanks">${r.fields.map((f) => `<div>${esc(f)}<i></i></div>`).join("")}</div>
       <div class="ticks"><b>How it came off</b>${r.outcomes.map((t) => `<span>${sq}${esc(t)}</span>`).join("")}</div>
