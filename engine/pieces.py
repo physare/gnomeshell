@@ -378,13 +378,13 @@ def _brushed(J, latex, say, voxel):
     if kw.get("insert"):
         say("Making the insert")
         spec, box, F = kw["insert"], tuple(rep["box_frame"]), Matrix(rep["frame_R"]).to_4x4()
-        room = ins.filled(spec, box)
+        void = ins.filled(spec, box)
         holder, sil, cup = ins.make_holder(spec, box, F), ins.make_silicone(spec, box), ins.make_cup(spec, box)
-        for o, M in ((room, F), (sil, F), (cup, F @ ins.cup_place(spec, box))):
+        for o, M in ((void, F), (sil, F), (cup, F @ ins.cup_place(spec, box))):
             o.data.transform(M)
             o.data.update()
-        _less(cast, room)
-        ms._remove(room)
+        _less(cast, void)
+        ms._remove(void)
         out.append(_piece(sil, "INSERT", "Silicone insert", "silicone", "insert", (0, 0, -1)))
         out.append(_piece(holder, "HOLDER", "Insert holder", "printed", "holder", (0, 0, -1)))
         out.append(_piece(cup, "CUP", "Insert mold", "printed", "cup", shown=False, about="The silicone insert is cast in this. It is not part of the finished mold."))
