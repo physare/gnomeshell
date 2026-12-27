@@ -907,7 +907,7 @@ def split_big(parts, vol, settings, progress=None):
         o.data.transform(T)
         o.data.update()
         bpy.context.view_layer.update()
-        cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]))
+        cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]), peg_out=float(settings["peg_len_mm"]))
         rep = {}
         bits = sp.split_closed(o, cuts, vol, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]), report=rep, progress=progress) if cuts else [o]
         bits.sort(key=lambda b: tuple(np.round(ms._world_tris(b)[0].mean(0), 0)))

@@ -1,4 +1,4 @@
 {
-  "version": "0.32.0",
-  "notes": "- Finished cast, on the Scan and Mold tabs: what the piece weighs once it is out of the mold, in concrete, plaster, resin or wax. Only what is cast counts.\n- Corrected: a scan of a finished skin counted its rubber as part of the cast, so weights came out too high. The skin's thickness is now taken off, and pour spouts and vents too.\n- Plaster casts are weighed dry. The build sheet lists the wet plaster to pour."
+  "version": "0.32.1",
+  "notes": "- Many faults fixed. A scan with a dot in its name (gnome v1.5) opens again from Recent, building a shell no longer deletes a saved paint mask, and a change that fails leaves the model as it was.\n- Suggested cuts leave room for the pegs, so every part fits the printer with its pegs on.\n- The insert's thinnest concrete is right on tall models.\n- Phone scans: a dropped connection no longer keeps half a photo or holds up updates, and an old code on one phone no longer locks out the others."
 }
