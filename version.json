@@ -1,4 +1,4 @@
 {
-  "version": "0.29.1",
+  "version": "0.30.1",
   "notes": "- Suggest a spot now looks for a side where the shell pieces come off past the card's flap, along a cut when it can. It works for a model set to Original that has cuts, and takes up to about half a minute when it has to look further.\n- If no side works, the card goes where it always did and says a piece would catch. Your cuts and the cards already placed are never moved."
 }
