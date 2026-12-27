@@ -739,8 +739,7 @@ def build(latex, P, preview=False, progress=None):
     made for, or a lighter copy of it. Returns (parts, looks, report): the box
     and the dams to print, and the plaster pieces and the original, to look at."""
     say = progress or (lambda t: None)
-    L, t = P["L"], P["spec"]["wall_mm"]
-    turn = P["turn"]
+    L, turn = P["L"], P["turn"]
     if turn is not None:
         latex = moldbox._copy(latex, "ms_look_laid", turn @ latex.matrix_world)
     parts, looks, rep = moldbox.build(latex, P, preview, progress)

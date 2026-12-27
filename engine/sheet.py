@@ -517,7 +517,7 @@ class _Sheet:
     def parts(self):
         boxed = self.kind in ("poured", "rigid")
         if not boxed and not (self.mother and self.mother["id"] == "printed"):
-            return {"title": "Parts", "by_hand": f"The mother mold's parts are made by hand. GnomeShell cannot build them yet.", "list": [], "standing": None, "file": None,
+            return {"title": "Parts", "by_hand": "The mother mold's parts are made by hand. GnomeShell cannot build them yet.", "list": [], "standing": None, "file": None,
                     "extra": self._loose_cards()}
         b = self.c.get("box_built") if boxed else self.shell
         title = "Printed box and dams" if self.kind == "rigid" and (not self.box or self.box["dams"]) else "Printed mold box" if boxed else "Printed mother mold"

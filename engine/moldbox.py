@@ -401,6 +401,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     # --- the way in, and the way out for the air: all through the base
     say("Finding where air gets stuck")
     _ways(P, latex, co, tris, tree, spouts, settings, (P["point"], P["normal"]) if kind == "halves" else None)
+    face = P["face"]
     # --- the box, in its own frame
     ez = Vector((0, 0, 1))
     if kind == "halves":
