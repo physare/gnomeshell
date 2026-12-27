@@ -473,7 +473,12 @@ USE
          top should be (click again for another card), or Suggest a spot:
          it checks whether the skin has to stretch over something bigger
          round than the narrowest part below it, and if so puts a card up
-         the plainest side. An arm, a leg or a head that is too tight on its
+         the plainest side. With Loaded model set to Original and cuts in
+         place, it takes the plainest side where the shell pieces come off
+         past the card's flap, along a cut if need be. If there is none, the
+         card goes up the plainest side and says which piece would catch.
+         Cuts and cards already there stay where they are.
+         An arm, a leg or a head that is too tight on its
          own gets a card too, and that one leans the way the limb does, up to
          level. Each card's top has a slider, and Lean tips it over to
          either side; a card that leans has a length instead of a top, and
