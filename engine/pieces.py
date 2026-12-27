@@ -21,6 +21,7 @@ from mathutils import Matrix, Vector
 
 import advisor
 import flange
+import flap
 import insert as ins
 import mold_shell as ms
 import moldbox
@@ -59,7 +60,8 @@ def quick(voxel):
         return target
 
     def coarse(obj, dist, vox, name="ms_tmp_offset", merge=0.1):
-        return grow(obj, dist, max(vox, min(voxel, max(0.3, abs(dist) / 1.5))), name, merge)
+        most = 1.0 if name in ("ms_tmp_flap", "ms_tmp_flapfoot") else voxel  # a card is thin and flat: quick on a finer grid, and lost on a coarse one
+        return grow(obj, dist, max(vox, min(voxel, most, max(0.3, abs(dist) / 1.5))), name, merge)
     ms._apply_booleans, ms._offset_solid = fast, coarse
     try:
         yield
@@ -196,29 +198,45 @@ def _piece(obj, name, label, material, role, pull=(0, 0, 0), order=0, **more):
                  "approx": None, "shown": True, "swap": []}, **more)
 
 
-def _slits(body, latex, cards, t, size):
+def _part(body, card, z0):
+    """Take a card out of the skin, down past the bench so no film is left there."""
+    c = _sunk(card, z0, "ms_tmp_past", 0.5)
+    _less(body, c)
+    ms._remove(c)
+
+
+def _slits(body, latex, cards, t, size, flaps=None):
     """Cut the skin open along its seams. Returns the openings, for the screen
-    to spread, and how many couldn't be made."""
-    out, wide, lost = [], max(1.2, size * SLIT_SHARE), 0
+    to spread, and how many couldn't be made. flaps: how thick the cards are
+    and how far they stand out, when the skin has its flaps on: they are parted
+    where the card was, out through the edge that has to be cut to open them."""
+    wide, long = flaps or (max(1.2, size * SLIT_SHARE), size * 0.06)
+    out, lost = [], 0
     # the card's inner edge a little inside the model, so the cut goes clean through instead of leaving a film
     core = ms._offset_solid(latex, -max(0.6, size * 0.003), size / 250.0, "ms_tmp_core")
     co = ms._world_tris(core)[0]
     for c in cards:
         try:
-            card, info = seam.solid(core, c, width=t * 4 + 6 + size * 0.06, thick=wide)
+            card, info = seam.solid(core, c, width=t * 4 + 6 + long, thick=wide)
         except RuntimeError:
             lost += 1
             continue
-        ms._fast_bool(body, card, "DIFFERENCE")
+        _part(body, card, float(co[:, 2].min()))
         ms._remove(card)
         P, o, along = np.array(info["point"]), np.array(info["out"]), np.array(info.get("along") or (0.0, 0.0, 1.0))
         lo, hi = (-info["back"], info["ahead"]) if c.get("along") else (info["bottom"] - P[2], info["top"] - P[2])
         # how far in the cut reaches: an upright card starts from the middle of the model, one that leans just under the surface
         deep = -max(3.0, 2.5 * t) if c.get("along") else float(np.median((co - P) @ o))
         out.append({"point": P.tolist(), "out": o.tolist(), "along": along.tolist(), "from": round(float(lo), 1), "to": round(float(hi), 1), "wide": round(wide, 2),
-                    "deep": round(deep, 1), "skin": t, "own": bool(c.get("along") or lo + P[2] > co[:, 2].min() + 5)})
+                    "deep": round(deep, 1), "flap": round(long + t, 1) if flaps else 0, "skin": t, "own": bool(c.get("along") or lo + P[2] > co[:, 2].min() + 5)})
     ms._remove(core)
     return out, lost
+
+
+def _flaps(latex, made, t):
+    """The rubber round each card, as the skin has it: as thick as the skin, on
+    both faces and round the edges. It is flap.py's own shape."""
+    return [flap.room(latex, card, t)[0] for card in made]
 
 
 def _known(facts):
@@ -265,10 +283,21 @@ def _brushed(J, latex, say, voxel):
         say("Working out the skin")
         outer, _ = skin.make(latex, t + c, spouts, "ms_look_outer", grid=voxel)
         sps = skin.grow_spouts(spouts, t + c)
+    placed, made = J.get("placed") or [], []
+    if placed:
+        say("Placing the seam cards")
+        made = J["cards_made"](latex, placed)
+    rubbed = _flaps(latex, made, t) if made and not done else []  # a finished skin has its flap in it, or was made without one
+    for q in made + rubbed:
+        q.name = "ms_look_flap"  # not a passing one: the shell build clears those away
+    width, thick = float(s.get("seam_w_mm") or 0) + float(s.get("seam_gap_mm") or 0) + 2 * float(s.get("seam_rim_t_mm") or 0), float(s.get("seam_t_mm") or 0)
     if seams == "two_piece":
         P = flange.plan(latex, J["two"], t, c, data, s, spouts, J["printer"], None, say)
         parts = flange.build(latex, P, say)
         both, _ = flange.halves(latex, P, spouts, say)
+        if rubbed:
+            say("Adding the seam cards' flaps")
+            _flaps_on_halves(both, latex, rubbed, made, P, size, z0)
         for q in both:
             out.append(_piece(q["obj"], q["name"], q["label"], rubber, "half", q["pull"]))
         for q in parts:
@@ -283,12 +312,17 @@ def _brushed(J, latex, say, voxel):
     else:
         if not done:
             body, _ = skin.make(latex, t, spouts, "ms_tmp_skin", grid=min(voxel, max(0.35, t / 2.0)))
+        for f in rubbed:
+            ms._fast_bool(body, f, "UNION")
         low = _sunk(original, z0)
         _less(body, low)
         ms._remove(low)
+        if rubbed:
+            for card in made:  # what the card took up stays open, its stiff edge too
+                _part(body, card, z0)
         if seams == "slit":
             say("Opening the skin along its seam")
-            opens, lost = _slits(body, latex, J["cards"], t, size)
+            opens, lost = _slits(body, latex, J["cards"], t, size, (max(thick, 0.3), width) if rubbed else None)
             if lost + int(J.get("cards_left") or 0):
                 notes.append("One opening along a part held out isn't shown. It has to be cut by hand.")
         if seams == "multi_piece":
@@ -311,11 +345,26 @@ def _brushed(J, latex, say, voxel):
     elif J.get("insert") and str(kw["shell_style"]) == "CONTOUR":
         kw["insert"] = None
         notes.append("The insert needs the Box shell style, so it isn't shown here.")
+    round_ = plain = two or outer
+    if placed and not done:  # the build's own room for the flaps; what it does for a finished skin is nothing
+        round_, collar = J["with_flaps"](latex, plain, placed, bool(two))
+        if collar:
+            kw["pour_extend_mm"] = 0.0
+        held = J["catches"](plain, round_) if round_ is not plain else []
+        if held:
+            notes.append(f"Mother mold {' and '.join(map(str, held))} would catch on a seam card's flap coming off. Move the card, the cut or the piece's arrow.")
     say("Building the mother mold" if mother == "printed" else "Shaping the mother mold")
-    shells, rep = _shell(two or outer, J, kw)
+    shells, rep = _shell(round_, J, kw)
     for o in shells:
         n = o.name[len(ms.PIECE_PREFIX):]
         out.append(_piece(o, o.name, f"Mother mold {n}", mother, "shell", list(o.get("pull_direction", (0, 0, 1))), int(o.get("order", 0)), approx=about))
+    for k, card in enumerate(made, 1):
+        o = _copy(card, f"SEAM_CARD_{k}")
+        out.append(_piece(o, o.name, f"Seam card {k}" if len(made) > 1 else "Seam card", "printed", "card", only="apart",
+                          about="Stands against the original while the skin is brushed over it, then comes out of the flap. It isn't part of the finished mold." if rubbed else
+                          "Printed with the shell. The loaded model is a finished skin, so no flap is added here and the mother mold leaves no room for one."))
+    for q in made + rubbed:
+        ms._remove(q)
     cast = _copy(original, "ms_look_cast")
     if kw.get("insert"):
         say("Making the insert")
@@ -332,6 +381,27 @@ def _brushed(J, latex, say, voxel):
         out.append(_piece(cup, "CUP", "Insert mold", "printed", "cup", shown=False, about="The silicone insert is cast in this. It isn't part of the finished mold."))
     out += _inner(original, cast)
     return out, notes
+
+
+def _flaps_on_halves(both, latex, rubbed, made, P, size, z0):
+    """The flaps on a skin in two halves: each half gets the part on its side, open where the card was."""
+    low = _sunk(latex, z0)
+    for q in both:
+        side = ms._halfspace(P["point"], Vector(q["pull"]), size * 4 + 100)
+        for f in rubbed:
+            o = _copy(f, "ms_tmp_part")
+            ms._fast_bool(o, side, "INTERSECT")
+            if len(o.data.polygons):
+                _less(o, low)
+                ms._fast_bool(q["obj"], o, "UNION")
+            ms._remove(o)
+        for card in made:
+            _part(q["obj"], card, z0)
+        ms._remove(side)
+        n = q["obj"].name
+        q["obj"] = moldbox._main(q["obj"])
+        q["obj"].name = n
+    ms._remove(low)
 
 
 def _shell(outer, J, kw):
@@ -443,7 +513,7 @@ def apart(out, lo, hi):
     inner = {"half": 0.26, "rubber": 0.26}
     for q in out:
         r, pull = q["role"], np.array(q["pull"], float)
-        if r in ("cast", "flange", "cup") or not pull.any():
+        if r in ("cast", "flange", "cup", "card") or not pull.any():
             q["moves"] = []
             continue
         # off sideways far enough that nothing of it is left over what it was round
@@ -487,9 +557,10 @@ def shift(q, s):
 
 def make(latex, J, most=FINE, progress=None):
     """The pieces of one method. J: method, mother, model, thickness_mm,
-    clearance_mm, seam (its id), cards, two, skin_pieces, cuts, pieces, frame,
-    box, insert, back, settings, data, spouts, printer, measured, and shell_kw,
-    the build's own settings for build_shell. Returns {"pieces", "notes"}."""
+    clearance_mm, seam (its id), cards, placed (the seam cards on the model),
+    two, skin_pieces, cuts, pieces, frame, box, insert, back, settings, data,
+    spouts, printer, measured, and the build's own: shell_kw, cards_made,
+    with_flaps and catches. Returns {"pieces", "notes"}."""
     say = progress or (lambda t: None)
     if ms._open_edges(latex.data):
         raise Trouble("The model has holes in its surface. Press Repair mesh on the Scan tab.")

@@ -205,6 +205,18 @@ USE
          be built by GnomeShell yet: plaster piece molds, mother molds laid up
          by hand, and skins in more than two pieces. The ? next to one says
          how thick it is drawn and why.
+         Seam cards you placed on the Scan tab show with the rubber flap at
+         each one, and the mother mold has the same room for it as a build.
+         Pull apart opens the flaps and shows the cards. If a piece would
+         catch on a flap, it says so. On a finished skin no flap is added, as
+         in a build.
+         Compare shows a second method beside the first, at the same scale.
+         Pick both methods in the lists at the left; each has its own pieces
+         and choices, so the same method with two mother molds works too. Pull
+         apart, the cutaway and turning the view move both. The second mold is
+         worked out after the first. Save picture saves both with their names
+         and one key. Close comparison, or Esc, goes back to the single
+         preview.
          If something it depends on changes, it is made again, or says Out of
          date. Save picture puts a PNG with a key to the colors in the scan's
          folder. The build sheet of that method gets a picture of the pieces

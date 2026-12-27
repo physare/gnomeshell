@@ -12,7 +12,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.29.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.30.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3681,12 +3681,12 @@ function piecesArgs(id, pick) {
     options: { mothers: x.mothers.map((m) => ({ id: m.id, name: m.name })), cuts: needs && cutsSet() && fits ? [{ id: "yours", name: "Yours" }, { id: "suggested", name: "Suggested" }] : [],
       models: brushed && seam !== "two_piece" ? [{ id: "original", name: "Original" }, { id: "finished", name: "Finished skin" }] : [] },
     body: { scan: S.scan.name, method: id, mother, model, thickness_mm: mine && model === "original" ? k.thickness_mm : x.amount.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default,
-      seam, cards, cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
+      seam, cards, placed: brushed ? seamSpecs() : [], cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
       box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
 }
 const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
 function piecesShot(id) { // the last preview of this method, if it still is what it would show
-  try { return PIECES.shot(id, piecesSheetKey(piecesArgs(id, PIECES.P.choice[id] || {}))); } catch (e) { return null; }
+  try { return PIECES.shot(id, piecesSheetKey(piecesArgs(id, PIECES.choiceOf(id)))); } catch (e) { return null; }
 }
 PIECES = initPieces($("#piecesView"), {
   api, toast, text: advText, icon: (on) => svgI(on ? EYE : EYE_OFF), args: piecesArgs, sheetKey: piecesSheetKey,
