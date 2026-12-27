@@ -595,7 +595,7 @@ class Hand(Box):
         self.no(legs, [0, 0, 50], "run into another part")
         self.no(lambda: lamp(60), [-33, 0, 78], "side of the box", kind="block")
         self.no(lambda: solid_of("pin", ("c", 0, 0, 0, 30, 4, 4), ("c", 0, 0, 29, 60, 30, 30)), [0, 0, 0], "too narrow")
-        P = self.make(tee, "halves", pour_at=[44, 0, 40], **self.ACROSS)
+        P = self.make(peg, "block", pour_at=[17, 0, 0])
         self.assertTrue(any("meets the model here" in t for t in P["notes"]))
 
     def test_the_choice_is_kept_only_when_there_is_one(self):
