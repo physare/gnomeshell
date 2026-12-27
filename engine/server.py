@@ -2475,6 +2475,11 @@ def job_suggest(max_tilt):
     return {"point": list(res["point"]), "normal": list(res["normal"]), "overhang_pct": round(res["overhang_pct"], 2)}
 
 
+def job_held(pieces):
+    """What would hold each piece of a rigid shell, for the Cuts tab."""
+    return {"held": ms.held_pieces(_outer_or_scan(_latex())[0], pieces, STATE.setdefault("hold", {}))}
+
+
 def job_autosplit(pieces, next_id, frame, settings):
     latex = _latex()
     progress("Looking for more cuts")
@@ -2786,7 +2791,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 4", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 5", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
@@ -3917,7 +3922,7 @@ def _pieces_look(latex, a):
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "kind": got["kind"], "size": got["size"]})
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "kind": got["kind"], "size": got["size"]})
         print("@@look", flush=True)
     return {"ok": True}
 
@@ -4379,6 +4384,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_load_recent, data["name"]))
             if p == "/api/prep":
                 return self._send(200, self._busy(job_prep, data["op"], data.get("value")))
+            if p == "/api/held":  # asked on its own after a change, so it never makes another request wait its turn
+                return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_held, data.get("pieces") or []))
             if p == "/api/suggest":
                 return self._send(200, self._busy(job_suggest, data.get("max_tilt", 30)))
             if p == "/api/base":

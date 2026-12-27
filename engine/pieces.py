@@ -25,6 +25,7 @@ import flap
 import insert as ins
 import mold_shell as ms
 import moldbox
+import pour
 import room
 import seam
 import skin
@@ -135,6 +136,21 @@ def _copy(o, name):
     return moldbox._copy(o, name)
 
 
+def _air(original, J, spouts):
+    """Where air stays when the cast is poured, with no vent there yet: how
+    many places, how much, and the surface under it (3 corners a triangle)."""
+    s = J["settings"]
+    co, tris = ms._world_tris(original)
+    least = float(s.get("vent_min_mm3") or 100)
+    _, info = pour.suggest(co, tris, spouts, str(s.get("pour_from", "base")), float(s.get("vent_d_mm") or 6), float(s.get("vent_h_mm") or 20), least,
+                           float(s.get("pour_d_mm") or 20), float(s.get("pour_h_mm") or 30))
+    keep = [k for k, p in enumerate(info["pockets"]) if p["volume"] >= least]
+    if not keep:
+        return None
+    v, t = pour.trap_surface(co, tris, info, keep)
+    return {"count": len(keep), "cm3": round(sum(info["pockets"][k]["volume"] for k in keep) / 1000, 1), "at": np.round(np.asarray(v)[t].reshape(-1), 2).tolist()}
+
+
 def _less(target, other):
     ms._fast_bool(target, other, "DIFFERENCE")
     return target
@@ -143,8 +159,13 @@ def _less(target, other):
 def _sunk(o, z0, name="ms_tmp_sunk", by=0.05):
     """The model with its base a hair lower, so cutting it out leaves no film there."""
     c = _copy(o, name)
+    # a scanned base is never quite level: whatever faces down close to the floor is part of it
+    low = max(0.02, 0.004 * max(o.dimensions))
+    under = {k for f in c.data.polygons if f.normal.z < -0.9 and f.center.z < z0 + low for k in f.vertices}
     for v in c.data.vertices:
-        if v.co.z < z0 + 0.02:
+        if v.index in under and v.co.z < z0 + low:
+            v.co.z = z0 - by
+        elif v.co.z < z0 + 0.02:
             v.co.z -= by
     c.data.update()
     return c
@@ -597,14 +618,14 @@ def make(latex, J, most=FINE, progress=None):
     clearance_mm, seam (its id), cards, placed (the seam cards on the model),
     two, skin_pieces, cuts, pieces, frame, box, insert, back, settings, data,
     spouts, printer, measured, and the build's own: shell_kw, cards_made,
-    with_flaps and catches. Returns {"pieces", "notes"}."""
+    with_flaps and catches. Returns {"pieces", "air", "notes"}."""
     say = progress or (lambda t: None)
     if ms._open_edges(latex.data):
         raise Trouble("The model has holes in its surface. Press Repair mesh on the Scan tab.")
     say("Making a light copy of the model")
     o = lighter(latex, most)
     size = float(max(o.dimensions))
-    kind = None
+    kind = air = None
     with quick(size / (150.0 if most <= ROUGH else 330.0)):
         if J["method"] in advisor.BRUSHED:
             out, notes = _brushed(J, o, say, size / (150.0 if most <= ROUGH else 330.0))
@@ -615,6 +636,12 @@ def make(latex, J, most=FINE, progress=None):
                 raise Trouble(str(e))
         else:
             out, notes = _plaster(J, o, say)
+    if J["method"] in advisor.BRUSHED:
+        say("Finding where air gets stuck")
+        air = _air(next(q["obj"] for q in out if q["name"] == "ORIGINAL"), J, J.get("spouts") or [])
+        if air:
+            one = air["count"] == 1
+            notes.append(f"{air['count']} air pocket{'' if one else 's'} ({air['cm3']} cm³) {'has' if one else 'have'} no vent, marked red on the cast. Add {'one' if one else 'them'} under Air vents on the Scan tab.")
     co = ms._world_tris(latex)[0]
     apart(out, co.min(0), co.max(0))
-    return {"pieces": out, "notes": notes, "kind": kind, "size": size}
+    return {"pieces": out, "air": air, "notes": notes, "kind": kind, "size": size}

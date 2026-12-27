@@ -24,6 +24,7 @@ import mold_shell as ms
 
 NAME = "ROOMY"
 CELL, CELLS = 1.0, 240.0  # the finest grid, mm, and how many steps along the model at most
+PAST = 0.07               # how far a hollow reaches past the cut, mm
 SMALL_MM3 = 50.0          # a hollow smaller than this isn't worth a word
 
 
@@ -117,7 +118,9 @@ def _hollow(co, tree, pull, hs, c, flex):
         ms._remove(o)
         return None
     pad = 10 * c + 5
-    block = ms._region(hs, co.min(0) - pad * np.array((1, 1, 0)), co.max(0) + pad, "ms_tmp_block")
+    # a hair past the cuts: a wall lying exactly in the plane the shell is cut along leaves the cutting unsure
+    past = [((np.array(pt, float) - PAST * np.array(n, float) / np.linalg.norm(n)).tolist(), n) for pt, n in hs]
+    block = ms._region(past, co.min(0) - pad * np.array((1, 1, 0)), co.max(0) + pad, "ms_tmp_block")
     ms._fast_bool(o, block, "INTERSECT")
     ms._remove(block)
     return o

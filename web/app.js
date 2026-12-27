@@ -369,6 +369,7 @@ function refresh(o = {}) {
   [...S.selCuts].forEach((k) => { if (!cutIds.has(k)) S.selCuts.delete(k); });
   if (S.active != null && !cutIds.has(S.active)) S.active = null;
   paint(T);
+  askHeld(T);
   meter(T);
   drawScene(T, o.keepHandle);
   drawSlicePlan(T);
@@ -433,6 +434,35 @@ function paintPlain(m, col) {
   for (let i = 0; i < c.length; i += 3) { c[i] = col.r; c[i + 1] = col.g; c[i + 2] = col.b; }
   m.geometry.attributes.color.needsUpdate = true;
 }
+// Which pieces of a rigid shell would hook behind the model: how much faces the
+// wrong way does not say it, so the engine looks, a moment after the last change.
+let heldKey = "", heldT = 0, heldNow = null;
+function askHeld(T) {
+  const pieces = S.cuts.length ? T.pieces.map((P, i) => ({ ...pieceSpec(T, P), pull: T.pull[i].toArray() })) : [], key = pieces.length ? JSON.stringify([S.scan?.name, S.scan?.skin, outTri.n, pieces]) : "";
+  if (key === heldKey) return;
+  heldKey = key; heldNow = null; clearTimeout(heldT);
+  if (!key) return;
+  const ask = async (tries) => {
+    const r = busyNow() ? { busy: true } : await api("/api/held", { pieces }).catch(() => null);
+    if (heldKey !== key || !r) return;
+    if (r.busy) { if (tries) heldT = setTimeout(ask, 3000, tries - 1); return; }
+    heldNow = r.held; if (S.T) overNote(S.T);
+  };
+  heldT = setTimeout(ask, 900, 20);
+}
+function overNote(T) {
+  const pct = S.cuts.length ? (100 * T.bad / outTri.total) : null, badBy = T.badBy;
+  let worst = -1; badBy.forEach((b, i) => { if (worst < 0 || b > badBy[worst]) worst = i; });
+  const where = worst >= 0 && badBy[worst] > 0.25 * T.bad && T.pieces.length > 1 ? ` Most of it is on piece ${worst + 1}.` : "";
+  const held = (heldNow || []).map((h, i) => h && { n: i + 1, d: h.depth_mm }).filter(Boolean), one = held.length === 1;
+  $("#overNote").textContent = pct === null ? "Add a cut to see what would catch." :
+    held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind the model. ` +
+      (S.settings.piece_room !== false ? `The build leaves a hollow there to fill, so ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.` : `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.`) :
+    pct < 0.5 ? "Every piece pulls straight off." :
+    pct < 2 ? "A few small spots. Latex will flex past these." + where :
+    pct < 10 ? "Red areas face the wrong way for their piece." + where + " Split that piece, drag its arrow, or optimize a cut." :
+    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.";
+}
 function meter(T) {
   drawLabels(T); autosaveSoon();
   const bad = T.bad, badBy = T.badBy;
@@ -458,13 +488,7 @@ function meter(T) {
   $("#gl").setAttribute("aria-label", `3D view of ${S.scan?.name || "the scan"}${S.cuts.length ? `, ${T.pieces.length} pieces, ${pct.toFixed(1)}% overhang` : ""}`);
   $("#hudSub").textContent = !S.cuts.length ? "Add a cut to see it" :
     `${T.pieces.length} pieces${T.locked.length ? ` · ${T.locked.length} stuck` : ""}`;
-  let worst = -1; badBy.forEach((b, i) => { if (worst < 0 || b > badBy[worst]) worst = i; });
-  const where = worst >= 0 && badBy[worst] > 0.25 * bad && T.pieces.length > 1 ? ` Most of it is on piece ${worst + 1}.` : "";
-  $("#overNote").textContent = pct === null ? "Add a cut to see what would catch." :
-    pct < 0.5 ? "Every piece pulls straight off." :
-    pct < 2 ? "A few small spots. Latex will flex past these." + where :
-    pct < 10 ? "Red areas face the wrong way for their piece." + where + " Split that piece, drag its arrow, or optimize a cut." :
-    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.";
+  overNote(T);
   const w = $("#lockWarn");
   if (T.locked.length) {
     w.hidden = false;
@@ -3764,7 +3788,7 @@ function piecesArgs(id, pick) {
   const rigid = id === "plaster_piece", whole = rigid && seam === "one_piece", needs = (brushed || rigid) && !whole;
   const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
-  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? [{ id: 1, parent: null, ...two }] : P.cuts[n] || Object.values(P.cuts)[0];
+  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && P.two?.length ? P.two : [{ id: 1, parent: null, ...two }]) : P.cuts[n] || Object.values(P.cuts)[0];
   const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };

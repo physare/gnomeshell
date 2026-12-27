@@ -25,6 +25,7 @@ export const MATERIALS = {
   cast: { name: "Cast", color: "#8a9199", grain: 6, rough: 0.92, bump: 0.7, clear: 0 },
   original: { name: "Original", color: "#2b3566", grain: 0, rough: 0.6, bump: 0, clear: 0 },
 };
+const AIR = "#e0352b"; // the view's red: air that stays in the mold
 const SHADES = [0, -0.055, 0.05, -0.1, 0.09, -0.03, 0.025]; // pieces of one material side by side: the same color, a touch darker or lighter
 export function shadeOf(material, k) {
   const c = new THREE.Color(MATERIALS[material].color), h = c.getHSL({}, THREE.SRGBColorSpace), d = SHADES[k % SHADES.length];
@@ -226,9 +227,9 @@ export class Mold {
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.34 })); this.floor.receiveShadow = true; this.scene.add(this.floor);
     this.group = new THREE.Group(); this.scene.add(this.group);
   }
-  clear() { this.items.forEach((x) => { x.mesh.geometry.dispose(); x.mesh.material.dispose(); x.cap?.forEach((m) => m.material.dispose()); }); this.group.clear(); this.items = []; this.st.dirty = 2; }
+  clear() { this.items.forEach((x) => { x.mesh.geometry.dispose(); x.mesh.material.dispose(); x.cap?.forEach((m) => m.material.dispose()); x.air?.geometry.dispose(); x.air?.material.dispose(); }); this.group.clear(); this.items = []; this.st.dirty = 2; }
   // pieces with their files read: [{...piece, geo}]
-  put(list, size) {
+  put(list, size, air) {
     const had = new Map(this.items.map((x) => [x.q.name, x.on]));
     this.clear(); this.size = size;
     const count = {};
@@ -240,6 +241,11 @@ export class Mold {
       this.group.add(mesh);
       return { q, mesh, color, on: had.get(q.name) ?? q.shown };
     });
+    const cast = air && this.items.find((x) => x.q.name === "CAST");
+    if (cast) { // where air stays, on the cast itself
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(air.at), 3)); g.computeVertexNormals();
+      cast.air = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: AIR, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })); cast.mesh.add(cast.air);
+    }
     this.st.apply();
   }
   // how the two sides of a slit spread as the skin opens: the lips part, the back stays
@@ -274,6 +280,7 @@ export class Mold {
       u.transmission = cut ? 0 : u.userData.clear;
       if (!!u.clippingPlanes !== cut) u.needsUpdate = true;
       u.clippingPlanes = cut ? [x.plane = this.st.plane(m.position)] : null; u.clipShadows = cut;
+      if (x.air) { if (!!x.air.material.clippingPlanes !== cut) x.air.material.needsUpdate = true; x.air.material.clippingPlanes = u.clippingPlanes; }
       this.capped(x, cut && m.visible);
       u.emissive.copy(x.color); u.emissiveIntensity = this.picked?.includes(x.q.name) ? 0.32 : 0;
     }
@@ -282,7 +289,7 @@ export class Mold {
     const c = box.getCenter(new V3()), r = box.getSize(new V3()).length() / 2, k = this.key;
     k.target.position.copy(c); k.position.copy(c).add(new V3(-0.42, -0.55, 1.5).normalize().multiplyScalar(r * 3)); k.target.updateMatrixWorld();
     Object.assign(k.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: r * 0.5, far: r * 6 }); k.shadow.camera.updateProjectionMatrix();
-    k.shadow.normalBias = r / 700; k.shadow.needsUpdate = true;
+    k.shadow.normalBias = r / 350; k.shadow.bias = -0.0006; k.shadow.needsUpdate = true;
     this.floor.scale.setScalar(r * 14); this.floor.position.set(c.x, c.y, box.min.z - r * 0.002);
   }
   // the face of the cut: the plane drawn where it is inside the solid, which is where
@@ -454,7 +461,7 @@ export function initPieces(root, ctx) {
     if (seq !== p.seq || !P.on) { geo.forEach((q) => q.geo.dispose()); return false; }
     const other = panes.some((q) => q !== p && q.look && open_().includes(q)), first = !p.look || fresh; p.look = look;
     if (fresh) p.mold.clear();
-    p.mold.put(geo, look.size); list(p); say(p);
+    p.mold.put(geo, look.size, look.air); list(p); say(p);
     if (first) view.frame(other ? null : view.best()); // the second mold comes into the view as it is turned now
     return true;
   }

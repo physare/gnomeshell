@@ -46,6 +46,7 @@ Everything also works from Python (e.g. through a Blender MCP):
 import math
 import os
 import struct
+import zlib
 
 import bmesh
 import bpy
@@ -459,11 +460,19 @@ def cells_mask(cen, cells):
     return out
 
 
-def held_pieces(obj, specs):
-    """For each piece ({"hs" or "cells", "pull"}): what holds it, or None."""
+def held_pieces(obj, specs, kept=None):
+    """For each piece ({"hs" or "cells", "pull"}): what holds it, or None.
+    kept: a dict to keep the model's own part of the work in, for asking again
+    about other pieces of the same one."""
     co, tris = _world_tris(obj)
-    cen, nrm, area = _tri_data(co, tris)
-    H = Hold(co, tris, cen, nrm, area)
+    key = (zlib.crc32(np.ascontiguousarray(co).tobytes()), len(tris))
+    H = (kept or {}).get(key)
+    if H is None:
+        H = Hold(co, tris, *_tri_data(co, tris))
+        if kept is not None:
+            kept.clear()
+            kept[key] = H
+    cen, nrm = H.cen, H.nrm
     out_ = cen + nrm * 0.1  # just off the surface, where the shell is: a face that lies on a cut belongs to the piece it looks at
     out = []
     for q in specs or []:
