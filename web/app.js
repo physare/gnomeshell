@@ -433,7 +433,7 @@ function meter(T) {
   $("#overNote").textContent = pct === null ? "Add a cut to see what would catch." :
     pct < 0.5 ? "Every piece pulls straight off." :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
-    pct < 10 ? "Red areas face the wrong way for their piece." + where + " Split that piece, drag its arrow, or optimize a cut." :
+    pct < 10 ? "Red areas would catch: they face the wrong way for their piece, or another part is in front of them." + where + " Split that piece, drag its arrow, or optimize a cut." :
     "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.";
   const w = $("#lockWarn");
   if (T.locked.length) {

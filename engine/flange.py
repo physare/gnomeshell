@@ -501,7 +501,6 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     pt, n = plane(spec)
     say("Following the original along the parting line")
     co, tris = ms._world_tris(latex)
-    cen, nrm, area = ms._tri_data(co, tris)
     s = co @ np.array(n) - pt.dot(n)
     if s.max() < 2 or s.min() > -2:
         raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
