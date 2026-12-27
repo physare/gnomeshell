@@ -1,4 +1,4 @@
 {
-  "version": "0.36.1",
-  "notes": "- The estimated cost of a plaster piece mold now counts the plaster its pieces really take, and the printed box and dams. It comes out higher than before. Until you show or build the pieces, it is a first guess from the model's surface.\n- New in 0.36.0: plaster piece molds, under Mold box. No plaster mold has been printed and poured this way yet, so try it on something small first."
+  "version": "0.37.0",
+  "notes": "- Mold box: place the pour opening yourself. Press Place on model and click a spot that faces the base; Suggested place goes back. It stays on the model when you turn, size, undo or reopen. A place that traps air or will not work is explained.\n- Two halves: the printed bed now stands up under parts that hang over it, so the first pour of rubber cannot run beneath them. It still lifts straight off.\n- A side or end too big for the printer is split into parts that overlap, with about four times the glued surface of the old cut.\n- Overhang at the cut now counts what still catches after the bed, on both halves.\n- None of this has been tested with a real pour yet, so try it on something small first."
 }

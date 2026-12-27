@@ -845,6 +845,32 @@ class Engine(unittest.TestCase):
         self.assertIn("flat relief", no["unsuited"])
         self.assertNotIn("previews", no)
 
+    def test_the_pour_opening_goes_along_with_the_model(self):
+        """The screen keeps the place on the scan as loaded and puts it through the engine's "frame"."""
+        sv = self.sv
+        info = sv.job_load(self.stl["vase"], "Spot.stl")
+        at = Vector((6.0, 3.0, 0.0))
+        spec = lambda i: {"kind": "halves", "pour_at": list(Matrix(i["frame"]) @ at)}  # noqa: E731
+        near = lambda i, want: self.assertLess((Matrix(i["frame"]) @ at - Vector(want)).length, 0.02)  # noqa: E731
+        near(info, (6, 3, 0))
+        old = sv.job_box_preview(spec(info))
+        self.assertEqual(old["pour"]["by"], "hand")
+        turned = sv.job_prep("rotate", {"axis": "z", "deg": 90})
+        near(turned, (-3, 6, 0))
+        sized = sv.job_prep("scale", [1.5, 1.5, 1.5])
+        near(sized, (-4.5, 9, 0))
+        self.assertEqual([round(v, 1) for v in sv.job_box_preview(spec(sized))["pour"]["at"][:2]], [-4.5, 9.0])
+        near(sv.job_prep("undo"), (-3, 6, 0))
+        near(sv.job_prep("redo"), (-4.5, 9, 0))
+        near(sv.job_load_recent("Spot"), (-4.5, 9, 0))  # opened again, as it was left
+        over = sv.job_prep("rotate", {"axis": "x", "deg": 180})  # stood on its head: the place faces away from the base now, and that is said
+        no = sv.job_box_preview(spec(over))
+        self.assertIn("faces away", no["unsuited"])
+        self.assertTrue(no["pour"]["bad"])
+        near(sv.job_prep("reset"), (6, 3, 0))
+        with self.assertRaises(RuntimeError):
+            sv.job_box_build({"kind": "face", "pour_at": ["x", 1, 2]}, sv.load_settings())
+
     def test_a_planned_skin_is_not_used(self):
         sv = self.sv
         sv.job_load(self.stl["plaque"], "Skin.stl")
