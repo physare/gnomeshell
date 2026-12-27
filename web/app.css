@@ -309,6 +309,8 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 .plabel.sel { background: var(--c); color: var(--bar); }
 
 /* cut card buttons */
+.acts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.acts-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .card-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* layouts */
@@ -464,7 +466,7 @@ h2 { font-size: 11px; margin-top: 4px; }
 .cast-card[hidden], .cast-row[hidden], .cast-note[hidden] { display: none; }
 .cast-top { display: flex; align-items: center; gap: 7px; }
 .cast-top h2 { margin: 0; }
-.cast-top output { margin-left: auto; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.cast-top output { margin-left: auto; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 .cast-top output small { font-size: 12.5px; font-weight: 400; color: var(--muted); }
 .pills.cast-mats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pills.cast-mats button { padding-inline: 4px; }
@@ -474,7 +476,7 @@ h2 { font-size: 11px; margin-top: 4px; }
 .cast-row > :first-child { color: var(--muted); }
 .cast-row > :last-child { margin-left: auto; }
 .cast-row > .strong { margin-left: auto; font-variant-numeric: tabular-nums; }
-.cast-row > .strong + select { margin-left: 0; }
+.cast-row > .strong ~ * { margin-left: 0; }
 .cast-row select, .cast-row input { width: auto; height: 28px; padding: 3px 6px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 12.5px; }
 .cast-row input { width: 76px; text-align: right; }
 .cast-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
@@ -755,6 +757,13 @@ body.no-panel .panel { display: none; }
 .adv .row-label { margin-top: 4px; }
 .adv-shell { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; font-size: 12.5px; line-height: 1.45; }
 .adv-shell p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
+.prods { display: grid; gap: 6px; }
+.prod { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; min-height: 44px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.4; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.prod:hover { border-color: var(--latex); }
+.prod[aria-checked=true] { border-color: var(--latex); background: var(--gold-soft); }
+.prod-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 500; font-size: 13px; }
+.prod-cost { font-weight: 500; font-variant-numeric: tabular-nums; }
+.prod-facts, .prod-use { grid-column: 1 / -1; color: var(--muted); font-variant-numeric: tabular-nums; }
 .adv-src { display: grid; gap: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .adv-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 /* room to read: building waits on the other tabs, and the scene list keeps to a few rows */
@@ -798,7 +807,7 @@ body.no-panel .panel { display: none; }
 /* a narrow panel: labels over their fields, so neither is cut short */
 @media (max-width: 760px) {
   .mold-pane .fields label:not(.check) { flex-direction: column; align-items: stretch; gap: 3px; }
-  .mold-pane .fields label > input, .mold-pane .fields label > select, .res-form .two { width: 100%; }
+  .mold-pane .fields label > input, .mold-pane .fields label > select, .mold-pane .fields label > .dd, .res-form .two { width: 100%; }
 }
 @media (max-width: 620px) { .ptabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .res-row { grid-template-columns: minmax(0, 1fr); } .res-row .chip { justify-self: start; } }
 
@@ -839,6 +848,7 @@ body.no-panel .panel { display: none; }
 .adv-place .gap-row[aria-pressed=true] { border-color: var(--latex); }
 .adv-place .btn { justify-self: start; }
 .chip.adv-pill { border: 1px solid var(--line-2); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+@media (max-width: 760px) { .chip.adv-pill, .adv-show { min-height: 44px; } .adv-pills { align-items: center; } }
 .chip.adv-pill:hover, .chip.adv-pill[aria-pressed=true] { border-color: var(--latex); }
 .plabel.mark { pointer-events: none; }
 button.plabel.mark { pointer-events: auto; }

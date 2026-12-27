@@ -248,12 +248,16 @@ def _known(facts):
 def _hand_thickness(key, data):
     """(mm, what to say about it) for a mother mold laid up by hand."""
     name, t = data["mothers"][key]["name"].lower(), _known(data["mothers"][key]["facts"])
-    why = "GnomeShell doesn't build this piece yet. The shape follows the cuts and the outside of the skin."
+    why = "GnomeShell does not build this piece yet. The shape follows the cuts and the outside of the skin."
     if t is not None:
         return t, f"{why} Drawn {t:g} mm thick, the least its data sheet gives."
     if key == "plaster":
         t = float(data["limits"]["plaster_shell_mm"]["value"])
         return t, f"{why} No thickness is published for it. Drawn {t:g} mm thick, the wall set under Limits."
+    if key == "fiberglass":
+        n, F = float(data["limits"]["fiberglass_layers"]["value"]), data["mothers"][key]["facts"]
+        t = n * float(F["layer_mm"]["value"])
+        return t, f"{why} Drawn {t:.1f} mm thick, for the {n:g} layers of mat set under Limits."
     return NEUTRAL_MM, f"{why} No thickness is known for {name}, so it is drawn {NEUTRAL_MM:g} mm thick. That is not advice."
 
 
@@ -302,7 +306,7 @@ def _brushed(J, latex, say, voxel):
             out.append(_piece(q["obj"], q["name"], q["label"], rubber, "half", q["pull"]))
         for q in parts:
             out.append(_piece(q["obj"], q["name"], q["label"], "printed", "flange", (0, 0, 0), only="apart",
-                              about="Stands along the parting line while the first half is brushed, then comes away. It isn't part of the finished mold."))
+                              about="Stands along the parting line while the first half is brushed, then comes away. It is not part of the finished mold."))
         ext = None
         if float(s.get("pour_extend_mm") or 0) > 0:
             ext = ms.make_pour_extension(outer, float(s["pour_extend_mm"]), float(s.get("pour_flare_deg") or 0))
@@ -324,7 +328,7 @@ def _brushed(J, latex, say, voxel):
             say("Opening the skin along its seam")
             opens, lost = _slits(body, latex, J["cards"], t, size, (max(thick, 0.3), width) if rubbed else None)
             if lost + int(J.get("cards_left") or 0):
-                notes.append("One opening along a part held out isn't shown. It has to be cut by hand.")
+                notes.append("One opening along a part held out is not shown. It has to be cut by hand.")
         if seams == "multi_piece":
             why = "GnomeShell builds a flange for one seam, not for a skin in this many pieces. The skin is shown parted along the cuts, without edges or keys."
             for o, spec in _split(body, J["skin_pieces"], "SKIN"):
@@ -341,10 +345,10 @@ def _brushed(J, latex, say, voxel):
         th, about = _hand_thickness(mother, data)
         kw.update(shell_style="CONTOUR", contour_mm=th, strip_w_mm=max(18.0, 0.05 * size), strip_t_mm=th, foot_mm=max(8.0, 0.02 * size), bump_r_mm=0.0, stand_h_mm=0.0, notch_gap_mm=1e6, hole_d_mm=0.0, insert=None)
         if J.get("insert"):
-            notes.append("The insert locks into a printed mother mold, so it isn't shown here.")
+            notes.append("The insert locks into a printed mother mold, so it is not shown here.")
     elif J.get("insert") and str(kw["shell_style"]) == "CONTOUR":
         kw["insert"] = None
-        notes.append("The insert needs the Box shell style, so it isn't shown here.")
+        notes.append("The insert needs the Box shell style, so it is not shown here.")
     round_ = plain = two or outer
     if placed and not done:  # the build's own room for the flaps; what it does for a finished skin is nothing
         round_, collar = J["with_flaps"](latex, plain, placed, bool(two))
@@ -361,7 +365,7 @@ def _brushed(J, latex, say, voxel):
     for k, card in enumerate(made, 1):
         o = _copy(card, f"SEAM_CARD_{k}")
         out.append(_piece(o, o.name, f"Seam card {k}" if len(made) > 1 else "Seam card", "printed", "card", only="apart",
-                          about="Stands against the original while the skin is brushed over it, then comes out of the flap. It isn't part of the finished mold." if rubbed else
+                          about="Stands against the original while the skin is brushed over it, then comes out of the flap. It is not part of the finished mold." if rubbed else
                           "Printed with the shell. The loaded model is a finished skin, so no flap is added here and the mother mold leaves no room for one."))
     for q in made + rubbed:
         ms._remove(q)
@@ -378,7 +382,7 @@ def _brushed(J, latex, say, voxel):
         ms._remove(room)
         out.append(_piece(sil, "INSERT", "Silicone insert", "silicone", "insert", (0, 0, -1)))
         out.append(_piece(holder, "HOLDER", "Insert holder", "printed", "holder", (0, 0, -1)))
-        out.append(_piece(cup, "CUP", "Insert mold", "printed", "cup", shown=False, about="The silicone insert is cast in this. It isn't part of the finished mold."))
+        out.append(_piece(cup, "CUP", "Insert mold", "printed", "cup", shown=False, about="The silicone insert is cast in this. It is not part of the finished mold."))
     out += _inner(original, cast)
     return out, notes
 
@@ -429,7 +433,7 @@ def _poured(J, latex, say):
         role = "bed" if q["kind"] == "bed" else "vent" if q["kind"] == "vent" else "base" if "_BASE" in q["name"] else "wall"
         out.append(_piece(q["obj"], q["name"], q["label"], "printed", role, q["pull"], q["order"]))
         if role == "bed":
-            out[-1].update(shown=False, swap=["RUBBER_2", "BOX_BASE_2"], about="Holds the original while the first half is poured, then comes off for the second. It isn't part of the finished mold.")
+            out[-1].update(shown=False, swap=["RUBBER_2", "BOX_BASE_2"], about="Holds the original while the first half is poured, then comes off for the second. It is not part of the finished mold.")
     for q in looks:
         if q["kind"] == "original":
             q["obj"].name = "ms_look_original"
@@ -449,7 +453,7 @@ def _plaster(J, latex, say):
     t = float(J["data"]["limits"]["plaster_wall_mm"]["value"])
     known = _known(J["data"]["materials"]["plaster_piece"]["facts"])
     t = known if known is not None else t
-    why = "GnomeShell doesn't build plaster piece molds yet. The shape is a block parted along the cuts, without keys. " + \
+    why = "GnomeShell does not build plaster piece molds yet. The shape is a block parted along the cuts, without keys. " + \
         (f"Drawn {t:g} mm thick at its thinnest, from the data sheet." if known is not None else f"No thickness is published for it. Drawn with a {t:g} mm wall, the one set under Limits.")
     say("Shaping the plaster")
     co = ms._world_tris(latex)[0]

@@ -1,4 +1,4 @@
 {
-  "version": "0.33.1",
-  "notes": "- The Mold advisor no longer overstates how much surface still catches with two pieces: it now counts each piece coming off at its best angle, as the Cuts tab does."
+  "version": "0.34.0",
+  "notes": "- Choose the product: each mold material on the Mold tab lists the products to pick from, 20 in all, with hardness, stretch, thickness and what the whole mold comes to in each. For urethane and silicone, the best match for the shape, the casting material and the number of casts comes first, with the reasons.\n- The amounts, cost, time and build sheet follow the product you pick, and the choice is kept with the scan.\n- Fiberglass mother molds have a price: mat and resin for 4 layers, which you can change under Limits. Totals for big pieces are complete now.\n- Changed advice: a softer urethane is now considered for pieces with thin parts, so some small, intricate concrete pieces go to poured urethane instead of silicone."
 }

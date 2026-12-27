@@ -24,7 +24,7 @@ UNITS = {"kg": ("kg", 1.0), "g": ("kg", 0.001), "lb": ("kg", 0.45359237), "oz": 
          "l": ("l", 1.0), "ml": ("l", 0.001), "gal": ("l", 3.785411784), "qt": ("l", 0.946352946), "floz": ("l", 0.0295735296)}
 UNIT_WORD = {"l": "L", "floz": "fl oz"}
 OTHER = {"filament": "Printer filament", "release_agent": "Release agent", "sealer": "Sealer",
-         "fiber": "Glass fiber"}
+         "fiber": "Glass fiber", "fiberglass_mat": "Fiberglass mat", "fiberglass_resin": "Fiberglass resin", "fiberglass_hardener": "Fiberglass hardener"}
 PRINT_SKIN_MM = 0.9  # two printed lines
 BOX_PLATE_MM, BOX_EAR_MM = 6.0, 18.0  # a mold box's base plate, and how far its ends stick out (PLATE and EAR in moldbox.py)
 HOURS = {"min": 1 / 60, "h": 1.0, "d": 24.0, "w": 168.0}
@@ -38,7 +38,7 @@ LIFE = {("urethane", "concrete"): ([250, 1000], "pt_life")}
 def names(data):
     """Everything that can have a price: {key: name}."""
     out = {k: v["name"] for k, v in data["materials"].items()}
-    out.update({k: v["name"] + " mother mold" for k, v in data["mothers"].items() if k != "printed"})
+    out.update({k: v["name"] + " mother mold" for k, v in data["mothers"].items() if k not in ("printed", "fiberglass")})
     return dict(out, **OTHER)
 
 
@@ -179,6 +179,12 @@ def mold_box_shape(m, x, L):
 
 # ------------------------------------------------------------ cost
 
+def _rows(prices, key, data):
+    """The prices for a material, of the product in use only. The person's own price is for whatever they buy."""
+    pid = (data["materials"].get(key) or {}).get("product")
+    return [r for r in prices.get(key) or [] if r.get("own") or not pid or r.get("for") in (None, pid)]
+
+
 def _life(x, mat, casting):
     """The published number of casts from one mold: ([least, most], source) or None."""
     for k in LIFE_KEYS:
@@ -197,6 +203,15 @@ def _mother_kg(mo, m, waste):
         t, rho = advisor._mid((F.get("thickness_mm") or {}).get("value")), advisor._mid((F.get("density_g_cc") or {}).get("value"))
         w = None if t is None or rho is None else m["skin_mm2"] * t / 1e6 * rho
     return None if w is None else w * waste
+
+
+def laminate(mo, m, waste):
+    """What a fiberglass shell takes: (mat kg, resin kg, resin L), waste included."""
+    kg, F = _mother_kg(mo, m, waste), mo["facts"]
+    glass, resin = (advisor._mid((F.get(k) or {}).get("value")) for k in ("glass_pct", "resin_g_cc"))
+    if None in (kg, glass, resin):
+        return None, None, None
+    return kg * glass / 100, kg * (1 - glass / 100), kg * (1 - glass / 100) / resin
 
 
 def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, insert_l=None):
@@ -219,6 +234,12 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
             printed("Flange", flange_shape(m, settings), None)
         if insert_l:
             lines.append({"what": "Insert", "key": "insert_silicone", "name": "Silicone", "kg": None, "l": insert_l, "note": None})
+    elif mo and mo["id"] == "fiberglass":
+        mat_kg, res_kg, res_l = laminate(mo, m, waste)
+        lines.append({"what": "Mother mold", "key": "fiberglass_mat", "kg": mat_kg, "l": None, "note": None})
+        lines.append({"what": "Mother mold", "key": "fiberglass_resin", "kg": res_kg, "l": res_l, "note": None})
+        if x["seam"]["id"] in ("two_piece", "multi_piece"):
+            printed("Flange", flange_shape(m, settings), None)
     elif mo:
         lines.append({"what": "Mother mold", "key": mo["id"], "kg": _mother_kg(mo, m, waste), "l": None, "note": None})
         if mo["id"] == "plaster":  # plaster with fiber: how much fiber isn't known
@@ -237,7 +258,7 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
             f = molds if k == x["id"] else 1
             kg = None if any(q["kg"] is None for q in mine) else sum(q["kg"] for q in mine) * f
             l = None if any(q["l"] is None for q in mine) else sum(q["l"] for q in mine) * f  # noqa: E741
-            b = buy(kg, l, prices.get(k) or []) if kg or l else None
+            b = buy(kg, l, _rows(prices, k, data)) if kg or l else None
             got[k] = b
             if b is None:
                 whole = False
@@ -256,7 +277,7 @@ def cost(x, mo, m, inp, data, prices, settings, original=False, built=None, inse
     out = {"lines": lines, "buys": [dict(b, key=k, name=word.get(k, k)) for k, b in got.items() if b], "complete": whole,
            "used": round(used, 2) if known else None, "buy": round(spent, 2) if known else None, "casts": inp["casts"], "life": None, "molds": [1, 1], "per_cast": None,
            "extras": [dict({q: r.get(q) for q in ("product", "size", "price", "seller", "url", "read", "own")}, name=OTHER[k], key=k)
-                      for k in ["release_agent", "sealer"] + ["fiber"] * any(q["key"] == "fiber" for q in lines) for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
+                      for k in ["release_agent", "sealer"] + ["fiber"] * any(q["key"] == "fiber" for q in lines) + ["fiberglass_hardener"] * any(q["key"] == "fiberglass_resin" for q in lines) for r in (prices.get(k) or [])[:1]]}  # how much of these a mold takes isn't known
     life = _life(x, mat, inp["casting"])
     if life:
         (lo, hi), src = life
@@ -361,6 +382,9 @@ def ready_text(r):
 
 def add_to(advice, data, prices, settings, original=False, built=None, insert_l=None):
     """Put the cost and the time on every method and mother mold of an advice. The order stays as it is."""
+    base = data
+    L = {k: float(v["value"]) for k, v in data["limits"].items()}
+    data = advisor.with_products(base, advice.get("picks"))
     for x in advice["methods"]:
         opts, by = [], {}  # by mother mold, kept here: the methods share their list of mother molds
         for mo in x["mothers"] or [None]:
@@ -371,4 +395,11 @@ def add_to(advice, data, prices, settings, original=False, built=None, insert_l=
             if mo is not None:
                 by[mo["id"]] = {"used": e["cost"]["used"], "buy": e["cost"]["buy"], "complete": e["cost"]["complete"], "ready": e["ready"]["text"], "ready_complete": r["complete"]}
         x["estimate"] = dict(opts[0], mothers=by)
+        for p in x.get("products") or []:  # what the same mold comes to in each product
+            own = advisor.with_products(base, {x["id"]: p["id"]})
+            mat, mo = own["materials"][x["id"]], (x["mothers"] or [None])[0]
+            y = dict(x, amount=advisor._rounded(advisor._amount(x["id"], advice["measures"], own, L, mat)))
+            c, r = cost(y, mo, advice["measures"], advice["inputs"], own, prices, settings, original, (built or {}).get(x["id"]), insert_l), ready(y, mo, own)
+            p.update(cost={"used": c["used"], "buy": c["buy"], "complete": c["complete"], "rubber": c["lines"][0]["used"] is not None}, ready=ready_text(r), ready_complete=r["complete"],
+                     facts={k: mat["facts"].get(k) for k in ("hardness_shore_a", "elongation_pct", "tear", "thickness_mm")})
     return advice

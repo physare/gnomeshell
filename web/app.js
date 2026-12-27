@@ -13,7 +13,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.33.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.34.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3476,14 +3476,14 @@ const ADV_VERDICT = { suited: ["Suited", ""], possible: ["Possible", " warn"], u
 const ADV_FACTS = {
   density_g_cc: ["Density", "g/cm³"], wet_density_g_cc: ["Density, wet", "g/cm³"], solids_pct: ["Solids", "%"], water_per_100: ["Water per 100 plaster", ""],
   hardness_shore_a: ["Hardness", "Shore A"], elongation_pct: ["Elongation", "%"], tear: ["Tear strength", ""], shrinkage_pct: ["Shrinkage", "%"],
-  thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"],
+  thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"], layer_mm: ["One layer", "mm"], glass_pct: ["Glass by weight", "%"], resin_g_cc: ["Resin density", "g/cm³"],
 };
 const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
-const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Design from the original", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
+const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Planned skin", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
 const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
 function advSource(id, text) {
   const s = ADV.r.sources[id];
-  return s ? `<a href="${maskEsc(s.url)}" target="_blank" rel="noopener" title="${maskEsc(`${s.maker}: ${s.title}. Read ${s.read} (${s.how}).`)}">${maskEsc(text || s.maker)}</a>` : "";
+  return s ? `<a href="${maskEsc(s.url)}" target="_blank" rel="noopener" title="${maskEsc(`${s.maker}: ${s.title}. Read ${priceDay(s.read)} (${s.how}).`)}">${maskEsc(text || s.maker)}</a>` : "";
 }
 function advFacts(facts) {
   const used = [];
@@ -3497,7 +3497,7 @@ function advFacts(facts) {
   });
   return `<dl class="kv">${rows.join("")}</dl>` + (used.length ? `<div class="adv-src">${used.map((id) => {
     const s = ADV.r.sources[id];
-    return `<span>${advSource(id, `${s.maker}: ${s.title}`)}, read ${s.read} (${maskEsc(s.how)})</span>`;
+    return `<span>${advSource(id, `${s.maker}: ${s.title}`)}, read ${priceDay(s.read)} (${maskEsc(s.how)})</span>`;
   }).join("")}</div>` : "");
 }
 const advGroup = (key, head, body, extra = "") => `<details class="group${extra}" data-adv="${key}"${ADV.open.has(key) ? " open" : ""}><summary>${head}</summary><div class="group-body">${body}</div></details>`;
@@ -3533,14 +3533,42 @@ function readyBody(x) {
       <dt class="strong">Mold ready to use</dt><dd class="strong">${r.text ? maskEsc(r.text) + (r.complete ? "" : ", incomplete") : estNone}</dd></dl>
     <p class="adv-note">Temperature and humidity change it. Working and printing time not included.</p>`;
 }
+// ---- the products of one material, the best match first; the one picked is what the card's amounts are for
+function advProducts(x) {
+  if (!x.products.length) return "";
+  const say = (f, u) => { // a figure borrowed from another product (it has a note) is left to Material facts
+    if (f?.value == null || f.note?.includes("not ")) return null;
+    return [...new Set([].concat(f.value))].map((v) => v.toLocaleString("en-US") + (u === "%" ? "" : u)).join(" to ") + (u === "%" ? "%" : "");
+  };
+  const rows = x.products.map((p) => {
+    const F = p.facts, facts = [say(F.hardness_shore_a, "") && `Shore A ${say(F.hardness_shore_a, "")}`, say(F.elongation_pct, "%") && `Stretches ${say(F.elongation_pct, "%")}`, x.mothers.length && `${say(F.thickness_mm, " mm")} thick`].filter(Boolean);
+    return `<button type="button" class="prod" role="radio" aria-checked="${p.id === x.product}" data-prod="${p.id}" data-for="${x.id}"><span class="prod-name">${maskEsc(p.name)}${p.best && x.id !== "latex" ? '<span class="chip">Best match</span>' : ""}</span>
+      <span class="prod-cost">${p.cost.rubber ? `${usd(p.cost.buy)}${p.cost.complete ? "" : ", incomplete"}` : '<span class="faint">No price</span>'}</span>
+      <span class="prod-facts">${facts.join(" · ")}</span><span class="prod-use">${maskEsc(p.use)}</span></button>`;
+  }).join("");
+  const now = x.products.find((p) => p.id === x.product);
+  return advGroup(x.id + ":products", `<span>Product<span class="est-facts"><span>${maskEsc(now.name)}</span></span></span>`, `
+    <ul class="adv-list">${x.product_why.map((r) => `<li><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("")}</ul>
+    <div class="prods" role="radiogroup" aria-label="${maskEsc(x.name)}: product">${rows}</div>
+    <p class="adv-note">Prices are for one whole mold, in whole containers.</p>`);
+}
+function advProduct(key, id) { // a product picked: the best match again is no choice of its own
+  const x = ADV.r.methods.find((m) => m.id === key);
+  if (id === x.product) return;
+  ADV.picks = { ...ADV.picks }; delete ADV.picks[key];
+  if (!x.products.find((p) => p.id === id).best) ADV.picks[key] = id;
+  ADV.open.add(key);
+  advAsk().then(() => $(`#advOut [data-for="${key}"][data-prod="${id}"]`)?.focus({ preventScroll: true }));
+}
 function advCard(x) {
   const a = x.amount, reasons = x.reasons.map((r, i) => `<li class="${r.points <= -100 ? "stop" : r.good ? "good" : "less"}"><span>${advReason(x, r, i)}${r.source ? ` ${advSource(r.source)}` : ""}</span>${advPlace(x.id + "|" + i)}</li>`).join("");
   const shells = x.mothers.map((m) => `<div class="adv-shell"><span>${maskEsc(m.name)}</span>${advChip(m.verdict)}<p>${advText(m.why)}</p><p class="faint">${estCost(x.estimate.mothers[m.id])}. ${estReady(x.estimate.mothers[m.id].ready, x.estimate.mothers[m.id].ready_complete)}.${m.id === "plaster" ? " Glass fiber: amount unknown." : ""}</p></div>`).join("");
-  const kv = [["Example", maskEsc(x.example)], [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
+  const kv = [...(x.products.length ? [] : [["Example", maskEsc(x.example)]]), [x.id === "plaster_piece" || !x.mothers.length ? "Wall" : "Skin thickness", `${a.thickness_mm} mm`],
     ["Build-up", maskEsc(a.coats)], ["To mix", `<span title="${maskEsc(`Estimate: ${a.how}, with extra for waste.`)}">${x.id === "plaster_piece" ? advKg(a.kg) : `${advL(a.l)} · ${advKg(a.kg)}`}</span>`]];
   const body = `<button type="button" class="btn adv-look" data-pieces="${x.id}">${svgI(EYE)}Preview the pieces</button><div class="adv-pills">${advPill(x)}<span class="chip plain">${maskEsc(x.mother)}</span></div>
     ${ADV.sel?.key === x.id + "|seam" ? advPlace(x.id + "|seam") : ""}
     ${advSimilar(x.id)}
+    ${advProducts(x)}
     <ul class="adv-list">${reasons}</ul>
     <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
     ${advGroup(x.id + ":cost", "<span>Estimated cost</span>", costBody(x))}
@@ -3550,7 +3578,7 @@ function advCard(x) {
     ${shells ? advGroup(x.id + ":shells", "<span>Mother mold options</span>", shells + (x.mothers[0] ? `<div class="row-label">${maskEsc(x.mothers[0].name)}</div>` + advFacts(x.mothers[0].facts) : "")) : ""}
     ${advGroup(x.id + ":facts", "<span>Material facts</span>", advFacts(x.facts))}
     <p class="adv-note">${maskEsc(x.support.text)}</p>
-    <div class="card-acts"><button type="button" class="btn sm" data-resuse="${x.id}">Record a result</button><button type="button" class="btn sm" data-sheet="${x.id}">Build sheet</button>${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
+    <div class="acts-grid"><button type="button" class="btn" data-resuse="${x.id}">Record a result</button><button type="button" class="btn" data-sheet="${x.id}">Build sheet</button>${x.links.map((l) => `<button type="button" class="btn" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
   return advGroup(x.id, `<span>${maskEsc(x.name)}<span class="est-facts"><span>${estCost(x.estimate.cost)}</span><span>${estReady(x.estimate.ready.text, x.estimate.ready.complete)}</span></span></span>${advChip(x.verdict)}`, body, " adv");
 }
 function advMeasured(r) {
@@ -3578,13 +3606,13 @@ function advRender() {
     ${advGroup("unknown", "<span>Not judged from the model</span>", `<ul class="adv-list">${r.unknown.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ul>`)}`;
 }
 function advReset() {
-  ADV.r = null; ADV.sel = null; ADV.seq++; ADV.open.clear(); advRender();
+  ADV.r = null; ADV.sel = null; ADV.picks = {}; ADV.seq++; ADV.open.clear(); advRender();
   if (curTab() === "mold") setTimeout(() => { advOpen(); resOpen(); }, 0);
 }
 function advShow(r) {
   const top = ADV.r?.methods[0].id, picked = ADV.sel;
-  ADV.r = r; ADV.sel = null; ADV.again = null;
-  if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); }
+  ADV.r = r; ADV.sel = null; ADV.again = null; ADV.picks = r.inputs.products || {};
+  if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); ADV.open.add(r.methods[0].id + ":products"); }
   $("#advCasting").value = r.inputs.casting; if (CAST) { CAST.casting = r.inputs.casting; showCast(); }
   $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
   advRender(); if (picked) refresh({ keepHandle: true });
@@ -3681,7 +3709,7 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     const same = (a, b) => new V3(...a.point).distanceTo(new V3(...b.point)) < 5;
     SEAM.cards.push(...cards.filter((c) => !SEAM.cards.some((q) => same(c, q))));
     renderSeam(); updateSeam();
-    if (none) toast(`A flat card can't follow ${none > 1 ? `${none} of the openings, so they have` : `${own.length > 1 || s.main ? "one of the openings" : "this opening"}, so it has`} to be cut by hand.`);
+    if (none) toast(`A flat card cannot follow ${none > 1 ? `${none} of the openings, so they have` : `${own.length > 1 || s.main ? "one of the openings" : "this opening"}, so it has`} to be cut by hand.`);
     if (apart) return;
   } else if (to === "Mold box") { advRender(); boxFrom(x.id); }
   else if (to === "Two-piece skin") {
@@ -3736,7 +3764,7 @@ function piecesArgs(id, pick) {
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
   const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? [{ id: 1, parent: null, ...two }] : P.cuts[n] || Object.values(P.cuts)[0];
   const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
-  if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} can't come off as set. Change one of their arrows on the Cuts tab.`);
+  if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
   const pieces = a.pieces.map(({ slice, ...p }) => p);
   return { mother, model, cuts_from: from,
@@ -3795,7 +3823,7 @@ async function sheetOpen(method) {
   }, true);
   if (!ok) win.close();
 }
-const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value });
+const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value, products: ADV.picks || {} });
 function advLimits() {
   const f = (u) => (advUS() ? { kg: 2.20462, l: 0.264172 }[u] || 1 : 1), un = (u) => (advUS() ? { kg: "lb", l: "gal" }[u] || u : { l: "L" }[u] || u);
   $("#advLimitList").innerHTML = ADV.opt.limits.map((l) => `<label for="lim_${l.id}">${maskEsc(l.label)}${l.unit ? ` (${un(l.unit)})` : ""}<input id="lim_${l.id}${l.unit === "mm" && !l.id.endsWith("_mm") ? "_mm" : ""}" data-lim="${l.id}" data-f="${f(l.unit)}" type="number" step="any" value="${+(l.value * f(l.unit)).toFixed(3)}"></label>`).join("");
@@ -3836,7 +3864,15 @@ $("#advGo").onclick = advAsk;
   if (ADV.r) advAsk();
 }));
 $("#advOut").addEventListener("toggle", (e) => { const k = e.target.dataset?.adv; if (k) ADV.open[e.target.open ? "add" : "delete"](k); }, true);
+$("#advOut").addEventListener("keydown", (e) => { // the arrow keys move along the products, Enter or Space picks one
+  const at = e.target.closest("[data-prod]"), way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (!at || !way) return;
+  e.preventDefault(); e.stopPropagation();
+  const all = [...at.parentElement.children]; all[(all.indexOf(at) + way + all.length) % all.length].focus();
+});
 $("#advOut").addEventListener("click", (e) => {
+  const prod = e.target.closest("[data-prod]");
+  if (prod) { advProduct(prod.dataset.for, prod.dataset.prod); return; }
   const use = e.target.closest("[data-resuse]")?.dataset.resuse, row = e.target.closest("[data-res]")?.dataset.res;
   if (use) { resNew(ADV.r.methods.find((m) => m.id === use)); return; }
   if (row) { resEdit(row); return; }
@@ -4033,8 +4069,8 @@ function boxRender() {
   $("#boxPourRow").hidden = r.kind !== "halves";
   $("#boxKv").innerHTML = boxNumbers(r);
   const notes = [...r.notes];
-  if (r.too_big?.length) notes.push(S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Glue those joints so they don't leak.`
-    : `${r.too_big.join(", ")} won't fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`);
+  if (r.too_big?.length) notes.push(S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Glue those joints so they do not leak.`
+    : `${r.too_big.join(", ")} will not fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`);
   $("#boxNotes").innerHTML = notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
 }
 const boxStart = (m) => ADV.r?.methods.find((x) => x.id === m)?.amount.thickness_mm; // the method's own wall, once the advisor has it
@@ -4108,10 +4144,10 @@ async function showBoxBuild(res) {
   $("#doneSub").textContent = `${BOX_KIND[b.kind]}, ${b.material.toLowerCase()}, ${advPlural(res.pieces, "part")}`;
   const bad = res.open_pieces || [];
   $("#doneWarn").hidden = !bad.length;
-  $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} didn't come out closed, so don't print ${bad.length === 1 ? "it" : "them"}. Change the rubber wall a little and build again.` : "";
+  $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} did not come out closed, so do not print ${bad.length === 1 ? "it" : "them"}. Change the rubber wall a little and build again.` : "";
   $("#doneKv").innerHTML = `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>` + boxNumbers(b) +
     `<dt>Fits your printer</dt><dd class="${res.fits_plate ? "good" : "bad"}">${res.fits_plate ? "yes" : "no"}</dd><dt>Plates</dt><dd>${res.plates.length}</dd>` +
-    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. Glue the joints so they don't leak.</dd>` : "");
+    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. Glue the joints so they do not leak.</dd>` : "");
   $("#doneOrder").innerHTML = `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
     (b.notes.length ? `<h2>Watch for</h2><ul class="adv-list">${b.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>` : "");
   showFolder(res.folder);
@@ -4242,7 +4278,7 @@ function twoRender() {
   $("#twoKv").innerHTML = twoNumbers(r);
   const notes = [...r.notes], back = twoAcross();
   if (back.length) notes.push(`${back.length > 1 ? "Pieces" : "Piece"} ${back.join(", ")} would pull back across the rubber edge. Change ${back.length > 1 ? "their arrows" : "its arrow"} on the Cuts tab.`);
-  if (r.too_big?.length) notes.push(`${r.too_big.join(", ")} won't fit your printer.`);
+  if (r.too_big?.length) notes.push(`${r.too_big.join(", ")} will not fit your printer.`);
   $("#twoNotes").innerHTML = notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
   $("#twoSteps").innerHTML = r.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("");
 }
@@ -4290,7 +4326,7 @@ $("#tTwo").addEventListener("change", () => refresh({ keepHandle: true }));
 const twoSaved = (open) => api("/api/two_piece", { two_piece: twoSpec(), save: true, open });
 $("#twoSave").onclick = () => withBusy("Saving the flange", async () => {
   const r = await twoSaved(true);
-  toast(r.open_parts.length ? `${r.open_parts.join(", ")} didn't come out closed, so don't print ${r.open_parts.length === 1 ? "it" : "them"}. Move the parting cut a little and save again.`
+  toast(r.open_parts.length ? `${r.open_parts.join(", ")} did not come out closed, so do not print ${r.open_parts.length === 1 ? "it" : "them"}. Move the parting cut a little and save again.`
     : `Saved ${r.files[0]} (${advPlural(r.plates, "plate")}) and an STL for each part. The folder is opening with it picked out.`, !r.open_parts.length, 9000);
 }, true);
 $("#twoSend").onclick = () => sendFlange();
@@ -4450,7 +4486,7 @@ $("#resForm").addEventListener("submit", async (e) => {
   const F = RES.form, err = (t) => { const p = $("#resErr"); if (p) { p.textContent = t; p.scrollIntoView({ block: "nearest" }); } };
   if (!F || F.busy) return;
   err("");
-  if ([...$$("#resForm input[type=number]")].some((i) => i.validity.badInput)) { err("One of the numbers can't be read."); return; }
+  if ([...$$("#resForm input[type=number]")].some((i) => i.validity.badInput)) { err("One of the numbers cannot be read."); return; }
   F.busy = true; let d = null, bad = "";
   await withBusy(F.id ? "Saving the changes" : "Saving the result", async () => {
     try { d = await api("/api/results", { op: "save", id: F.id, scan: F.scan, fields: F.v, inputs: ADV.opt ? advInputs() : undefined }); } catch (x) { bad = x.message; }
@@ -4464,24 +4500,12 @@ $("#resForm").addEventListener("submit", async (e) => {
   $(fresh ? "#resProps" : "#resHead").scrollIntoView({ block: "start" });
   toast(fresh ? "Result saved. It suggests a change to a limit. Nothing changes until you accept it." : "Result saved.", true);
 });
-let resAskFrom = null;
-function resAskDelete(id) {
+async function resAskDelete(id) {
   const r = resBy(id); if (!r) return;
-  resAskFrom = document.activeElement;
-  $("#resAskText").textContent = `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. It also stops counting toward limit changes. This can't be undone.`;
-  $("#resAsk").hidden = false; $("#resAskNo").focus();
-  $("#resAskYes").onclick = async () => {
-    $("#resAsk").hidden = true;
-    let d; try { d = await api("/api/results", { op: "delete", id }); } catch (e) { toast(e.message); return; }
-    RES.form = null; resFormRender(); await resAfter(d); $("#resHead").scrollIntoView({ block: "start" }); toast("Result deleted.", true);
-  };
+  if (!(await askFirst({ title: "Delete this result?", text: `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. It also stops counting toward limit changes. This cannot be undone.`, yes: "Delete result", danger: true }))) return;
+  let d; try { d = await api("/api/results", { op: "delete", id }); } catch (e) { toast(e.message); return; }
+  RES.form = null; resFormRender(); await resAfter(d); $("#resHead").scrollIntoView({ block: "start" }); toast("Result deleted.", true);
 }
-const resAskClose = () => { $("#resAsk").hidden = true; resAskFrom?.isConnected && resAskFrom.focus(); };
-$("#resAskNo").onclick = resAskClose;
-$("#resAsk").addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); resAskClose(); }
-  if (e.key === "Tab") { e.preventDefault(); (document.activeElement === $("#resAskNo") ? $("#resAskYes") : $("#resAskNo")).focus(); }
-});
 $("#resFind").addEventListener("input", () => { RES.show = 30; resListRender(); });
 $("#resMore").onclick = () => { RES.show += 30; resListRender(); };
 $("#resList").addEventListener("click", (e) => { const id = e.target.closest("[data-res]")?.dataset.res; if (id) resEdit(id); });
@@ -5324,7 +5348,7 @@ let escHadWork = false;
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const typing = e.target.matches?.("input, select, textarea");
-  const anyOpen = !$("#ctx").hidden || !$("#keys").hidden || !$("#closeAsk").hidden || !$("#cutAsk").hidden || !$("#resAsk").hidden || busyNow() || $("#toggles").open;
+  const anyOpen = !$("#ctx").hidden || !$("#keys").hidden || !$("#closeAsk").hidden || !$("#cutAsk").hidden || busyNow() || $("#toggles").open;
   const drawing = !!(shapeDraw || SPLIT.draw || cutLine || MASK.stroke || sizeDrag || optRun || insViewOn());
   const picks = S.selPieces.size || S.selSegs.size || S.selCuts.size || S.active != null;
   escHadWork = !!(typing || anyOpen || drawing || picks || (curTab() === "mask" && MASK.tool !== "view"));

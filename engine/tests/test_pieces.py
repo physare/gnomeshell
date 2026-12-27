@@ -154,10 +154,12 @@ class Thickness(unittest.TestCase):
         t, why = pieces._hand_thickness("paste", data)
         self.assertEqual(t, 9.5)
         self.assertIn("data sheet", why)
-        for k in ("bandage", "fiberglass"):
-            t, why = pieces._hand_thickness(k, data)
-            self.assertEqual(t, pieces.NEUTRAL_MM)
-            self.assertIn("No thickness is known", why)
+        t, why = pieces._hand_thickness("bandage", data)
+        self.assertEqual(t, pieces.NEUTRAL_MM)
+        self.assertIn("No thickness is known", why)
+        t, why = pieces._hand_thickness("fiberglass", data)
+        self.assertAlmostEqual(t, data["limits"]["fiberglass_layers"]["value"] * data["mothers"]["fiberglass"]["facts"]["layer_mm"]["value"])
+        self.assertIn("under Limits", why)
         self.assertIn("under Limits", pieces._hand_thickness("plaster", data)[1])
 
     def test_skin_is_as_thick_as_planned_and_slit_right_through(self):

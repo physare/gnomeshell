@@ -35,7 +35,7 @@ def bad_limit(data, k, v):
     """Why a limit can't be used, or None if it's fine."""
     L = data["limits"].get(k)
     if L is None:
-        return "There's no limit by that name."
+        return "There is no limit by that name."
     try:
         x = float(v)
     except (TypeError, ValueError):
@@ -46,7 +46,70 @@ def bad_limit(data, k, v):
     return None
 
 
+# ---- the products of one material: which latex, how firm a rubber
+
+def product_of(mat, pid):
+    return next((p for p in mat.get("products") or [] if p["id"] == pid), None)
+
+
+def with_products(data, picks):
+    """The data with these products' own facts ({material: product id}) over
+    the material's. The first product of a material is the one its facts are for."""
+    mats = dict(data["materials"])
+    for k, pid in (picks or {}).items():
+        base = mats.get(k)
+        base = base and base.get("base", base)
+        p = base and product_of(base, pid)
+        if p:
+            mats[k] = dict(base, base=base, example=p["name"], product=pid, facts=dict(base["facts"], **p["facts"]))
+    return dict(data, materials=mats)
+
+
+def _aim(rub, m, inp, L, H):
+    """The hardness to look for, Shore A, and what moved it from the usual one."""
+    aim, why = float(H["start"][rub]), []
+
+    def move(key, text, source):
+        nonlocal aim
+        aim += H[key]
+        why.append({"good": True, "text": text, "source": source})
+    if inp["casting"] in ("concrete", "plaster"):
+        move("abrasive", f"Firmer: {'concrete' if inp['casting'] == 'concrete' else 'plaster'} wears soft rubber.", "pourbrush")
+    if inp["casts"] >= L["many_casts"]:
+        move("many", f"Firmer: {inp['casts']} casts call for a rubber that is hard to tear.", "pourbrush")
+    if m["size"] >= L["large_mm"]:
+        move("large", f"Firmer: at {_num(m['size'])} mm, very soft rubber can sag.", "pourbrush")
+    if m["stretch"] > L["glove_" + rub] or m["cuts"][-1][1] > L["thin_skin_overhang"]:
+        move("undercut", "Softer: the undercuts need a rubber that gives.", "pt_hard")
+    if m["thin_pct"] >= L["thin_share"]:
+        move("thin", "Softer: thin parts can snap when firm rubber comes off.", "pt_hard")
+    return aim, why
+
+
+def pick_product(key, m, data, L, inp):
+    """(the products of a material with the best match first, why). None for a
+    material with one product."""
+    mat = data["materials"][key]
+    mat = mat.get("base", mat)
+    given = mat.get("products")
+    if not given:
+        return [], []
+    if key == "latex":  # no maker publishes a hardness, so there is nothing to rank them by
+        return given, [{"good": True, "text": "HX-974 makes the thinnest skin of these, which weighs least and comes off most easily. The others make a thicker skin for a mold that is used often.", "source": None}]
+    H = data["hardness"]
+    aim, why = _aim(mat["rubber"], m, inp, L, H)
+
+    def off(p):
+        f = dict(mat["facts"], **p["facts"])
+        d = abs(f["hardness_shore_a"]["value"] - aim)
+        if key.endswith("_pour") and p["id"] == "moldstar16":
+            d += 5 if _amount(key, m, data, L, dict(mat, facts=f))["l"] <= H["short_pot_l"] else 40  # six minutes to mix and pour
+        return d
+    return sorted(given, key=off), why
+
+
 def check_inputs(data, v):
+    picks = (v or {}).get("products")
     v = dict(DEFAULTS, **{k: x for k, x in (v or {}).items() if k in DEFAULTS and x is not None})
     if v["casting"] not in data["castings"]:
         raise RuntimeError("Pick a casting material from the list.")
@@ -59,6 +122,7 @@ def check_inputs(data, v):
     if not (1 <= n <= 10000 and n == int(n)):
         raise RuntimeError("Casts planned must be a whole number from 1 to 10000.")
     v["casts"] = int(n)
+    v["products"] = {k: p for k, p in (picks if isinstance(picks, dict) else {}).items() if k in data["materials"] and product_of(data["materials"][k], p)}
     return v
 
 
@@ -221,7 +285,11 @@ def _casts(sc, key, inp, L):
 
 def skin_thickness(key, size, data):
     """How thick a brushed skin of this material goes on a model this big, mm."""
-    t = data["materials"][key]["facts"]["thickness_mm"]["value"]
+    mat = data["materials"][key]
+    t = mat["facts"]["thickness_mm"]["value"]
+    plan = (product_of(mat, mat.get("product")) or {}).get("plan_mm")
+    if plan:
+        return float(plan)
     return float(t[0] if key == "latex" and size <= float(data["limits"]["small_mm"]["value"]) else t[1])
 
 
@@ -338,6 +406,10 @@ def _mothers(m, data, L, inp):
             pts += 2 if L["large_mm"] <= size < L["fiberglass_mm"] else -3
             why.append(f"Troweled on by hand, about {{kg:{w:.1f}}}. The parting lines can follow the shape.")
         else:
+            layers = L["fiberglass_layers"]
+            t = layers * mm["facts"]["layer_mm"]["value"]
+            thick, w = f"{t:.1f} mm", m["skin_mm2"] * t / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
+            why.append(f"{layers:g} layers of mat, about {{kg:{w:.1f}}}.")
             if size >= L["fiberglass_mm"]:
                 pts += 12
                 why.append("Light and stiff on a piece this big.")
@@ -349,7 +421,7 @@ def _mothers(m, data, L, inp):
             why.append("Hand-laid parting lines can follow the undercuts.")
         out.append({"id": key, "name": mm["name"], "example": mm["example"], "points": pts, "why": " ".join(why),
                     "verdict": "suited" if pts >= 65 else "possible" if pts >= 45 else "unsuitable",
-                    "pieces": n, "risks": mm["risks"], "facts": mm["facts"], "thickness": thick, "weight_kg": w})
+                    "pieces": n, "risks": mm["risks"], "facts": mm["facts"] if key != "fiberglass" else dict(mm["facts"], thickness_mm={"value": round(t, 1), "source": None, "note": "the layers set under Limits"}), "thickness": thick, "weight_kg": w})
     return sorted(out, key=lambda o: -o["points"])
 
 
@@ -402,12 +474,13 @@ def _flexible(key, m, data, L, inp, amt):
         sc.add("release_reach", "Silicone lets go without release agent, which brushes poorly into undercuts and fine detail.", "pt_tin")
     if m["detail_pct"] >= L["detail_share"]:
         if brushed and key == "latex":
-            sc.add("detail_latex", f"{_pct(m['detail_pct'])} of the surface is fine detail, and latex shrinks as it dries.", "hx974")
+            sc.add("detail_latex", f"{_pct(m['detail_pct'])} of the surface is fine detail, and latex shrinks as it dries.", mat["facts"]["shrinkage_pct"]["source"])
         elif not brushed:
             sc.add("detail_poured", f"{_pct(m['detail_pct'])} of the surface is fine detail, which a poured rubber copies in one go.")
     if key == "latex":
-        lo, hi = mat["facts"]["shrinkage_pct"]["value"]
-        sc.add("shrink", f"Its data sheet lists {lo:g} to {hi:g}% shrinkage while drying, so it is the wrong choice when size has to be exact.", "hx974")
+        s = mat["facts"]["shrinkage_pct"]
+        sc.add("shrink", (f"Its data sheet lists {s['value'][0]:g} to {s['value'][1]:g}% shrinkage while drying" if s["value"] else "Latex shrinks as it dries, and its maker gives no figure") +
+               ", so it is the wrong choice when size has to be exact.", s["source"])
     if m["thin_pct"] >= L["thin_share"] and not relief:  # a relief is thin all over, and lies on its back
         if (mat["facts"]["hardness_shore_a"]["value"] or 0) >= 40:
             sc.add("thin_stiff", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and firm rubber can snap thin parts coming off.", show={"what": "thin"})
@@ -496,13 +569,17 @@ def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
     inp = check_inputs(data, inputs)
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
     methods, mothers = [], _mothers(m, data, L, inp)
+    ranked = {k: pick_product(k, m, data, L, inp) for k in data["materials"]}
+    picks = {k: inp["products"].get(k) or ps[0]["id"] for k, (ps, _) in ranked.items() if ps}
+    data = with_products(data, picks)
     for key, mat in data["materials"].items():
         amt = _amount(key, m, data, L, mat)
         sc, seam_ = _rigid(m, data, L, inp, amt) if key == "plaster_piece" else _flexible(key, m, data, L, inp, amt)
         mo = mothers if key in BRUSHED else []
         supp = _support(key, seam_[0], mo[0]["id"] if mo else None)
         methods.append({
-            "id": key, "name": mat["name"], "example": mat["example"], "verdict": sc.verdict(), "score": round(sc.total, 1), "out": sc.out,
+            "id": key, "name": mat["name"], "example": mat["example"], "product": picks.get(key), "product_why": ranked[key][1],
+            "products": [{"id": p["id"], "name": p["name"], "use": p["use"], "best": i == 0} for i, p in enumerate(ranked[key][0])], "verdict": sc.verdict(), "score": round(sc.total, 1), "out": sc.out,
             "seam": {"id": seam_[0], "name": seam_[1], "why": seam_[2]}, "seam_show": seam_[3],
             "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
             "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
@@ -511,7 +588,7 @@ def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}
     methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
     kg, full = _weights(m, data, inp, insert_mm3), _weights(m, data, inp)
-    return {"methods": methods, "inputs": inp, "measures": m, "cast_kg": None if kg is None else round(kg, 2), "insert_mm3": insert_mm3,
+    return {"methods": methods, "inputs": inp, "picks": picks, "measures": m, "cast_kg": None if kg is None else round(kg, 2), "insert_mm3": insert_mm3,
             "cast_full_kg": None if full is None else round(full, 2),
             "size_word": _size_word(m, L), "relief": _is_relief(m, L), "unknown": not_judged(m, inp, data, original), "sources": data["sources"]}
 

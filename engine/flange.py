@@ -110,7 +110,7 @@ class _Map:
         q = self.segs.reshape(-1, 2)
         self.y0 = float(co[:, 1].min())
         if q[:, 1].min() > self.y0 + 1.0:
-            raise RuntimeError("That cut doesn't reach the base, so the two halves wouldn't open there. Move it nearer the middle.")
+            raise RuntimeError("That cut does not reach the base, so the two halves would not open there. Move it nearer the middle.")
         span = float(max(np.ptp(q, axis=0).max(), 50.0))
         self.cell = c = max(0.8, span / 500.0)
         pad = width + TAB + 6 * c + 2
@@ -404,7 +404,7 @@ def _divide(M, tree, L, key_h, thick, vol, far, region):
     ex = np.array([-1e5, M.y0, 1e5, 1e5])
     todo, done, lines = [_Part(ex.copy(), m) for m in _bits(region, M.cell)], [], []
     if not todo:
-        raise RuntimeError("There's no room for a flange along that cut. Move the cut.")
+        raise RuntimeError("There is no room for a flange along that cut. Move the cut.")
     while todo:
         p = todo.pop(0)
         rest = todo + done
@@ -493,7 +493,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     say = progress or (lambda t: None)
     L = mb.limits(data)
     if ms._open_edges(latex.data):
-        raise RuntimeError("The model has holes in its surface, so the flange can't be fitted to it. Press Repair mesh on the Scan tab.")
+        raise RuntimeError("The model has holes in its surface, so the flange cannot be fitted to it. Press Repair mesh on the Scan tab.")
     W, T, gap = (float(settings[k]) for k in SETTINGS)
     need = least_width(thick, L)
     if W < need - 0.05:
@@ -537,7 +537,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     if worst > L["flange_fill_mm"] and lost > 0.1 * total:
         p = max(parts, key=lambda q: q.extra)
         y = float(M.Y[p.drop].mean()) - M.y0
-        raise RuntimeError(f"The original reaches round behind the flange about {y:.0f} mm up, so it couldn't be taken off there. Move or turn the cut.")
+        raise RuntimeError(f"The original reaches round behind the flange about {y:.0f} mm up, so it could not be taken off there. Move or turn the cut.")
     P = {"F": F, "M": M, "tree": tree, "L": L, "W": W, "T": T, "gap": gap, "t": float(thick), "c": float(clear), "key": (h, r, tip), "parts": parts, "lines": lines,
          "region": region, "thin": narrow, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "co": lc, "tris": np.asarray(tris)}
     drop = np.zeros_like(region)
@@ -572,11 +572,11 @@ def _say_notes(P, narrow):
     if narrow:
         n.append(f"The parting line crosses gaps under {NARROW:g} mm wide, where no flange fits. Fill them with clay or a gap web, or the halves join there.")
     if len(P["keys"]) < 2:
-        n.append("There's room for fewer than two keys. Make the flange wider, or the spacing under Limits smaller.")
+        n.append("There is room for fewer than two keys. Make the flange wider, or the spacing under Limits smaller.")
     held = [w for w in P["gaps"] or [] if not w["free"]]
     if held:
         sizes = ", ".join(f"{w['area']:g} cm²" for w in held)
-        n.append(f"The seam doesn't free {mb._count(len(held), 'closed gap')} ({sizes}). Fill {'it' if len(held) == 1 else 'them'} with a gap web on the Scan tab, "
+        n.append(f"The seam does not free {mb._count(len(held), 'closed gap')} ({sizes}). Fill {'it' if len(held) == 1 else 'them'} with a gap web on the Scan tab, "
                  "or the rubber locks through.")
     if P["overhang_pct"] > L["thin_skin_overhang"]:
         n.append(f"{P['overhang_pct']:g}% of the surface still catches when the halves part straight. The rubber has to flex past it, and the mother mold may need more cuts.")
@@ -814,12 +814,12 @@ def build(latex, P, progress=None):
         out.append(_part(best[1], f"FLANGE_{i}", f"Flange part {i}", "flange", (0, 0, -1), (0, 0, -1), way=[p.way[0], p.way[1]]))
     ms._remove(plate)
     if not out:
-        raise RuntimeError("There's no room for a flange along that cut. Move the cut.")
+        raise RuntimeError("There is no room for a flange along that cut. Move the cut.")
     if len(out) == 1:
         out[0]["label"] = "Flange"
     out += [_foot(P, f, k) for k, f in enumerate(feet, 1)] + [_clip(P, c, k) for k, c in enumerate(clips, 1)]
     if not feet:
-        P["notes"].append("There's no room for feet at the bench. Hold the flange up with clay.")
+        P["notes"].append("There is no room for feet at the bench. Hold the flange up with clay.")
     return _world(P, out)
 
 
@@ -876,7 +876,7 @@ def join(outer, P, name="SKIN_FLANGED"):
     ms.mend_closed(o)
     if ms._open_edges(o.data):
         ms._remove(o)
-        raise RuntimeError("Couldn't make room for the rubber flanges in the mother mold. Move the cut a little and try again.")
+        raise RuntimeError("Could not make room for the rubber flanges in the mother mold. Move the cut a little and try again.")
     o.data.transform(P["F"])
     o.data.update()
     o.hide_render = True

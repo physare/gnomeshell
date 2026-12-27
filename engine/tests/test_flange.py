@@ -452,7 +452,7 @@ class Refused(Case):
         """A plate all round, close behind the seam on both sides, with the neck in between."""
         o = solid_of("trapped", ("b", -20, -20, 0, 20, 20, 60), ("b", -70, -20, 0, 70, -8, 60), ("b", -70, 8, 0, 70, 20, 60), ("b", -70, -20, 58, 70, 20, 75),
                      ("b", -70, -20, 0, -62, 20, 60), ("b", 62, -20, 0, 70, 20, 60))
-        self.no("couldn't be taken off", o)
+        self.no("could not be taken off", o)
 
 
 class Amounts(unittest.TestCase):

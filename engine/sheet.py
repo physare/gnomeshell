@@ -241,7 +241,11 @@ class _Sheet:
                 add("Bungee cord", None, f"{_n(s['channels'], 'channel')}, {s['hole_d_mm']:g} mm" if s.get("channels") else f"{s['notches']} cord notch{'' if s['notches'] == 1 else 'es'}")
         elif mo:
             w, rm = mo["weight_kg"], self.mark((mo["facts"].get("density_g_cc") or {}).get("source"))
-            if mo["id"] == "paste":  # a plastic: what is mixed is what is left
+            if mo["id"] == "fiberglass":
+                mat, resin, l = estimate.laminate(mo, self.m, 1 + self.data["limits"]["waste_pct"]["value"] / 100)  # noqa: E741
+                add("Fiberglass mat", "1.5 oz chopped strand mat", _kg(mat), f"{self.data['limits']['fiberglass_layers']['value']:g} layers. {waste}.", rm)
+                add("Fiberglass resin", "Polyester resin and MEKP hardener", both(l, resin), f"{waste}. Hardener as the resin's label says.", rm)
+            elif mo["id"] == "paste":  # a plastic: what is mixed is what is left
                 add("Mother mold", mo["example"], _kg(w * (1 + self.data["limits"]["waste_pct"]["value"] / 100)), f"{waste}.", rm)
             else:
                 add("Mother mold", mo["example"], None, f"The finished shell weighs about {_kg(w)}." if w else None)
@@ -360,7 +364,7 @@ class _Sheet:
 
     def _gaps(self, add):
         if self.gaps:
-            add(f"Fill the {_n(self.gaps, 'closed gap')} in the original with a thin web, so the rubber can't lock through.")
+            add(f"Fill the {_n(self.gaps, 'closed gap')} in the original with a thin web, so the rubber cannot lock through.")
 
     def _brushed(self, add):
         x, mo, s, c = self.x, self.mother, self.shell, self.c
@@ -411,7 +415,7 @@ class _Sheet:
         n, printed = two["parts"], mo["id"] == "printed"
         held = sum(1 for w in two.get("gaps") or [] if not w["free"])
         if held:
-            add(f"Fill the {_n(held, 'closed gap')} the seam doesn't free with a thin web, so the rubber can't lock through.")
+            add(f"Fill the {_n(held, 'closed gap')} the seam does not free with a thin web, so the rubber cannot lock through.")
         add("Print the flange. Stand it against the original on the bench, keys toward the first half." + (f" Slide on the {_and(slid)}." if slid else "") + (" Tape its joints on the back." if n > 1 else ""))
         add("Fill any gap along the original with clay. Release the flange's face and keys.")
         self._coats(add, "the first half, over the original and out to the edge of the flange,")
@@ -495,7 +499,7 @@ class _Sheet:
         printed = self.kind == "poured" or (self.mother and self.mother["id"] == "printed")
         if not printed:
             what = "The mold pieces" if self.kind == "rigid" else "The mother mold's parts"
-            return {"title": "Parts", "by_hand": f"{what} are made by hand. GnomeShell can't build them yet.", "list": [], "standing": None, "file": None,
+            return {"title": "Parts", "by_hand": f"{what} are made by hand. GnomeShell cannot build them yet.", "list": [], "standing": None, "file": None,
                     "extra": self._loose_cards()}
         b = self.c.get("box_built") if self.kind == "poured" else self.shell
         title = "Printed mold box" if self.kind == "poured" else "Printed mother mold"
@@ -504,7 +508,7 @@ class _Sheet:
             t = f"Not built yet. The last mold box was for {other.lower()}." if other else "Not built yet."
             return {"title": title, "by_hand": None, "none": t, "list": [], "standing": None, "file": None, "extra": self._loose_cards()}
         cut = [f"{q['piece'].replace('SHELL_', 'Shell ')} into {q['parts']}" for q in b.get("split") or []]
-        notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they don't leak." if self.kind == "poured" else ".")] if cut else []
+        notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they do not leak." if self.kind == "poured" else ".")] if cut else []
         return {"title": title, "by_hand": None, "list": b["parts"], "standing": b["standing"], "built_at": b.get("built_at"), "file": b["file"],
                 "plates": b["plates"], "notes": notes, "extra": []}
 
