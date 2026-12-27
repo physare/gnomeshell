@@ -25,6 +25,7 @@ export const MATERIALS = {
   cast: { name: "Cast", color: "#8a9199", grain: 6, rough: 0.92, bump: 0.7, clear: 0 },
   original: { name: "Original", color: "#2b3566", grain: 0, rough: 0.6, bump: 0, clear: 0 },
 };
+MATERIALS.catch = { name: "Catches", color: "#e5674a", grain: 0, rough: 0.6, bump: 0, clear: 0 }; // not a material: the view's red, where a rigid piece locks
 const SHADES = [0, -0.055, 0.05, -0.1, 0.09, -0.03, 0.025]; // pieces of one material side by side: the same color, a touch darker or lighter
 export function shadeOf(material, k) {
   const c = new THREE.Color(MATERIALS[material].color), h = c.getHSL({}, THREE.SRGBColorSpace), d = SHADES[k % SHADES.length];
@@ -442,7 +443,7 @@ export function initPieces(root, ctx) {
     const m = ctx.methods().find((x) => x.id === p.method), mo = p.args?.options?.mothers?.find((x) => x.id === p.args.mother);
     at(p, "Title").textContent = p.title = [m?.name, mo && `${mo.name} mother mold`].filter(Boolean).join(" · ");
     if (two) requestAnimationFrame(() => layout()); // a name that takes another line leaves its mold less room
-    at(p, "Notes").innerHTML = (p.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
+    at(p, "Notes").innerHTML = (p.look?.stop || []).map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${ctx.text(t)}</span></li>`).join("") + (p.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
     $("#pvBar").hidden = !open_().some((q) => q.look);
     $("#pvSave").hidden = !open_().every((q) => q.look); $("#pvTwo").hidden = !P.look && !two;
     $("#pvTwo").textContent = two ? "Close comparison" : "Compare";

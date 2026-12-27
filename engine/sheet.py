@@ -153,7 +153,7 @@ class _Sheet:
     def make(self, mother=None):
         self.mother = mother
         self.amt, self.own_thick = self.amount()
-        self.box = self.c.get("box") if self.kind == "poured" else None
+        self.box = self.c.get("box") if self.kind in ("poured", "rigid") else None
         self.shell = self.c.get("shell") if mother and mother["id"] == "printed" else None
         self.listed = self.release()
         return {"method": {"id": self.x["id"], "name": self.x["name"], "verdict": self.x["verdict"]}, "name": self.c["name"],
@@ -172,8 +172,10 @@ class _Sheet:
             out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them")))
         else:
             out.append(self.row("Mother mold", "None needed"))
-        if self.kind == "rigid" and c.get("pieces"):
-            out.append(self.row("Cuts tab", _n(c["pieces"], "piece")))
+        if self.kind == "rigid":
+            b = self.box
+            out.append(self.row("Pieces", ", ".join([_n(b["pieces"], "plaster piece")] + ([_n(len(b["dams"]), "printed dam")] if b["dams"] else []) + ([_n(b["keys"], "key")] if b["keys"] else [])) if b else
+                                "Not counted. " + (c.get("box_trouble") or "Show the plaster pieces under Mold box first.")))
         if self.kind == "brushed":
             p = c.get("skin") or {}
             out.append(self.row("Model loaded", "Original" if p.get("model") == "original" else "Finished skin"))
@@ -231,11 +233,15 @@ class _Sheet:
         elif self.kind == "poured":
             add("Rubber", self.mat["example"], both(a["l"], a["kg"]), f"Estimate for a square box round the model. {waste}.", rho)
         elif self.kind == "rigid":
-            wp = F["water_per_100"]
-            rows = [(_kg(a["kg"]), "Dry plaster")]
-            if wp["value"] is not None:
-                rows.append((_kg(a["kg"] * wp["value"] / 100), "Water"))
-            add("Plaster", self.mat["example"], rows, f"All pieces. {waste}." + (f" {wp['value']:g} parts water to 100 plaster by weight." if wp["value"] is not None else ""), rho)
+            wp, b = F["water_per_100"], self.box
+            each = lambda kg, water: f"{_kg(kg)} plaster, {_kg(water)} water"  # noqa: E731
+            if b:  # from the pieces themselves
+                rows = [(each(p["kg"], p["water_kg"]), f"Piece{'s' if len(k) > 1 else ''} {_and([str(q) for q in k])}") for p, k in zip(b["pours"], b["pour_pieces"])]
+                rows = rows + [(each(sum(p["kg"] for p in b["pours"]), sum(p["water_kg"] for p in b["pours"])), "Total")] if len(rows) > 1 else [(rows[0][0], None)]
+                note = f"For the plaster pieces as {'built' if b['built'] else 'shown, not built yet'}. {waste}."
+            else:
+                rows, note = [(_kg(a["kg"]), "Dry plaster"), (_kg(a["kg"] * wp["value"] / 100), "Water")], f"Estimate from the model's surface. {waste}."
+            add("Plaster", self.mat["example"], rows, f"{note} {wp['value']:g} parts water to 100 plaster by weight.", rho)
         else:
             two = self.two()
             edges = f"All coats, both halves. The flanges take {both(two['edges']['l'], two['edges']['kg'])} of it. " if two and two.get("edges") else "All coats. "
@@ -298,7 +304,7 @@ class _Sheet:
             else:
                 out.append(self.row("Rubber wall", t, self.mark(F["thickness_mm"].get("source"))))
         else:
-            out.append(self.row("Wall", t + ", set under Limits"))
+            out.append(self.row("Wall", f"{self.box['spec']['wall_mm']:g} mm, at its thinnest" if self.box else t + ", set under Limits"))
         if self.mat["rubber"] in ("urethane", "silicone"):
             out.append(self.row("Working time", *self.fact("pot_life")))
         cure = self.fact("cure")
@@ -461,18 +467,16 @@ class _Sheet:
             add(t)
 
     def _rigid(self, add):
-        name = self.x["seam"]["name"]
-        n = 1 if self.x["seam"]["id"] == "one_piece" else int((re.match(r"(\d+)", name) or [0, 2])[1])
         self._gaps(add)
-        if n == 1:
-            add("Build a dam round the original by hand and seal its joints.")
-            add("Mix the plaster and water by the amounts listed, and pour.")
-        else:
-            add(f"Mark {n} pieces on the original along the cuts. The dams, pieces and keys are made by hand.")
-            add("For each piece: dam its edges, mix and pour the plaster, let it set, cut keys in its edges, then seal and release them.", n if n <= 40 else None)
-        add("Take off the mold, clean the edges and let it dry.")
-        if n > 1:
-            add("Fit the pieces together and strap them.")
+        b = self.box
+        if not b:
+            add("Show the plaster pieces under Mold box, so GnomeShell can count them and list the pours.")
+            return
+        if not b["ready"]:
+            add("Stop: this mold is not ready. A piece would lock, as listed under Risks. Change the cuts, then make this sheet again.")
+        add("Print the box and the dams." if b["dams"] else "Print the box.") if b["built"] else add("Build and print the box and the dams." if b["dams"] else "Build and print the box.")
+        for t in b["steps"]:
+            add(t)
 
     # ---- risks
 
@@ -485,6 +489,8 @@ class _Sheet:
                 out.append(stop(bad))
         if not self.m["closed"]:
             out.append({"text": self.a["unknown"][0], "mark": False})
+        if self.kind == "rigid" and self.box:
+            out = [{"text": "Not ready. " + t if i == 0 else t, "mark": False, "stop": True} for i, t in enumerate(self.box["stop"])] + out
         given = [r.get("v") for r in self.listed]
         for r in self.mat["risks"] + (self.mother["risks"] if self.mother else []):
             if r["text"] not in self.used:
@@ -494,7 +500,7 @@ class _Sheet:
             out += [{"text": t, "mark": False} for t in two["notes"]]
         if self.box:
             if self.box.get("lift_kg"):
-                out.append({"text": f"The rubber can lift the original with up to {_kg(self.box['lift_kg'])}. Hold it down.", "mark": False})
+                out.append({"text": f"The {'wet plaster' if self.kind == 'rigid' else 'rubber'} can lift the original with up to {_kg(self.box['lift_kg'])}. Hold it down.", "mark": False})
             out += [{"text": t, "mark": False} for t in self.box["notes"]]
         seen, few = set(given), []
         for r in out:
@@ -506,19 +512,18 @@ class _Sheet:
     # ---- printed parts
 
     def parts(self):
-        printed = self.kind == "poured" or (self.mother and self.mother["id"] == "printed")
-        if not printed:
-            what = "The mold pieces" if self.kind == "rigid" else "The mother mold's parts"
-            return {"title": "Parts", "by_hand": f"{what} are made by hand. GnomeShell cannot build them yet.", "list": [], "standing": None, "file": None,
+        boxed = self.kind in ("poured", "rigid")
+        if not boxed and not (self.mother and self.mother["id"] == "printed"):
+            return {"title": "Parts", "by_hand": f"The mother mold's parts are made by hand. GnomeShell cannot build them yet.", "list": [], "standing": None, "file": None,
                     "extra": self._loose_cards()}
-        b = self.c.get("box_built") if self.kind == "poured" else self.shell
-        title = "Printed mold box" if self.kind == "poured" else "Printed mother mold"
+        b = self.c.get("box_built") if boxed else self.shell
+        title = "Printed box and dams" if self.kind == "rigid" and (not self.box or self.box["dams"]) else "Printed mold box" if boxed else "Printed mother mold"
         if not b:
-            other = self.c.get("box_other") if self.kind == "poured" else None
+            other = self.c.get("box_other") if boxed else None
             t = f"Not built yet. The last mold box was for {other.lower()}." if other else "Not built yet."
             return {"title": title, "by_hand": None, "none": t, "list": [], "standing": None, "file": None, "extra": self._loose_cards()}
         cut = [f"{q['piece'].replace('SHELL_', 'Shell ')} into {q['parts']}" for q in b.get("split") or []]
-        notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they do not leak." if self.kind == "poured" else ".")] if cut else []
+        notes = [f"Split to fit the printer: {_and(cut)}. Glue the joints" + (" so they do not leak." if boxed else ".")] if cut else []
         return {"title": title, "by_hand": None, "list": b["parts"], "standing": b["standing"], "built_at": b.get("built_at"), "file": b["file"],
                 "plates": b["plates"], "notes": notes, "extra": []}
 

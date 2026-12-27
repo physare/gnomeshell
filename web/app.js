@@ -3626,7 +3626,7 @@ const markSize = () => Math.max(...(S.scan?.size || S.scan?.dims || [200]).map(N
 const showOf = (key) => { const [id, k] = key.split("|"), x = ADV.r?.methods.find((m) => m.id === id); return x && (k === "seam" ? x.seam_show : x.reasons[+k]?.show); };
 const advReason = (x, r, i) => (canShow(ADV.r.places, r.show) ? `<button type="button" class="adv-show" data-advshow="${x.id}|${i}" aria-pressed="${ADV.sel?.key === x.id + "|" + i}"><span>${advText(r.text)}</span>${svgI(EYE)}</button>` : advText(r.text));
 const advPill = (x) => (canShow(ADV.r.places, x.seam_show) ? `<button type="button" class="chip plain adv-pill" data-advshow="${x.id}|seam" aria-pressed="${ADV.sel?.key === x.id + "|seam"}">${maskEsc(x.seam.name)}${svgI(EYE)}</button>` : `<span class="chip plain">${maskEsc(x.seam.name)}</span>`);
-const isPour = (id) => id.endsWith("_pour");
+const isPour = (id) => id.endsWith("_pour"), isPlaster = (id) => id === "plaster_piece";
 function carryTo(key) { // the tool a finding goes on to, or null
   const id = key.split("|")[0], s = showOf(key); if (!s) return null;
   if (s.what === "gaps") return "Gap webs";
@@ -3772,7 +3772,7 @@ function piecesArgs(id, pick) {
       models: brushed && seam !== "two_piece" ? [{ id: "original", name: "Original" }, { id: "finished", name: "Finished skin" }] : [] },
     body: { scan: S.scan.name, method: id, mother, model, thickness_mm: mine && model === "original" ? k.thickness_mm : x.amount.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default,
       seam, cards, placed: brushed ? seamSpecs() : [], cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
-      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
+      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : rigid ? { method: id, wall_mm: S.box?.method === id ? S.box.wall_mm : null } : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
 }
 const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
 function piecesShot(id) { // the last preview of this method, if it still is what it would show
@@ -3819,7 +3819,7 @@ async function sheetOpen(method) {
     let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
     // the mother mold's piece count comes from the pieces the preview made, never from the number of cuts
     const counted = shot ? { [shot.mother === "printed" ? "printed" : "hand"]: shot.count } : {}; // every hand-laid mother mold parts the same way
-    const r = await api("/api/sheet", { mother_pieces: counted, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+    const r = await api("/api/sheet", { mother_pieces: counted, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
       shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
     win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
   }, true);
@@ -3964,16 +3964,28 @@ $$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout((
 // part of the layout (undo, saved layouts, reopening); the engine works out the
 // box, the rubber and the amounts, and this shows them round the model.
 var BOX = { r: null, key: null, seq: 0, pour: 1 }; // var: the render loop and showScan run before this line
-const BOX_KIND = { face: "Open face", block: "One block", halves: "Two halves" };
+const BOX_KIND = { face: "Open face", block: "One block", halves: "Two halves", pieces: "Plaster pieces" };
 const boxDefaults = () => ({ method: "urethane_pour", kind: "auto", wall_mm: null, depth_mm: null, hold: "screws", cut: "auto", vents: true, parting: "auto" });
 function boxOn() { return !!(BOX?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tBox").checked && !insViewOn()); }
 // whole cuts through the model that stand up: the ones two halves can part along
 const boxCuts = () => S.cuts.map((c, i) => ({ c, i, inf: S.T?.info[i] })).filter((x) => x.c.parent == null && x.inf?.valid);
+// the cuts a plaster mold is parted along: the person's own, or the advisor's while there are none
+function plasterCuts(pick = S.box?.cuts) {
+  const x = ADV.r?.methods.find((m) => m.id === "plaster_piece"), P = ADV.r?.places, own = cutsSet() || !x;
+  const from = own && pick !== "suggested" ? "yours" : "suggested", one = from === "suggested" && x.seam.id === "one_piece";
+  const T = one ? null : from === "yours" ? S.T : suggestedPlan(P.cuts[x.seam_show?.n] || Object.values(P.cuts)[0]);
+  return { from, both: cutsSet() && !!x, T, locked: T?.locked || [], relief: one && !!ADV.r.relief };
+}
+function plasterSpec(b = S.box?.method === "plaster_piece" ? S.box : {}) {
+  const c = plasterCuts(b.cuts);
+  return { method: "plaster_piece", wall_mm: b.wall_mm ?? null, hold: b.hold || "screws", relief: c.relief, pieces: c.T ? shellArgs(c.T).pieces.map(({ slice, ...p }) => p) : [] };
+}
 function boxSpec() {
+  if (isPlaster(S.box?.method || "")) return plasterSpec();
   const b = { ...boxDefaults(), ...S.box }, x = b.parting === "auto" ? null : boxCuts().find((q) => q.c.id === b.parting);
   return { ...b, parting: x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray() } : null };
 }
-const boxKey = () => JSON.stringify([boxSpec(), ADV.opt?.limits.filter((l) => /^(box|block|relief)/.test(l.id)).map((l) => l.value), S.settings?.pour_d_mm, S.settings?.vent_d_mm, S.settings?.vent_min_mm3, S.settings?.bed_mm, S.settings?.bed_d_mm, S.settings?.bed_h_mm]);
+const boxKey = () => JSON.stringify([boxSpec(), ADV.opt?.limits.filter((l) => (isPlaster(S.box?.method || "") ? /^(box|relief|plaster_[wkcd])/ : /^(box|block|relief)/).test(l.id)).map((l) => l.value), S.settings?.pour_d_mm, S.settings?.vent_d_mm, S.settings?.vent_min_mm3, S.settings?.bed_mm, S.settings?.bed_d_mm, S.settings?.bed_h_mm]);
 function boxTake(b) { // undo, a saved layout, or a scan opened again
   S.box = { ...boxDefaults(), ...b };
   boxRender();
@@ -3995,14 +4007,16 @@ function boxOpen() { // worked out again if anything it depends on changed
 async function boxAsk() {
   if (!S.scan) return;
   if (!S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
+  const locked = isPlaster(S.box?.method || "") ? plasterCuts().locked : [];
+  if (locked.length) { toast(`Pieces ${locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`); return; }
   const seq = ++BOX.seq, key = boxKey(), first = !BOX.r?.previews, kind = BOX.r?.kind;
   BOX.want = true;
-  await withBusy("Working out the mold box", async () => {
+  await withBusy(isPlaster(S.box?.method || "") ? "Working out the plaster pieces" : "Working out the mold box", async () => {
     let r;
     try { r = await api("/api/mold_box", { box: boxSpec() }); } catch (e) { boxClear(); BOX.want = false; boxRender(); refresh({ keepHandle: true }); throw e; }
     const geo = await Promise.all((r.previews || []).map((p) => loadSTL(p.url)));
     if (seq !== BOX.seq) return;
-    boxClear(); BOX.r = r; BOX.key = key; BOX.want = false;
+    boxClear(); BOX.r = r; BOX.key = key; BOX.want = false; BOX.pour = Math.min(BOX.pour, r.pours?.length || 1);
     (r.previews || []).forEach((p, i) => groups.box.add(boxMesh(p, geo[i], 0.3)));
     $("#tBoxRow").hidden = !r.previews;
     boxRender(); boxPlace(); renderOutliner(); refresh({ keepHandle: true });
@@ -4016,11 +4030,12 @@ function boxFrame(r) { // two halves: from the side the first one is poured on, 
   const n = new V3(...r.previews.find((p) => p.name === "RUBBER_1").pull), d = camera.position.distanceTo(orbit.target);
   camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.55).setZ(0.4).normalize(), d * 0.82 * back); orbit.update();
 }
-const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], vent: ["#e6e08a", 1] };
+const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], dam: ["#c9b27a", 1], plaster: ["#ece8dc", 1], catch: ["#e5674a", 1], vent: ["#e6e08a", 1] };
 function boxMesh(p, g, side = 1) {
   const [col, op] = BOX_LOOK[p.kind] || [/_BASE/.test(p.name) ? "#8592a1" : /_END/.test(p.name) ? "#5fa497" : "#5a8cc4", /_BASE/.test(p.name) ? 1 : side];
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.name === "RUBBER_2" ? "#957dcb" : col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
   if (p.kind === "rubber") Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); // it lies right on the original
+  if (p.kind === "catch") { m.material.depthTest = false; m.renderOrder = 5; } // seen through the pieces: it is on their inside
   Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op });
   if (op < 1) m.renderOrder = p.kind === "rubber" ? 2 : 3;
   return m;
@@ -4034,12 +4049,28 @@ function boxVis() { // every frame, like the rest of the scene list
   groups.box.visible = boxOn();
   grid.visible = !groups.box.visible && !(S.step === "done" && S.build?.box && S.show !== "plates"); // its base goes under the floor
   if (!groups.box.visible) return;
+  if (BOX.r.kind === "pieces") { plasterVis(); return; }
   const halves = BOX.r.kind === "halves", two = BOX.pour === 2;
   groups.box.children.forEach((m) => { m.visible = !halves || (two ? !["BOX_BED", "BOX_BASE_2"].includes(m.userData.name) : !["BOX_BASE_1", "BOX_BASE_2", "RUBBER_2"].includes(m.userData.name)); });
 }
+// one pour of a plaster mold: what stands in the box then, or with 0 the finished pieces alone
+function plasterVis(r = BOX.r, k = BOX.pour, list = groups.box.children) {
+  const done = new Set(r.pour_pieces.slice(0, k || undefined).flat().map((n) => `PLASTER_${n}`)), dams = new Set(k ? r.pour_dams[k - 1] : []);
+  list.forEach((m) => { const u = m.userData; m.visible = u.kind === "plaster" ? done.has(u.name) : u.kind === "dam" ? dams.has(u.label.replace(/[ A-Z]+$/, "")) : u.kind === "catch" ? true : !!k; });
+}
 const boxMix = (p) => `${advL(p.l)} · ${advKg(p.kg)}`;
+const plasterMix = (p) => `${advKg(p.kg)} plaster, ${advKg(p.water_kg)} water`;
 function boxNumbers(r) {
   const rows = [], us = advUS();
+  if (r.kind === "pieces") {
+    if (r.pours.length > 1) r.pours.forEach((p, i) => rows.push([`Piece ${r.pour_pieces[i].join(" and ")}`, plasterMix(p)]));
+    rows.push([r.pours.length > 1 ? "To mix, all" : "To mix", plasterMix(r.pours.reduce((a, p) => ({ kg: a.kg + p.kg, water_kg: a.water_kg + p.water_kg }), { kg: 0, water_kg: 0 }))]);
+    rows.push(["Waste included", `${+r.waste_pct}%`], ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
+    if (r.off.length > 1) rows.push(["Come off in this order", r.off.map((q) => q.join(" and ")).join(", then ")]);
+    rows.push(["Box, outside", `${r.box_mm.join(" × ")} mm`], ["Pour opening", r.plug ? "printed plug" : "through the base"], ["Original held by", r.screws ? `${advPlural(r.screws, "screw")}, ${r.screw_mm} mm holes` : "glue"],
+      ["Wet plaster can lift it with", `up to ${advKg(r.lift_kg)}`], ["Clamp with", `${advPlural(r.straps, "strap")}, ${r.strap_mm} mm round, or ${r.rods} threaded rods, 1/4 in or M6, longer than ${r.rod_mm} mm`]);
+    return rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  }
   if (r.pours.length > 1) r.pours.forEach((p, i) => rows.push([`To mix, ${i ? "second" : "first"} half`, boxMix(p)]));
   rows.push([r.pours.length > 1 ? "To mix, both" : "To mix", boxMix(r.pours.reduce((a, p) => ({ l: a.l + p.l, kg: a.kg + p.kg }), { l: 0, kg: 0 }))]);
   rows.push(["Waste included", `${+r.waste_pct}%`], ["Box, outside", `${r.box_mm.join(" × ")} mm`]);
@@ -4059,6 +4090,12 @@ function boxRender() {
   $$("#boxKind button").forEach((x) => { x.title = r?.fit?.[x.dataset.v]?.why || ""; });
   $("#boxVents").checked = b.vents;
   for (const [id, k] of [["box_t_mm", "wall_mm"], ["box_o_mm", "depth_mm"]]) { const v = b[k] ?? spec?.[k] ?? boxStart(b.method); if (v != null) $("#" + id).value = v; }
+  const pl = isPlaster(b.method);
+  $("#boxKindRow").hidden = $("#boxDepthRow").hidden = pl; $("#boxWallName").textContent = pl ? "Plaster wall (mm)" : "Rubber wall (mm)"; $("#box_t_mm").min = pl ? 10 : 3; $("#box_t_mm").max = pl ? 200 : 100;
+  $("#boxShow").textContent = pl ? "Show the plaster pieces" : "Show the box"; $("#boxBuild").textContent = pl ? "Build box and dams" : "Build mold box";
+  if (pl) { boxRenderPlaster(r); return; }
+  $("#boxPour").innerHTML = '<button type="button" data-v="1">First pour</button><button type="button" data-v="2">Second pour</button>'; BOX.pour = BOX.pour === 2 ? 2 : 1; press("boxPour", BOX.pour); $("#boxBuild").disabled = false;
+  $("#boxPlasterRow").hidden = true;
   $("#boxPartRow").hidden = kind !== "halves"; $("#boxCutRow").hidden = kind !== "block"; $("#boxVentRow").hidden = !kind || kind === "face";
   const cuts = boxCuts();
   $("#boxPart").innerHTML = `<button type="button" data-v="auto">Best upright cut</button>` + cuts.map((x) => `<button type="button" data-v="${x.c.id}">Cut ${x.i + 1}</button>`).join("");
@@ -4070,11 +4107,25 @@ function boxRender() {
   if (!r?.pours) return;
   $("#boxPourRow").hidden = r.kind !== "halves";
   $("#boxKv").innerHTML = boxNumbers(r);
-  const notes = [...r.notes];
-  if (r.too_big?.length) notes.push(S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Glue those joints so they do not leak.`
-    : `${r.too_big.join(", ")} will not fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`);
+  const notes = [...r.notes, ...boxTooBig(r)];
   $("#boxNotes").innerHTML = notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
 }
+function boxRenderPlaster(r) {
+  const c = S.T ? plasterCuts() : null, press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
+  $("#boxPartRow").hidden = $("#boxCutRow").hidden = $("#boxVentRow").hidden = true;
+  if (S.box.wall_mm == null && !r) $("#box_t_mm").value = ADV.opt?.limits.find((l) => l.id === "plaster_wall_mm")?.value ?? 40;
+  $("#boxPlasterRow").hidden = !c?.both; press("boxPlasterCuts", c?.from);
+  $("#boxWhy").innerHTML = !r ? "" : r.stop.length ? r.stop.map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${advText(t)}</span></li>`).join("") : `<li class="good"><span>${r.pieces > 1 ? "Every piece comes straight off the original and off the other pieces." : "The mold lifts straight off the original."}</span></li>`;
+  $("#boxShow").hidden = !!r; $("#boxOut").hidden = !r?.pours;
+  $("#boxSum").textContent = r?.pours ? `${advPlural(r.pieces, "plaster piece")}${r.ready ? "" : " · not ready"}` : "";
+  if (!r?.pours) return;
+  $("#boxPourRow").hidden = false;
+  $("#boxPour").innerHTML = r.pours.map((p, i) => `<button type="button" data-v="${i + 1}">${r.pours.length > 1 ? `Pour ${i + 1}` : "In the box"}</button>`).join("") + '<button type="button" data-v="0">Finished pieces</button>';
+  press("boxPour", BOX.pour); $("#boxKv").innerHTML = boxNumbers(r); $("#boxBuild").disabled = !r.ready;
+  $("#boxNotes").innerHTML = [...r.notes, ...boxTooBig(r)].map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
+}
+const boxTooBig = (r) => (!r.too_big?.length ? [] : [S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Glue those joints so they do not leak.`
+  : `${r.too_big.join(", ")} will not fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`]);
 const boxStart = (m) => ADV.r?.methods.find((x) => x.id === m)?.amount.thickness_mm; // the method's own wall, once the advisor has it
 function boxSet(v) { // one choice changed
   if (!S.scan) return;
@@ -4094,6 +4145,7 @@ $("#boxHold").addEventListener("click", (e) => { const v = e.target.dataset?.v; 
 $("#boxCut").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ cut: v }); });
 $("#boxPart").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ parting: v === "auto" ? v : +v }); });
 $("#boxPour").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) { BOX.pour = +v; boxRender(); } });
+$("#boxPlasterCuts").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ cuts: v }); });
 $("#boxVents").addEventListener("change", (e) => boxSet({ vents: e.target.checked }));
 [["box_t_mm", "wall_mm"], ["box_o_mm", "depth_mm"]].forEach(([id, k]) => $("#" + id).addEventListener("change", (e) => {
   const bad = badNumber(e.target);
@@ -4116,6 +4168,7 @@ function boxFit() { if (S.build?.box) frameGroup(groups.pieces); else viewFrom("
 // the original and the rubber wait for With rubber; the bed has no place once the second half is poured
 function boxHides(u) {
   if (S.step !== "done" || !S.build?.box) return false;
+  if (S.build.box.kind === "pieces") return S.show === "latex" ? u.kind === "dam" : u.kind === "plaster"; // a dam has the place of a piece
   return S.show === "latex" ? u.name === "BOX_BED" : u.kind === "rubber";
 }
 function boxDoneLabels(on) {
@@ -4140,14 +4193,14 @@ async function showBoxBuild(res) {
   put("#filesShell", res.files.filter((f) => /\.3mf$/.test(f.name) && !/assembled/.test(f.name)));
   put("#filesOther", res.files.filter((f) => /\.stl$|assembled/.test(f.name)));
   $("#doneTools [data-show=shell]").hidden = false; $("#doneTools [data-show=plates]").hidden = false;
-  $("#doneTools [data-show=latex]").textContent = "With rubber";
+  $("#doneTools [data-show=latex]").textContent = b.kind === "pieces" ? "With plaster" : "With rubber";
   $("#openBambu").hidden = $("#sendShell").hidden = false; $("#buildNow").hidden = $("#shellNext").hidden = true;
   $("#doneTitle").textContent = `Mold box built in ${res.seconds} s`;
   $("#doneSub").textContent = `${BOX_KIND[b.kind]}, ${b.material.toLowerCase()}, ${advPlural(res.pieces, "part")}`;
   const bad = res.open_pieces || [];
   $("#doneWarn").hidden = !bad.length;
-  $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} did not come out closed, so do not print ${bad.length === 1 ? "it" : "them"}. Change the rubber wall a little and build again.` : "";
-  $("#doneKv").innerHTML = `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>` + boxNumbers(b) +
+  $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} did not come out closed, so do not print ${bad.length === 1 ? "it" : "them"}. Change the ${b.kind === "pieces" ? "plaster" : "rubber"} wall a little and build again.` : "";
+  $("#doneKv").innerHTML = (b.kind === "pieces" ? `<dt>Plaster</dt><dd>${b.spec.wall_mm} mm wall, at its thinnest</dd>` : `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>`) + boxNumbers(b) +
     `<dt>Fits your printer</dt><dd class="${res.fits_plate ? "good" : "bad"}">${res.fits_plate ? "yes" : "no"}</dd><dt>Plates</dt><dd>${res.plates.length}</dd>` +
     (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. Glue the joints so they do not leak.</dd>` : "");
   $("#doneOrder").innerHTML = `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +

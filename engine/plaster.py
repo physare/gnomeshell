@@ -52,6 +52,10 @@ CRUMB_MM3 = 500.0     # a loose bit of plaster smaller than this is left out
 DAM_LEAST = 4.0       # a bit of dam smaller than this, cm², is filled with clay instead
 
 
+class Trouble(RuntimeError):
+    """The mold can't be worked out, in words for the screen."""
+
+
 # ------------------------------------------------------------ the choices
 
 def check(v, data):
@@ -63,9 +67,9 @@ def check(v, data):
         try:
             x = float(x)
         except (TypeError, ValueError):
-            raise RuntimeError(f"{label} needs a number.")
+            raise Trouble(f"{label} needs a number.")
         if not math.isfinite(x) or not lo <= x <= hi:
-            raise RuntimeError(f"{label} must be from {lo:g} to {hi:g} mm.")
+            raise Trouble(f"{label} must be from {lo:g} to {hi:g} mm.")
         out[k] = round(x, 3)
     # the slice each shell piece carries on the screen has no part in this
     out["pieces"] = [{k: p[k] for k in ("hs", "cells", "hull", "notches", "pull", "order") if p.get(k) is not None} for p in v.get("pieces") or []]
@@ -310,9 +314,27 @@ def _spread_out(pts, most, apart):
     return got
 
 
-def _keys_on(P, G, who, tree, cells, j, k, n, d_j, d_k, tied, size):
+def _spine(k):
+    """Points along the middle of a key, to keep others off it."""
+    c, n, h = np.array(k["at"]), np.array(k["n"]), KEY_DEEP * k["r"]
+    far = -h * (n + np.array(k["lean"])) if k["kind"] == "cone" else np.array(k["along"]) * k["long"] - n * h / 2
+    return np.array([c + far * f for f in np.linspace(0, 1, 7)])
+
+
+def _clear(at, far, r, taken):
+    """Which keys, from `at` to `at + far`, stay clear of the ones there are."""
+    ok = np.ones(len(at), bool)
+    for q in taken:
+        for x in _spine(q):
+            for f in (0.0, 0.5, 1.0):
+                ok &= np.linalg.norm(at + far * f - x, axis=1) > r + q["r"] + KEY_ROOM
+    return ok
+
+
+def _keys_on(P, G, who, tree, cells, j, k, n, d_j, d_k, tied, size, taken=()):
     """The keys between piece k and piece j, which is poured after it and comes
-    off before it. n points into j. The key belongs to j and goes into k."""
+    off before it. n points into j. The key belongs to j and goes into k.
+    taken: keys there are on other faces, which may come near at a corner."""
     cell, dam = G["cell"], P["L"]["plaster_dam_mm"]
     room = max(KEY_ROOM, dam + 1.0)  # another dam may stand against this face, just past its edge
     free = who & (G["near"] > 0)
@@ -340,6 +362,7 @@ def _keys_on(P, G, who, tree, cells, j, k, n, d_j, d_k, tied, size):
                     good = _in(cells[k], end, -(tip + 1.0)) & (np.min([(end - q) @ m for q, m in _cav_sides(P)], axis=0) > tip + KEY_ROOM)
                     good &= np.array([bool(g) and tree.find_nearest(Vector(e))[3] > tip + KEY_ROOM for e, g in zip(end, good)])
                     at = at[good]
+                at = at[_clear(at, -h * (n + lean), r, taken)]
                 got = _spread_out(at, 4, 5 * r)
                 if len(got) > len(best[0]):
                     best = ([at[i] for i in got], r)
@@ -384,6 +407,7 @@ def _keys_on(P, G, who, tree, cells, j, k, n, d_j, d_k, tied, size):
             run[go & (q[1] == 2)] = step
             good &= ~(go & (q[1] != 2) & ((q[0] == 0) | (q[1] == 0) | (q[2] == 0)))
         ok = good & (run >= 2.5 * r)
+        ok[ok] = _clear(at0[ok], u * run[ok][:, None], r, taken)
         got = _spread_out(at0[ok], 2, 5 * r)
         if len(got) > len(best[0]):
             best = ([(at0[ok][i], float(run[ok][i])) for i in got], r)
@@ -437,9 +461,9 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     say = progress or (lambda t: None)
     L, spec = moldbox.limits(data), check(spec, data)
     if ms._open_edges(latex.data):
-        raise RuntimeError("The model has holes in its surface, so the plaster cannot be worked out. Press Repair mesh on the Scan tab.")
+        raise Trouble("The model has holes in its surface, so the plaster cannot be worked out. Press Repair mesh on the Scan tab.")
     if any(not moldbox._down(s) for s in spouts):
-        raise RuntimeError("A spout on the model points away from the base. A plaster mold is poured through the base, so take it off first.")
+        raise Trouble("A spout on the model points away from the base. A plaster mold is poured through the base, so take it off first.")
     one = len(spec["pieces"]) < 2
     turn = _laid(latex, L) if one and spec["relief"] else None
     P = {"spec": spec, "kind": "block", "L": L, "notes": [], "turn": turn, "guide": None}
@@ -514,6 +538,8 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
         if more and more["mm"] > max(got["mm"], pull.tol):
             got = dict(got, mm=more["mm"], at=more["at"])
         off = math.degrees(math.acos(min(1.0, max(-1.0, float(d @ _unit(q.get("pull") or (0, 0, 1)))))))
+        if off > 1.0 and got["mm"] <= pull.tol:
+            P["notes"].append(f"Piece {k + 1} comes off {off:.0f}° from its arrow on the Cuts tab, the nearest way where nothing catches.")
         pieces.append({"spec": k, "pull": d, "order": order[k], "turned": off if off > 1.0 else 0.0, "catch": None})
         if got["mm"] > pull.tol:
             pieces[-1]["catch"] = {"mm": round(got["mm"], 2), "cm2": round(got["cm2"], 1), "at": got["at"]}
@@ -522,7 +548,7 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     say("Placing the keys")
     P["keys"], loose = [], []
     for a, b, n, G, who in meet:
-        ks, both = _keys_on(P, G, who, tree, cells, a, b, n, pieces[a]["pull"], pieces[b]["pull"], order[a] == order[b], L["plaster_key_mm"])
+        ks, both = _keys_on(P, G, who, tree, cells, a, b, n, pieces[a]["pull"], pieces[b]["pull"], order[a] == order[b], L["plaster_key_mm"], P["keys"])
         if not both:
             loose.append((a, b))
         P["keys"] += [dict(q, male=a, female=b) for q in ks]
@@ -691,7 +717,7 @@ def build(latex, P, preview=False, progress=None):
                 ms._remove(room)
         mine[k] = _bits(o, CRUMB_MM3)
         if not mine[k]:
-            raise RuntimeError(f"The cuts leave no plaster for piece {k + 1}. Check them on the Cuts tab.")
+            raise Trouble(f"The cuts leave no plaster for piece {k + 1}. Check them on the Cuts tab.")
     ms._remove(block)
 
     # --- the dams
@@ -916,7 +942,7 @@ def faults(P, rep=None):
     for k, q in enumerate(P["pieces"]):
         c = q["catch"]
         if c:
-            area = f" over {{cm2:{c['cm2']:.1f}}}" if c["cm2"] >= 0.1 else ""
+            area = f" over {c['cm2']:.1f} cm²" if c["cm2"] >= 0.1 else ""
             who = "The mold" if len(P["pieces"]) == 1 else f"Piece {k + 1}"
             out.append(f"{who} catches on the original by {c['mm']:.1f} mm{area}, deepest {where(P, c['at'])}.")
     for q in (rep or {}).get("stuck") or []:
@@ -948,8 +974,18 @@ def off_order(P, rep):
     return [sorted(v) for _, v in sorted(by.items())]
 
 
-def steps(P, rep, pours):
-    """The order of the work. pours: what each takes (see mix), in the order poured."""
+def with_mix(texts, pours):
+    """The order of the work with what to mix for each pour filled in (see mix)."""
+    out = []
+    for q in texts:
+        for i, m in enumerate(pours):
+            q = q.replace(f"{{mix:{i}}}", f"{{kg:{m['kg']:.4f}}} plaster into {{kg:{m['water_kg']:.4f}}} water")
+        out.append(q)
+    return out
+
+
+def steps(P, rep):
+    """The order of the work. {mix:0} stands for what the first pour takes, and so on (see with_mix)."""
     many = len(P["pieces"]) > 1
     screws, own = len(P["screws"] or []), any(r.get("own") for r in P["rods"])
     hold = f"screw it down from below ({moldbox._count(screws, 'screw')})" if screws else "glue it down"
@@ -960,7 +996,7 @@ def steps(P, rep, pours):
         of.setdefault(k, []).append(name.split()[-1])
     set_, box = [], "Set the four sides round the base, clamp the ends, and seal the joints."
     dams = lambda a: f"dam{'s' if len(a) > 1 else ''} {_names(a)}"  # noqa: E731
-    for i, (q, m) in enumerate(zip(P["pours"], pours)):
+    for i, q in enumerate(P["pours"]):
         need = [d for k in q["sides"] for d in of.get(k, [])]
         nos = rep["numbers"][q["piece"]]
         who = "the mold" if not many else f"piece{'s' if len(nos) > 1 else ''} {_names(nos)}"
@@ -968,12 +1004,13 @@ def steps(P, rep, pours):
             out.append(f"Take off the sides{f' and {dams(set_)}' if set_ else ''}. Seal the new plaster faces and keys, and put separator on them, or the pieces bond.")
         if need:
             seal = "Fill the gap along the original and any open slot in the sides with clay."
-            out.append(f"Stand {dams(need)} against the original, keys toward {who}. {box if not i else 'Set the sides back and clamp them.'} {seal}")
+            prop = " Prop each level dam from below." if any(D["n"][2] < -0.7 and D["side"] in q["sides"] for D in P["dams"]) and q["from"] == "top" else ""
+            out.append(f"Stand {dams(need)} against the original, keys toward {who}.{prop} {box if not i else 'Set the sides back and clamp them.'} {seal}")
         else:
             out.append(box if not i else "Set the sides back, clamp them, and fill the open slots with clay.")
         turn = "" if q["from"] == "top" else f"Turn the box so the window in {SIDE[q['from']]} looks up, and prop it level. " if q["from"] is not None else ""
         to = "flush with the window" if turn else "up to the fill line"
-        out.append(f"{turn}Mix {{kg:{m['kg']:.4f}}} plaster into {{kg:{m['water_kg']:.4f}}} water and pour {who} {to}. Tap the box to free the air, and let the plaster set.")
+        out.append(f"{turn}Mix {{mix:{i}}} and pour {who} {to}. Tap the box to free the air, and let the plaster set.")
         set_ = need
     out.append("Take off the ends, then the sides, then the base.")
     if many:
