@@ -34,7 +34,9 @@ Done in 0.31.0: built-in estimated prices for the mold materials, filament, rele
 
 Done in 0.31.2: the Mold advisor's figures checked against the makers' own documents, with the blanks filled where a maker publishes them: times between coats, to set and to cure, working time, mix ratio, mold life and release agents.
 
-Done in 0.32.0: the design of every screen outside the Mold tab: a layout for a phone and narrow windows, lists, check boxes and sliders in the app's own style, more room for the tools, a search through every scan instead of the newest 8, and standard terms. The rules are in `DESIGN.md`.
+Done in 0.32.0: the weight of the finished cast in concrete, plaster, resin or wax, without the rubber of a scanned skin, spouts, vents or an insert.
+
+Done in 0.33.0: the design of every screen outside the Mold tab: a layout for a phone and narrow windows, lists, check boxes and sliders in the app's own style, more room for the tools, a search through every scan instead of the newest 8, and standard terms. The rules are in `DESIGN.md`.
 
 In order:
 

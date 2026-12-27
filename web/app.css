@@ -355,11 +355,11 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 .ptabs button:hover { color: var(--text); }
 .ptabs button[aria-selected="true"] { background: var(--hover); color: var(--text); }
 .ptabs .n { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 11px var(--sans); color: var(--faint); }
-#paneCut[data-tab="scan"] .scroll > [data-in]:not([data-in="scan"]),
+#paneCut[data-tab="scan"] .scroll > [data-in]:not([data-in="scan"], [data-in="cast"]),
 #paneCut[data-tab="cuts"] .scroll > [data-in]:not([data-in="cuts"]),
 #paneCut[data-tab="insert"] .scroll > [data-in]:not([data-in="insert"]),
 #paneCut[data-tab="settings"] .scroll > [data-in]:not([data-in="settings"]),
-#paneCut[data-tab="mold"] .scroll > [data-in]:not([data-in="mold"]),
+#paneCut[data-tab="mold"] .scroll > [data-in]:not([data-in="mold"], [data-in="cast"]),
 #paneCut[data-tab="mask"] .scroll > [data-in]:not([data-in="mask"]) { display: none; }
 #paneCut:not([data-tab="scan"], [data-tab="mold"]) .model-size { display: none; }
 .mask-pane { display: grid; gap: 12px; }
@@ -459,8 +459,25 @@ h2 { font-size: 11px; margin-top: 4px; }
 .web-head .bad { color: var(--bad-ink); }
 .menu-btn { margin-left: 6px; padding: 5px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .menu-btn:hover, .menu-btn[aria-expanded="true"] { background: var(--hover); color: var(--text); }
-.fill-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 13px; }
-.fill-row select { flex: none; width: auto; height: 26px; padding: 3px 6px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 12.5px; }
+/* the finished cast: what it weighs, on the Scan and Mold tabs */
+.cast-card { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.cast-card[hidden], .cast-row[hidden], .cast-note[hidden] { display: none; }
+.cast-top { display: flex; align-items: center; gap: 7px; }
+.cast-top h2 { margin: 0; }
+.cast-top output { margin-left: auto; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.cast-top output small { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.pills.cast-mats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pills.cast-mats button { padding-inline: 4px; }
+@media (max-width: 760px) { .pills.cast-mats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pills.cast-mats button { min-height: 44px; } }
+#paneCut[data-tab="mold"] .pills.cast-mats { display: none; } /* Casting material is right below there */
+.cast-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cast-row > :first-child { color: var(--muted); }
+.cast-row > :last-child { margin-left: auto; }
+.cast-row > .strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.cast-row > .strong + select { margin-left: 0; }
+.cast-row select, .cast-row input { width: auto; height: 28px; padding: 3px 6px; border-radius: 4px; background: var(--field); border: 1px solid var(--field-line); font-size: 12.5px; }
+.cast-row input { width: 76px; text-align: right; }
+.cast-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .units-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 2px 12px; }
 .units-row > span { color: var(--muted); font-size: 13px; }
 .model-size { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 13px; }

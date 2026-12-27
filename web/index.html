@@ -242,6 +242,24 @@
             <span id="modelSize"></span>
             <div class="pills" role="group" aria-label="Show sizes in"><button type="button" data-units="mm">mm</button><button type="button" data-units="cm">cm</button><button type="button" data-units="in">inches</button></div>
           </div>
+          <section class="cast-card" id="castCard" data-in="cast" aria-labelledby="castHead" hidden>
+            <div class="cast-top">
+              <h2 id="castHead">Finished cast</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="What the piece weighs once it is out of the mold. Only what is cast counts: not the rubber, the mother mold, the pour spouts and vents, or a silicone insert. Concrete is normal concrete, about 145 lb per cubic foot. A mix with light aggregate weighs less.">?</span>
+              <output id="castKg" aria-live="polite"></output>
+            </div>
+            <div class="pills cast-mats" id="castMats" role="group" aria-label="Casting material"></div>
+            <div class="cast-row" id="castVolRow"><span id="castVolName">Volume</span><span class="strong" id="castVol"></span>
+              <select id="volUnit" aria-label="Volume units" data-raw>
+                <option value="l">liters</option>
+                <option value="cm3">cm³</option>
+                <option value="usgal">US gallons</option>
+                <option value="qt">US quarts</option>
+                <option value="in3">cubic inches</option>
+                <option value="ft3">cubic feet</option>
+              </select></div>
+            <div class="cast-row" id="castSkinRow"><label for="castSkin_mm">Skin thickness (mm)</label><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The model is set as a finished skin, so its outside is rubber. This much is taken off all around to get to the cast. If the model is the piece itself, choose Original under Loaded model on the Scan tab.">?</span><input id="castSkin_mm" type="number" step="0.1" min="0" max="30"></div>
+            <p class="cast-note" id="castNote" hidden></p>
+          </section>
           <details class="group pnl" id="prepBox" data-in="scan" data-pnl="size" open>
             <summary><span>Size</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Or drag a gold corner of the box around the latex to scale it (Shift: 5% steps, Esc puts it back). Untick Keep proportions for white dots that stretch one way. Measure the latex, type what you measured and press Apply (or Enter). The cuts move with the scan. Print test slices to check the fit, then nudge the size and build again.">?</span></summary>
             <div class="group-body">
@@ -441,17 +459,6 @@
                 <button type="button" class="btn" data-keepbox title="Set a box around the latex mold: everything outside it (a bench, a table, the floor) is cut away and the cut closed flat. Ctrl+Z puts it back. (K)">Keep box</button>
               </div>
               <p class="muted small" id="scanHealth"></p>
-              <div class="fill-row" id="fillRow" hidden>
-                <span title="What the mold holds: the model with its spouts and webs, at the density of normal concrete (about 2.3 kg per liter). A mix with light aggregate weighs less.">Concrete to fill: <span class="mono strong" id="fillVol"></span><span class="muted" id="fillKg"></span></span>
-                <select id="volUnit" aria-label="Volume units" data-raw>
-                  <option value="l">liters</option>
-                  <option value="cm3">cm³</option>
-                  <option value="usgal">US gallons</option>
-                  <option value="qt">US quarts</option>
-                  <option value="in3">cubic inches</option>
-                  <option value="ft3">cubic feet</option>
-                </select>
-              </div>
             
             </div>
           </details>

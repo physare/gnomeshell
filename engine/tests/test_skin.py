@@ -308,9 +308,12 @@ class Engine(unittest.TestCase):
         m = sv.job_advise({})
         self.plan(9.5)
         b = sv._scan_info(sv._latex())
-        self.assertEqual((a["volume_mm3"], a["concrete_kg"], a["dims"]), (b["volume_mm3"], b["concrete_kg"], b["dims"]))
+        self.assertEqual((a["volume_mm3"], a["dims"]), (b["volume_mm3"], b["dims"]))
+        self.assertLess(a["cast"]["cast_mm3"], b["cast"]["cast_mm3"])  # a finished skin's rubber isn't cast, an original is cast whole
+        self.assertAlmostEqual(b["cast"]["cast_mm3"], b["volume_mm3"], delta=b["volume_mm3"] * 1e-3)
         k = sv.job_advise(None, True)
-        self.assertEqual(m["measures"], k["measures"])  # not even measured again
+        plain = lambda q: {x: v for x, v in q["measures"].items() if x not in ("cast_mm3", "fill_mm3")}  # noqa: E731
+        self.assertEqual(plain(m), plain(k))  # not even measured again
         self.assertTrue(any("skin already on it" in t for t in m["unknown"]))
         self.assertFalse(any("skin already on it" in t for t in k["unknown"]))
         self.assertIn("skin", next(x for x in k["methods"] if x["id"] == "latex")["links"])

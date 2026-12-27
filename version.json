@@ -1,4 +1,4 @@
 {
-  "version": "0.32.0",
+  "version": "0.33.0",
   "notes": "- The tools have more room: most of a tab now shows without scrolling, and the scene list folds away.\n- GnomeShell now fits a phone or a narrow window, with the model on top and the tools under it.\n- Every scan can be found again: Recent scans has a search box and shows all of them, not only the newest 8.\n- After a build, press a file to open it.\n- Lists, check boxes and sliders have GnomeShell's own look, and long lists can be searched."
 }

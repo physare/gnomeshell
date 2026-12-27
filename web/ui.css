@@ -83,7 +83,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .dd.split-scope, .dd.pv-pick { padding: 0; border: 0; background: transparent; height: auto; }
 .res-form .two .dd { flex: none; width: 62px; }
 .phone-detail .dd { width: 130px; }
-.fill-row .dd { flex: none; width: 118px; }
+.cast-row .dd { flex: none; width: 126px; }
 .dd-list { position: fixed; z-index: 90; overflow: auto; padding: 4px; border-radius: var(--r-panel); border: 1px solid var(--line-2); background: var(--card); box-shadow: 0 10px 30px var(--shadow); scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; animation: settle var(--quick) ease-out; }
 .dd-row { padding: 6px 8px; border-radius: 6px; color: var(--text); font-size: 13px; line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
 .dd-row.on { background: var(--hover); }
@@ -214,3 +214,4 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } .spinner, .tab .tdot.running { animation-duration: 3s !important; animation-iteration-count: infinite !important; } }
+@media (max-width: 760px) { .cast-row input { height: 44px; font-size: 16px; } }
