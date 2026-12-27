@@ -112,7 +112,10 @@ function backdrop(top, low) {
 }
 
 // ------------------------------------------------------------ the view
-export class PiecesView {
+// One studio draws every mold that is out, each in its own part of the canvas,
+// with one camera, one Pull apart and one cutaway. The molds are all of the same
+// model in the same place, so the same camera shows them at the same scale.
+export class Studio {
   constructor(canvas) {
     this.canvas = canvas;
     const R = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
@@ -121,109 +124,33 @@ export class PiecesView {
     R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap;
     R.localClippingEnabled = true;
     R.transmissionResolutionScale = 0.6;
-    this.scene = new THREE.Scene(); this.scene.environment = studio(R); this.scene.environmentIntensity = 0.88;
-    this.dark = backdrop("#4d5359", "#33383c"); this.light = backdrop("#ffffff", "#ffffff"); this.scene.background = this.dark;
+    this.env = studio(R); this.dark = backdrop("#4d5359", "#33383c"); this.light = backdrop("#ffffff", "#ffffff");
     this.camera = new THREE.PerspectiveCamera(28, 1, 1, 20000); this.camera.up.set(0, 0, 1);
     this.orbit = new OrbitControls(this.camera, canvas); this.orbit.enableDamping = true; this.orbit.dampingFactor = 0.12;
     this.orbit.addEventListener("change", () => { this.dirty = 2; });
-    const key = this.key = new THREE.DirectionalLight(0xffffff, 1.75); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 7; key.shadow.normalBias = 0.6;
-    this.scene.add(key, key.target);
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.34 })); this.floor.receiveShadow = true; this.scene.add(this.floor);
-    this.group = new THREE.Group(); this.scene.add(this.group);
-    this.s = 0; this.cut = { way: "off", at: 0.5 }; this.items = []; this.picked = null; this.dirty = 2; this.box = new THREE.Box3(new V3(-1, -1, 0), new V3(1, 1, 1));
-    this.lost = false; canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; }); canvas.addEventListener("webglcontextrestored", () => { this.lost = false; this.scene.environment = studio(R); this.dirty = 2; });
+    this.s = 0; this.cut = { way: "off", at: 0.5 }; this.dirty = 2; this.molds = []; this.rects = []; this.box = new THREE.Box3(new V3(-1, -1, 0), new V3(1, 1, 1));
+    this.lost = false; canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; });
+    canvas.addEventListener("webglcontextrestored", () => { this.lost = false; this.env = studio(R); this.molds.forEach((m) => { m.scene.environment = this.env; }); this.dirty = 2; });
   }
-  resize() {
+  get items() { return this.molds.flatMap((m) => m.items); }
+  // rects: where each mold is drawn, in the canvas's own pixels from its top left
+  resize(rects) {
     const r = this.canvas.parentElement.getBoundingClientRect(); if (!r.width || !r.height) return;
-    this.renderer.setSize(r.width, r.height, false);
-    this.camera.aspect = r.width / r.height; this.camera.updateProjectionMatrix(); this.dirty = 2;
+    this.renderer.setSize(r.width, r.height, false); this.rects = rects;
+    this.camera.aspect = rects[0].w / Math.max(1, rects[0].h); this.camera.updateProjectionMatrix(); this.dirty = 2;
   }
-  clear() { this.items.forEach((x) => { x.mesh.geometry.dispose(); x.mesh.material.dispose(); x.cap?.forEach((m) => m.material.dispose()); }); this.group.clear(); this.items = []; this.dirty = 2; }
-  // pieces with their files read: [{...piece, geo}]
-  put(list, size) {
-    const had = new Map(this.items.map((x) => [x.q.name, x.on]));
-    this.clear(); this.size = size;
-    const count = {}, shared = new Map();
-    this.items = list.map((q) => {
-      const k = count[q.material] = (count[q.material] ?? -1) + 1, color = shadeOf(q.material, k);
-      const mesh = new THREE.Mesh(q.geo, surface(q.material, color, size));
-      mesh.castShadow = mesh.receiveShadow = true; mesh.userData.name = q.name;
-      if (q.opens?.length) this.opening(mesh, q.opens);
-      this.group.add(mesh);
-      return { q, mesh, color, on: had.get(q.name) ?? q.shown };
-    });
-    this.apply();
-  }
-  // how the two sides of a slit spread as the skin opens: the lips part, the back stays
-  opening(mesh, opens) {
-    const p = mesh.geometry.attributes.position, d = new Float32Array(p.count * 3), v = new V3(), H = this.size;
-    for (const o of opens) {
-      const at = new V3(...o.point), out = new V3(...o.out), up = new V3(...o.along), n = up.clone().cross(out).normalize(), long = Math.max(1, o.to - o.from);
-      const wide = 0.1 * Math.min(H, long * 1.4), reach = 0.2 * Math.min(H, long * 2);
-      // how far in the front wall can move at each height: up to the wall behind it, or to where the cut ends
-      const N = 60, bins = Array.from({ length: N }, () => []), bin = (h) => Math.min(N - 1, Math.max(0, Math.floor((h - o.from) / long * N)));
-      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).sub(at); const h = v.dot(up); if (h <= o.to && h >= o.from - 1 && Math.abs(v.dot(n)) < Math.max(3, 2 * o.wide)) bins[bin(h)].push(v.dot(out)); }
-      const wall = bins.map((q) => { q.sort((x, y) => y - x); if (!q.length) return null; let k = 1; while (k < q.length && q[k - 1] - q[k] < Math.max(4, o.skin * 1.6)) k++; return [o.flap ? (k < q.length ? q[k - 1] + o.skin : q[0] - o.flap) : q[0], Math.max(k < q.length ? q[k] : q.at(-1), o.deep)]; });
-      const near = wall.map((w, i) => { let f = null; for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 2); j++) if (wall[j]) f = f ? [Math.min(f[0], wall[j][0]), Math.max(f[1], wall[j][1])] : [...wall[j]]; return f; });
-      for (let i = 0; i < p.count; i++) {
-        v.fromBufferAttribute(p, i).sub(at); const h = v.dot(up), c = v.dot(n), a = v.dot(out), w0 = h < o.to && h > o.from - 1 && near[bin(h)]; if (!w0) continue;
-        const u = Math.min(1, Math.max(0, (o.to - h) / long)), open = o.own ? Math.sqrt(Math.sin(Math.PI * u)) : Math.pow(u, 0.6), from = w0[1] + 0.08 * Math.max(4, w0[0] - w0[1]);
-        const w = wide * (o.own ? 0.6 : 1) * open * Math.exp(-((c / reach) ** 2)) * smooth((a - from) / Math.max(4, (w0[0] - from) * 0.8)) * Math.min(1, Math.max(-1, c / (o.wide * 0.5)));
-        const fan = o.flap && a > w0[0] ? 1 + 0.7 * (a - w0[0]) / o.flap : 1; // the two leaves of a flap spread like a book
-        d[i * 3] += n.x * w * fan; d[i * 3 + 1] += n.y * w * fan; d[i * 3 + 2] += n.z * w * fan;
-      }
-    }
-    mesh.geometry.morphAttributes.position = [new THREE.BufferAttribute(d, 3)]; mesh.geometry.morphTargetsRelative = true; mesh.updateMorphTargets();
-  }
-  seen(x, s = this.s) { return x.on && !(x.q.only === "apart" && s < 0.55); }
-  apply() { // everything that follows from the slider, the list and the cut
-    const box = new THREE.Box3(), b = new THREE.Box3(), off = new V3();
-    for (const x of this.items) {
-      const m = x.mesh; shift(x.q, this.s, m.position); m.visible = this.seen(x);
-      if (m.morphTargetInfluences) m.morphTargetInfluences[0] = 0.12 + 0.88 * smooth((this.s - 0.15) / 0.5);
-      if (m.visible) box.union(b.set(new V3(...x.q.lo), new V3(...x.q.hi)).translate(off.copy(m.position)));
-      const u = m.material, cut = this.cut.way !== "off";
-      u.transmission = cut ? 0 : u.userData.clear;
-      if (!!u.clippingPlanes !== cut) u.needsUpdate = true;
-      u.clippingPlanes = cut ? [x.plane = this.plane(m.position)] : null; u.clipShadows = cut;
-      this.capped(x, cut && m.visible);
-      u.emissive.copy(x.color); u.emissiveIntensity = this.picked?.includes(x.q.name) ? 0.32 : 0;
-    }
+  apply() { // everything that follows from the slider, the lists and the cut
+    const box = new THREE.Box3();
+    this.whole = new THREE.Box3(); this.items.filter((x) => x.q.role !== "cup").forEach((x) => this.whole.expandByPoint(new V3(...x.q.lo)).expandByPoint(new V3(...x.q.hi)));
+    this.molds.forEach((m) => { m.apply(); if (m.items.length) box.union(m.box); });
     if (box.isEmpty()) box.set(new V3(-1, -1, 0), new V3(1, 1, 1));
-    this.box = box;
-    const c = box.getCenter(new V3()), r = box.getSize(new V3()).length() / 2, k = this.key;
-    k.target.position.copy(c); k.position.copy(c).add(new V3(-0.42, -0.55, 1.5).normalize().multiplyScalar(r * 3)); k.target.updateMatrixWorld();
-    Object.assign(k.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: r * 0.5, far: r * 6 }); k.shadow.camera.updateProjectionMatrix();
-    k.shadow.normalBias = r / 700; k.shadow.needsUpdate = true;
-    this.floor.scale.setScalar(r * 14); this.floor.position.set(c.x, c.y, box.min.z - r * 0.002);
-    this.dirty = 2;
+    this.box = box; this.dirty = 2;
   }
-  // the face of the cut: the plane drawn where it is inside the solid, which is where
-  // more of the solid's back sides than front sides lie behind it
-  capped(x, on) {
-    if (!x.cap) {
-      if (!on) return;
-      const count = (side, op) => { const m = new THREE.Mesh(x.mesh.geometry, new THREE.MeshBasicMaterial({ side, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op }));
-        if (x.mesh.morphTargetInfluences) m.morphTargetInfluences = x.mesh.morphTargetInfluences; x.mesh.add(m); return m; };
-      const k = this.items.indexOf(x), Z = THREE.ZeroStencilOp;
-      const face = new THREE.Mesh(this.sheet ||= new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: x.color.clone().multiplyScalar(0.8), side: THREE.DoubleSide, stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: Z, stencilZFail: Z, stencilZPass: Z }));
-      x.cap = [count(THREE.BackSide, THREE.IncrementWrapStencilOp), count(THREE.FrontSide, THREE.DecrementWrapStencilOp), face];
-      x.cap[0].renderOrder = x.cap[1].renderOrder = 10 + 2 * k; face.renderOrder = 11 + 2 * k;
-      face.onAfterRender = (R) => R.clearStencil();
-      this.group.add(face);
-    }
-    x.cap.forEach((m) => { m.visible = on; });
-    if (!on) return;
-    x.cap[0].material.clippingPlanes = x.cap[1].material.clippingPlanes = [x.plane];
-    const f = x.cap[2]; f.scale.setScalar(this.size * 8); x.plane.projectPoint(x.mesh.position, f.position); f.quaternion.setFromUnitVectors(new V3(0, 0, 1), x.plane.normal);
-    f.material.color.copy(x.color).multiplyScalar(this.picked?.includes(x.q.name) ? 1.15 : 0.8);
-  }
-  plane(off) { // the cut goes through the same place in every piece, wherever the piece has moved to
-    const w = this.cut.way, n = w === "front" ? new V3(0, 1, 0) : w === "side" ? new V3(-1, 0, 0) : new V3(0, 0, -1), lo = this.all().min, hi = this.all().max;
+  plane(off) { // the cut goes through the same place in every piece of every mold, wherever the piece has moved to
+    const w = this.cut.way, n = w === "front" ? new V3(0, 1, 0) : w === "side" ? new V3(-1, 0, 0) : new V3(0, 0, -1), lo = this.whole.min, hi = this.whole.max;
     const a = n.dot(lo), b = n.dot(hi), at = Math.min(a, b) + (Math.abs(b - a)) * (w === "front" ? this.cut.at : 1 - this.cut.at) + 0.013;
     return new THREE.Plane(n, -(n.dot(off) + at));
   }
-  all() { if (this._all?.of !== this.items) { const b = new THREE.Box3(); this.items.filter((x) => x.q.role !== "cup").forEach((x) => b.expandByPoint(new V3(...x.q.lo)).expandByPoint(new V3(...x.q.hi))); this._all = b; b.of = this.items; } return this._all; }
   spread(s) { // keep everything in view, at the zoom the person chose
     if (!this.items.length) { this.s = s; return; }
     const was = this.box, r0 = was.getSize(new V3()).length(), c0 = was.getCenter(new V3());
@@ -259,33 +186,124 @@ export class PiecesView {
     this.orbit.update();
     if (!this.dirty || this.lost) return;
     this.dirty--;
-    this.draw(this.camera);
+    this.reach(this.camera);
+    const R = this.renderer, h = this.canvas.clientHeight; R.setScissorTest(true);
+    this.molds.forEach((m, i) => { const r = this.rects[i]; if (!r?.w || !r.h) return; R.setViewport(r.x, h - r.y - r.h, r.w, r.h); R.setScissor(r.x, h - r.y - r.h, r.w, r.h); R.render(m.scene, this.camera); });
+    R.setScissorTest(false);
   }
-  draw(cam) {
-    const r = this.box.getSize(new V3()).length() * 0.55, d = cam.position.distanceTo(this.box.getCenter(new V3())); // only as deep as it has to be, so thin layers stay apart
+  reach(cam) { // only as deep as it has to be, so thin layers stay apart
+    const r = this.box.getSize(new V3()).length() * 0.55, d = cam.position.distanceTo(this.box.getCenter(new V3()));
     cam.near = Math.max(d - r, r * 0.02); cam.far = d + r * 8; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
-    this.renderer.render(this.scene, cam);
   }
-  hit(e) {
-    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
-    const h = ray.intersectObjects(this.items.filter((x) => x.mesh.visible).map((x) => x.mesh), false).find((q) => { const x = this.items.find((i) => i.mesh === q.object); return this.cut.way === "off" || x.plane.distanceToPoint(q.point) > 0; });
-    return h ? h.object.userData.name : null;
+  hit(e) { // the piece under the pointer: { mold, name }
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, i = this.rects.findIndex((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), m = this.molds[i], q = this.rects[i];
+    if (!m) return null;
+    const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((x - q.x) / q.w * 2 - 1, 1 - (y - q.y) / q.h * 2), this.camera);
+    const h = ray.intersectObjects(m.items.filter((p) => p.mesh.visible).map((p) => p.mesh), false).find((p) => { const it = m.items.find((o) => o.mesh === p.object); return this.cut.way === "off" || it.plane.distanceToPoint(p.point) > 0; });
+    return { mold: m, name: h ? h.object.userData.name : null };
   }
-  // a clean picture on white, w by h, as it stands now (or at share s, from dir)
-  shoot(w, h, { s, dir } = {}) {
-    const R = this.renderer, was = { s: this.s, pos: this.camera.position.clone(), at: this.orbit.target.clone(), picked: this.picked, asp: this.camera.aspect, pr: R.getPixelRatio() };
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    this.picked = null; if (s != null) this.s = s;
-    this.apply(); this.scene.background = this.light; this.floor.material.opacity = 0.2;
-    R.setPixelRatio(1); R.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
-    this.frame(dir);
-    this.draw(this.camera); c.getContext("2d").drawImage(this.canvas, 0, 0, w, h);
-    this.scene.background = this.dark; this.floor.material.opacity = 0.34;
-    Object.assign(this, { s: was.s, picked: was.picked }); R.setPixelRatio(was.pr);
-    this.camera.position.copy(was.pos); this.orbit.target.copy(was.at); this.orbit.update(); this.apply(); this.resize();
-    this.dirty = 0; this.draw(this.camera); this.dirty = 2; // nothing of the picture is left on the screen
-    return c;
+  // clean pictures on white, w by h, of these molds as they stand now (or at share s, from dir), all with one camera
+  shoot(molds, w, h, { s, dir } = {}) {
+    const R = this.renderer, was = { s: this.s, molds: this.molds, rects: this.rects, pos: this.camera.position.clone(), at: this.orbit.target.clone(), picked: molds.map((m) => m.picked), pr: R.getPixelRatio() };
+    this.molds = molds; molds.forEach((m) => { m.picked = null; m.scene.background = this.light; m.floor.material.opacity = 0.2; }); if (s != null) this.s = s;
+    this.apply(); R.setPixelRatio(1); R.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    this.frame(dir ?? this.best()); this.reach(this.camera); R.setViewport(0, 0, w, h);
+    const out = molds.map((m) => { const c = document.createElement("canvas"); c.width = w; c.height = h; R.render(m.scene, this.camera); c.getContext("2d").drawImage(this.canvas, 0, 0, w, h); return c; });
+    molds.forEach((m, i) => { m.picked = was.picked[i]; m.scene.background = this.dark; m.floor.material.opacity = 0.34; });
+    Object.assign(this, { s: was.s, molds: was.molds }); R.setPixelRatio(was.pr); this.resize(was.rects);
+    this.camera.position.copy(was.pos); this.orbit.target.copy(was.at); this.orbit.update(); this.apply(); this.render(); this.dirty = 2; // nothing of the picture is left on the screen
+    return out;
+  }
+}
+
+// ------------------------------------------------------------ one mold in it
+export class Mold {
+  constructor(st) {
+    this.st = st; this.items = []; this.picked = null; this.box = new THREE.Box3();
+    this.scene = new THREE.Scene(); this.scene.environment = st.env; this.scene.environmentIntensity = 0.88; this.scene.background = st.dark;
+    const key = this.key = new THREE.DirectionalLight(0xffffff, 1.75); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 7; key.shadow.normalBias = 0.6;
+    this.scene.add(key, key.target);
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.34 })); this.floor.receiveShadow = true; this.scene.add(this.floor);
+    this.group = new THREE.Group(); this.scene.add(this.group);
+  }
+  clear() { this.items.forEach((x) => { x.mesh.geometry.dispose(); x.mesh.material.dispose(); x.cap?.forEach((m) => m.material.dispose()); }); this.group.clear(); this.items = []; this.st.dirty = 2; }
+  // pieces with their files read: [{...piece, geo}]
+  put(list, size) {
+    const had = new Map(this.items.map((x) => [x.q.name, x.on]));
+    this.clear(); this.size = size;
+    const count = {};
+    this.items = list.map((q) => {
+      const k = count[q.material] = (count[q.material] ?? -1) + 1, color = shadeOf(q.material, k);
+      const mesh = new THREE.Mesh(q.geo, surface(q.material, color, size));
+      mesh.castShadow = mesh.receiveShadow = true; mesh.userData.name = q.name;
+      if (q.opens?.length) this.opening(mesh, q.opens);
+      this.group.add(mesh);
+      return { q, mesh, color, on: had.get(q.name) ?? q.shown };
+    });
+    this.st.apply();
+  }
+  // how the two sides of a slit spread as the skin opens: the lips part, the back stays
+  opening(mesh, opens) {
+    const p = mesh.geometry.attributes.position, d = new Float32Array(p.count * 3), v = new V3(), H = this.size;
+    for (const o of opens) {
+      const at = new V3(...o.point), out = new V3(...o.out), up = new V3(...o.along), n = up.clone().cross(out).normalize(), long = Math.max(1, o.to - o.from);
+      const wide = 0.1 * Math.min(H, long * 1.4), reach = 0.2 * Math.min(H, long * 2);
+      // how far in the front wall can move at each height: up to the wall behind it, or to where the cut ends
+      const N = 60, bins = Array.from({ length: N }, () => []), bin = (h) => Math.min(N - 1, Math.max(0, Math.floor((h - o.from) / long * N)));
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).sub(at); const h = v.dot(up); if (h <= o.to && h >= o.from - 1 && Math.abs(v.dot(n)) < Math.max(3, 2 * o.wide)) bins[bin(h)].push(v.dot(out)); }
+      const wall = bins.map((q) => { q.sort((x, y) => y - x); if (!q.length) return null; let k = 1; while (k < q.length && q[k - 1] - q[k] < Math.max(4, o.skin * 1.6)) k++; return [o.flap ? (k < q.length ? q[k - 1] + o.skin : q[0] - o.flap) : q[0], Math.max(k < q.length ? q[k] : q.at(-1), o.deep)]; });
+      const near = wall.map((w, i) => { let f = null; for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 2); j++) if (wall[j]) f = f ? [Math.min(f[0], wall[j][0]), Math.max(f[1], wall[j][1])] : [...wall[j]]; return f; });
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).sub(at); const h = v.dot(up), c = v.dot(n), a = v.dot(out), w0 = h < o.to && h > o.from - 1 && near[bin(h)]; if (!w0) continue;
+        const u = Math.min(1, Math.max(0, (o.to - h) / long)), open = o.own ? Math.sqrt(Math.sin(Math.PI * u)) : Math.pow(u, 0.6), from = w0[1] + 0.08 * Math.max(4, w0[0] - w0[1]);
+        const w = wide * (o.own ? 0.6 : 1) * open * Math.exp(-((c / reach) ** 2)) * smooth((a - from) / Math.max(4, (w0[0] - from) * 0.8)) * Math.min(1, Math.max(-1, c / (o.wide * 0.5)));
+        const fan = o.flap && a > w0[0] ? 1 + 0.7 * (a - w0[0]) / o.flap : 1; // the two leaves of a flap spread like a book
+        d[i * 3] += n.x * w * fan; d[i * 3 + 1] += n.y * w * fan; d[i * 3 + 2] += n.z * w * fan;
+      }
+    }
+    mesh.geometry.morphAttributes.position = [new THREE.BufferAttribute(d, 3)]; mesh.geometry.morphTargetsRelative = true; mesh.updateMorphTargets();
+  }
+  seen(x, s = this.st.s) { return x.on && !(x.q.only === "apart" && s < 0.55); }
+  apply() {
+    const box = new THREE.Box3(), b = new THREE.Box3(), off = new V3();
+    for (const x of this.items) {
+      const m = x.mesh; shift(x.q, this.st.s, m.position); m.visible = this.seen(x);
+      if (m.morphTargetInfluences) m.morphTargetInfluences[0] = 0.12 + 0.88 * smooth((this.st.s - 0.15) / 0.5);
+      if (m.visible) box.union(b.set(new V3(...x.q.lo), new V3(...x.q.hi)).translate(off.copy(m.position)));
+      const u = m.material, cut = this.st.cut.way !== "off";
+      u.transmission = cut ? 0 : u.userData.clear;
+      if (!!u.clippingPlanes !== cut) u.needsUpdate = true;
+      u.clippingPlanes = cut ? [x.plane = this.st.plane(m.position)] : null; u.clipShadows = cut;
+      this.capped(x, cut && m.visible);
+      u.emissive.copy(x.color); u.emissiveIntensity = this.picked?.includes(x.q.name) ? 0.32 : 0;
+    }
+    if (box.isEmpty()) box.set(new V3(-1, -1, 0), new V3(1, 1, 1));
+    this.box = box;
+    const c = box.getCenter(new V3()), r = box.getSize(new V3()).length() / 2, k = this.key;
+    k.target.position.copy(c); k.position.copy(c).add(new V3(-0.42, -0.55, 1.5).normalize().multiplyScalar(r * 3)); k.target.updateMatrixWorld();
+    Object.assign(k.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: r * 0.5, far: r * 6 }); k.shadow.camera.updateProjectionMatrix();
+    k.shadow.normalBias = r / 700; k.shadow.needsUpdate = true;
+    this.floor.scale.setScalar(r * 14); this.floor.position.set(c.x, c.y, box.min.z - r * 0.002);
+  }
+  // the face of the cut: the plane drawn where it is inside the solid, which is where
+  // more of the solid's back sides than front sides lie behind it
+  capped(x, on) {
+    if (!x.cap) {
+      if (!on) return;
+      const count = (side, op) => { const m = new THREE.Mesh(x.mesh.geometry, new THREE.MeshBasicMaterial({ side, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op }));
+        if (x.mesh.morphTargetInfluences) m.morphTargetInfluences = x.mesh.morphTargetInfluences; x.mesh.add(m); return m; };
+      const k = this.items.indexOf(x), Z = THREE.ZeroStencilOp;
+      const face = new THREE.Mesh(this.sheet ||= new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: x.color.clone().multiplyScalar(0.8), side: THREE.DoubleSide, stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: Z, stencilZFail: Z, stencilZPass: Z }));
+      x.cap = [count(THREE.BackSide, THREE.IncrementWrapStencilOp), count(THREE.FrontSide, THREE.DecrementWrapStencilOp), face];
+      x.cap[0].renderOrder = x.cap[1].renderOrder = 10 + 2 * k; face.renderOrder = 11 + 2 * k;
+      face.onAfterRender = (R) => R.clearStencil();
+      this.group.add(face);
+    }
+    x.cap.forEach((m) => { m.visible = on; });
+    if (!on) return;
+    x.cap[0].material.clippingPlanes = x.cap[1].material.clippingPlanes = [x.plane];
+    const f = x.cap[2]; f.scale.setScalar(this.size * 8); x.plane.projectPoint(x.mesh.position, f.position); f.quaternion.setFromUnitVectors(new V3(0, 0, 1), x.plane.normal);
+    f.material.color.copy(x.color).multiplyScalar(this.picked?.includes(x.q.name) ? 1.15 : 0.8);
   }
 }
 
@@ -297,18 +315,24 @@ async function readPiece(q) {
   return { ...q, geo: g };
 }
 
-// the picture with its key under it: each material's color and name
-function withKey(shot, title, mats, big = 1) {
-  const c = document.createElement("canvas"), g = c.getContext("2d"), k = shot.width / 1600 * big, pad = 48 * k, font = (w, s) => `${w} ${s * k}px Inter, "Segoe UI", sans-serif`;
+// the picture with its key under it: each material's color and name. shots: one
+// for each mold, side by side, with its name over it when names are given
+function withKey(shots, title, mats, big = 1, names = null) {
+  const c = document.createElement("canvas"), g = c.getContext("2d"), wide = shots.reduce((a, q) => a + q.width, 0), tall = shots[0].height, k = wide / 1600 * big, pad = 48 * k, font = (w, s) => `${w} ${s * k}px Inter, "Segoe UI", sans-serif`;
   g.font = font(400, 24);
-  const rows = [[]], head = title ? 84 * k : 0; let x = pad;
-  for (const m of mats) { const w = 34 * k + g.measureText(m.name).width + 36 * k; if (x + w > shot.width - pad && rows.at(-1).length) { rows.push([]); x = pad; } rows.at(-1).push({ ...m, x }); x += w; }
-  c.width = shot.width; c.height = shot.height + head + rows.length * 44 * k + pad * 0.6;
-  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(shot, 0, head);
-  g.fillStyle = "#1b1d20"; g.font = font(500, 30); g.textBaseline = "middle"; g.fillText(title, pad, 50 * k, c.width - 2 * pad);
+  const rows = [[]], top = title ? 84 * k : 0, head = top + (names ? 52 * k : 0); let x = pad;
+  for (const m of mats) { const w = 34 * k + g.measureText(m.name).width + 36 * k; if (x + w > wide - pad && rows.at(-1).length) { rows.push([]); x = pad; } rows.at(-1).push({ ...m, x }); x += w; }
+  c.width = wide; c.height = tall + head + rows.length * 44 * k + pad * 0.6;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.textBaseline = "middle";
+  g.fillStyle = "#1b1d20"; g.font = font(500, 30); if (title) g.fillText(title, pad, 50 * k, wide - 2 * pad);
+  shots.reduce((at, q, i) => {
+    g.drawImage(q, at, head);
+    if (names) { g.fillStyle = "#1b1d20"; g.font = font(500, 25); g.fillText(names[i], at + pad, top + 26 * k, q.width - 1.5 * pad); if (i) { g.fillStyle = "#d5d8da"; g.fillRect(at, top + 6 * k, 1.5 * k, tall + 40 * k); } }
+    return at + q.width;
+  }, 0);
   g.font = font(400, 24);
   rows.forEach((r, i) => r.forEach((m) => {
-    const y = head + shot.height + (i + 0.5) * 44 * k;
+    const y = head + tall + (i + 0.5) * 44 * k;
     g.fillStyle = m.color; g.strokeStyle = "#00000055"; g.lineWidth = 1.5 * k; g.beginPath(); g.roundRect(m.x, y - 11 * k, 22 * k, 22 * k, 5 * k); g.fill(); g.stroke();
     g.fillStyle = "#1b1d20"; g.fillText(m.name, m.x + 34 * k, y + k);
   }));
@@ -316,23 +340,34 @@ function withKey(shot, title, mats, big = 1) {
 }
 
 // ------------------------------------------------------------ the panel over the view
+// One mold, or two side by side: panes[0] is the preview, panes[1] what it is compared with.
 // ctx: what app.js gives it: api, toast, icon(show), methods(), args(method, choice), scan(), measured(), again()
 export function initPieces(root, ctx) {
-  const $ = (s) => root.querySelector(s), P = { on: false, method: null, choice: {}, id: null, key: null, look: null, state: "", timer: 0, seq: 0, args: null, stale: false, shots: {} };
+  const $ = (s) => root.querySelector(s);
+  const pane = (k) => ({ k, n: k ? "2" : "", mold: null, method: null, choice: {}, id: null, key: null, look: null, state: "", timer: 0, seq: 0, args: null, stale: false, bad: null, title: "" });
+  const panes = [pane(0), pane(1)], P = panes[0], Q = panes[1], shots = {}; // shots: a picture of each method, for its build sheet
+  P.on = false;
+  let two = false; // comparing
+  const open_ = () => (two ? panes : [P]);
+  const at = (p, name) => $(`#pv${name}${p.n}`);
+  const half = ({ n, k }) => `<div class="pv-half" data-k="${k}" ${k ? "hidden" : ""}>
+      <div class="pv-block"><div class="row-label">Method</div><div class="pills" id="pvMethods${n}" role="group" aria-label="Method"></div>
+        <select class="pv-pick" id="pvPick${n}" aria-label="${k ? "Second method" : "First method"}" hidden></select></div>
+      <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll${n}" data-all title="Back to the pieces that were out at the start">Reset</button></div><div class="pv-list" id="pvList${n}" role="list"></div></div>
+      <div class="pv-block" id="pvOpts${n}"></div>
+      <ul class="adv-list" id="pvNotes${n}"></ul>
+    </div>`;
+  const tile = ({ n, k }) => `<div class="pv-tile" data-k="${k}" ${k ? "hidden" : ""}>
+      <div class="pv-title"><span class="strong" id="pvTitle${n}"></span><span class="chip warn" id="pvStale${n}" hidden>Out of date</span><button type="button" class="btn sm" id="pvAgain${n}" data-again hidden>Update</button></div>
+      <div class="pv-room"></div>
+      <div class="pv-wait" id="pvWait${n}" role="status" hidden><div class="spinner sm" aria-hidden="true"></div><span id="pvSay${n}"></span><button type="button" class="btn sm" id="pvStop${n}" data-stop>Cancel</button></div>
+      <div class="pv-bad" id="pvBad${n}" role="alert" hidden></div>
+    </div>`;
   root.innerHTML = `<div class="pv-in">
-    <div class="pv-side" aria-label="Mold pieces">
-      <div class="pv-block"><div class="row-label">Method</div><div class="pills" id="pvMethods" role="group" aria-label="Method"></div></div>
-      <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll" title="Back to the pieces that were out at the start">Reset</button></div><div class="pv-list" id="pvList" role="list"></div></div>
-      <div class="pv-block" id="pvOpts"></div>
-      <ul class="adv-list" id="pvNotes"></ul>
-    </div>
-    <div class="pv-main"><div class="pv-stage">
-      <canvas id="pvGl" role="img" aria-label="Preview of the mold pieces"></canvas>
-      <div class="pv-top"><div class="pv-title"><span class="strong" id="pvTitle"></span><span class="chip warn" id="pvStale" hidden>Out of date</span><button type="button" class="btn sm" id="pvAgain" hidden>Update</button></div>
-        <div class="pv-acts"><button type="button" class="btn sm" id="pvSave">Save picture</button><button type="button" class="btn sm" id="pvClose">Close preview</button></div></div>
-      <div class="pv-wait" id="pvWait" role="status" hidden><div class="spinner sm" aria-hidden="true"></div><span id="pvSay"></span><button type="button" class="btn sm" id="pvStop">Cancel</button></div>
-      <div class="pv-bad" id="pvBad" role="alert" hidden></div>
-    </div>
+    <div class="pv-side" aria-label="Mold pieces">${panes.map(half).join("")}</div>
+    <div class="pv-main">
+      <div class="pv-acts"><button type="button" class="btn sm" id="pvSave">Save picture</button><button type="button" class="btn sm" id="pvTwo">Compare</button><button type="button" class="btn sm" id="pvClose">Close preview</button></div>
+      <div class="pv-stage"><canvas id="pvGl" role="img" aria-label="Preview of the mold pieces"></canvas><div class="pv-tiles">${panes.map(tile).join("")}</div></div>
       <div class="pv-bar" id="pvBar">
         <label class="slider" for="pvApart">Pull apart<input id="pvApart" type="range" min="0" max="100" step="1" value="0"><span class="mono" id="pvApartV">0%</span></label>
         <div class="pv-cut"><span class="row-label">Cutaway</span><div class="pills" id="pvCut" role="group" aria-label="Cutaway"><button type="button" data-v="off">Off</button><button type="button" data-v="front">Front</button><button type="button" data-v="side">Side</button><button type="button" data-v="top">Top</button></div>
@@ -341,145 +376,194 @@ export function initPieces(root, ctx) {
     </div></div>`;
   let view = null;
   const press = (sel, v) => root.querySelectorAll(`${sel} button`).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
-  const start = () => { if (!view) { view = new PiecesView($("#pvGl")); new ResizeObserver(() => { const r0 = view.camera.aspect; view.resize(); if (P.look && Math.abs(r0 - view.camera.aspect) > 0.01) view.frame(); }).observe($(".pv-stage")); hookView(); } view.resize(); return view; };
+  const paneOf = (el) => panes[+(el.closest("[data-k]")?.dataset.k ?? 0)];
 
-  function hookView() {
-    let down = null;
-    const cv = $("#pvGl");
-    cv.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
-    cv.addEventListener("pointerup", (e) => { if (!down || e.button || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return; pick(view.hit(e), true); });
-    cv.addEventListener("dblclick", () => view.frame());
-    cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  // ---- the canvas, and where each mold is drawn in it
+  function layout(reframe) {
+    if (!view) return;
+    const o = $(".pv-stage").getBoundingClientRect(); if (!o.width) return;
+    const a0 = view.camera.aspect;
+    const was = JSON.stringify(view.rects), now = open_().map((p) => { const r = $(`.pv-tile[data-k="${p.k}"] .pv-room`).getBoundingClientRect(); return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }; });
+    if (!reframe && was === JSON.stringify(now) && $("#pvGl").clientHeight === Math.round(o.height) && view.tall === o.height) return;
+    view.tall = o.height; view.resize(now);
+    if (view.items.length && (reframe || Math.abs(a0 - view.camera.aspect) > 0.01)) view.frame();
   }
-  function pick(name, scroll) {
-    const row = name && setOf(view.items.find((x) => x.q.name === name)).map((x) => x.q.name);
+  function start() {
+    if (!view) {
+      view = new Studio($("#pvGl")); panes.forEach((p) => { p.mold = new Mold(view); });
+      new ResizeObserver(() => layout()).observe($(".pv-stage"));
+      let down = null; const cv = $("#pvGl");
+      cv.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+      cv.addEventListener("pointerup", (e) => { if (!down || e.button || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return; const h = view.hit(e); if (h) pick(panes.find((p) => p.mold === h.mold), h.name, true); });
+      cv.addEventListener("dblclick", () => view.frame());
+      cv.addEventListener("contextmenu", (e) => e.preventDefault());
+    }
+    view.molds = open_().map((p) => p.mold); layout();
+  }
+  function pick(p, name, scroll) {
+    const m = p.mold, row = name && setOf(p, m.items.find((x) => x.q.name === name)).map((x) => x.q.name);
     name = row ? row[0] : null;
-    view.picked = !name || view.picked?.[0] === name ? null : row; view.apply(); list();
-    if (scroll && name) root.querySelector(`[data-row="${name}"]`)?.scrollIntoView({ block: "nearest" });
+    m.picked = !name || m.picked?.[0] === name ? null : row; view.apply(); list(p);
+    if (scroll && name) at(p, "List").querySelector(`[data-row="${name}"]`)?.scrollIntoView({ block: "nearest" });
   }
-  // a picture of a method at its best, for its build sheet: the pieces a little apart
-  const matsOf = (s = view.s) => [...new Set(view.items.filter((x) => view.seen(x, s)).map((x) => x.q.material))].map((m) => ({ name: name(m) + (view.items.some((x) => x.q.material === m && x.q.approx && view.seen(x, s)) ? " (approximate)" : ""), color: MATERIALS[m].color }));
   const name = (m) => (m === "cast" ? ctx.casting() : MATERIALS[m].name);
+  function matsOf(ps, s = view.s) { // the materials that show, for a picture's key
+    const all = ps.flatMap((p) => p.mold.items.filter((x) => p.mold.seen(x, s)));
+    return [...new Set(all.map((x) => x.q.material))].map((m) => ({ name: name(m) + (all.some((x) => x.q.material === m && x.q.approx) ? " (approximate)" : ""), color: MATERIALS[m].color }));
+  }
 
+  // ---- the lists
   // the flange's parts, feet and clips are one row: they are used together
-  const setOf = (x) => (x.q.role === "flange" ? view.items.filter((q) => q.q.role === "flange") : [x]);
-  function list() {
-    const items = (view?.items || []).filter((x) => setOf(x)[0] === x);
-    $("#pvList").innerHTML = items.map((x) => `<div class="pv-row${x.on ? "" : " off"}${view.picked?.includes(x.q.name) ? " sel" : ""}" role="listitem" data-row="${x.q.name}">
-      <button type="button" class="pv-name" data-pick="${x.q.name}" aria-pressed="${!!view.picked?.includes(x.q.name)}"><i class="sw" style="background:#${x.color.getHexString()}" aria-hidden="true"></i><span><span>${esc(setOf(x).length > 1 ? "Printed flange" : x.q.label)}</span><span class="faint small">${x.q.material === "original" ? "As loaded" : esc(name(x.q.material))}${setOf(x).length > 1 ? `, ${setOf(x).length} parts` : ""}${x.q.approx ? '<span class="pv-approx">Approximate</span>' : ""}</span></span></button>
+  const setOf = (p, x) => (x.q.role === "flange" ? p.mold.items.filter((q) => q.q.role === "flange") : [x]);
+  function list(p) {
+    const m = p.mold, items = (m?.items || []).filter((x) => setOf(p, x)[0] === x);
+    at(p, "List").innerHTML = items.map((x) => `<div class="pv-row${x.on ? "" : " off"}${m.picked?.includes(x.q.name) ? " sel" : ""}" role="listitem" data-row="${x.q.name}">
+      <button type="button" class="pv-name" data-pick="${x.q.name}" aria-pressed="${!!m.picked?.includes(x.q.name)}"><i class="sw" style="background:#${x.color.getHexString()}" aria-hidden="true"></i><span><span>${esc(setOf(p, x).length > 1 ? "Printed flange" : x.q.label)}</span><span class="faint small">${x.q.material === "original" ? "As loaded" : esc(name(x.q.material))}${setOf(p, x).length > 1 ? `, ${setOf(p, x).length} parts` : ""}${x.q.approx ? '<span class="pv-approx">Approximate</span>' : ""}</span></span></button>
       ${x.q.approx || x.q.about ? `<span class="help" tabindex="0" role="img" aria-label="Help" data-tip="${esc(x.q.approx || x.q.about)}">?</span>` : "<span></span>"}
       <button type="button" class="pv-only" data-only="${x.q.name}">Only</button>
       <button type="button" class="ol-eye" data-eye="${x.q.name}" aria-pressed="${x.on}" title="${x.on ? "Hide" : "Show"} ${esc(x.q.label)}" aria-label="${x.on ? "Hide" : "Show"} ${esc(x.q.label)}">${ctx.icon(x.on)}</button></div>`).join("");
   }
-  function options() {
-    const o = P.args?.options || {}, row = (label, id, list, now, tip) => (list.length < 2 ? "" : `<div class="row-label">${label}${tip ? ` <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="${esc(tip)}">?</span>` : ""}</div><div class="pills" role="group" aria-label="${label}" data-choice="${id}">${list.map((x) => `<button type="button" data-v="${x.id}" aria-pressed="${x.id === now}">${esc(x.name)}</button>`).join("")}</div>`);
-    $("#pvOpts").innerHTML = row("Mother mold", "mother", o.mothers || [], P.args?.mother) +
-      row("Cuts", "cuts", o.cuts || [], P.args?.cuts_from, "Yours: the cuts on the Cuts tab. Suggested: the ones the Mold advisor recommends for this method. Looking at them here changes nothing on the Cuts tab.") +
-      row("Loaded model", "model", o.models || [], P.args?.model, "Original: the skin is drawn over the model as loaded. Finished skin: the model is a scan of the skin itself, and what is inside it is worked out from the material's thickness. This choice is for the preview only.");
-    $("#pvMethods").innerHTML = ctx.methods().map((m) => `<button type="button" data-v="${m.id}" aria-pressed="${m.id === P.method}">${esc(m.name)}</button>`).join("");
+  function options(p) {
+    const o = p.args?.options || {}, row = (label, id, list, now, tip) => (list.length < 2 ? "" : `<div class="row-label">${label}${tip ? ` <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="${esc(tip)}">?</span>` : ""}</div><div class="pills" role="group" aria-label="${label}" data-choice="${id}">${list.map((x) => `<button type="button" data-v="${x.id}" aria-pressed="${x.id === now}">${esc(x.name)}</button>`).join("")}</div>`);
+    at(p, "Opts").innerHTML = row("Mother mold", "mother", o.mothers || [], p.args?.mother) +
+      row("Cuts", "cuts", o.cuts || [], p.args?.cuts_from, "Yours: the cuts on the Cuts tab. Suggested: the ones the Mold advisor recommends for this method. Looking at them here changes nothing on the Cuts tab.") +
+      row("Loaded model", "model", o.models || [], p.args?.model, "Original: the skin is drawn over the model as loaded. Finished skin: the model is a scan of the skin itself, and what is inside it is worked out from the material's thickness. This choice is for the preview only.");
+    const ms = ctx.methods();
+    at(p, "Methods").hidden = two; at(p, "Pick").hidden = !two;
+    at(p, "Methods").innerHTML = ms.map((m) => `<button type="button" data-v="${m.id}" aria-pressed="${m.id === p.method}">${esc(m.name)}</button>`).join("");
+    at(p, "Pick").innerHTML = ms.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join(""); at(p, "Pick").value = p.method;
   }
-  function say() {
-    const run = P.state === "running";
-    $("#pvWait").hidden = !run; $("#pvWait").classList.toggle("mid", run && !P.look);
-    $("#pvStale").hidden = $("#pvAgain").hidden = !P.stale || run;
-    $("#pvBad").hidden = !P.bad; $("#pvBad").textContent = P.bad || "";
-    $("#pvBar").hidden = $("#pvSave").hidden = $("#pvAll").hidden = !P.look;
-    const m = ctx.methods().find((x) => x.id === P.method), mo = P.args?.options?.mothers?.find((x) => x.id === P.args.mother);
-    $("#pvTitle").textContent = P.title = [m?.name, mo && `${mo.name} mother mold`].filter(Boolean).join(" · ");
-    $("#pvNotes").innerHTML = (P.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
+  function say(p) {
+    const run = p.state === "running" || p.state === "waiting";
+    at(p, "Wait").hidden = !run; at(p, "Wait").classList.toggle("mid", run && !p.look);
+    at(p, "Stale").hidden = at(p, "Again").hidden = !p.stale || run;
+    at(p, "Bad").hidden = !p.bad; at(p, "Bad").textContent = p.bad || "";
+    at(p, "All").hidden = !p.look;
+    const m = ctx.methods().find((x) => x.id === p.method), mo = p.args?.options?.mothers?.find((x) => x.id === p.args.mother);
+    at(p, "Title").textContent = p.title = [m?.name, mo && `${mo.name} mother mold`].filter(Boolean).join(" · ");
+    if (two) requestAnimationFrame(() => layout()); // a name that takes another line leaves its mold less room
+    at(p, "Notes").innerHTML = (p.look?.notes || []).map((t) => `<li class="less"><span>${ctx.text(t)}</span></li>`).join("");
+    $("#pvBar").hidden = !open_().some((q) => q.look);
+    $("#pvSave").hidden = !open_().every((q) => q.look); $("#pvTwo").hidden = !P.look && !two;
+    $("#pvTwo").textContent = two ? "Close comparison" : "Compare";
   }
-  async function show(look, fresh) {
-    const seq = P.seq, geo = await Promise.all(look.pieces.map(readPiece));
-    if (seq !== P.seq || !P.on) { geo.forEach((q) => q.geo.dispose()); return false; }
-    const first = !P.look || fresh; P.look = look;
-    if (fresh) view.items = (view.clear(), []);
-    view.put(geo, look.size); list(); say();
-    if (first) view.frame(view.best());
+
+  // ---- working a mold out
+  async function show(p, look, fresh) {
+    const seq = p.seq, geo = await Promise.all(look.pieces.map(readPiece));
+    if (seq !== p.seq || !P.on) { geo.forEach((q) => q.geo.dispose()); return false; }
+    const other = panes.some((q) => q !== p && q.look && open_().includes(q)), first = !p.look || fresh; p.look = look;
+    if (fresh) p.mold.clear();
+    p.mold.put(geo, look.size); list(p); say(p);
+    if (first) view.frame(other ? null : view.best()); // the second mold comes into the view as it is turned now
     return true;
   }
-  async function ask(fresh) { // show the method as things stand now: kept if nothing changed, else worked out in the background
-    const seq = ++P.seq; clearTimeout(P.timer);
-    P.bad = null; P.stale = false;
-    if (fresh) { P.look = null; view.clear(); view.picked = null; }
+  const nap = (p, ms) => new Promise((r) => { p.timer = setTimeout(r, ms); });
+  async function ask(p, fresh) { // show the method as things stand now: kept if nothing changed, else worked out in the background
+    const seq = ++p.seq, other = panes[1 - p.k];
+    p.bad = null; p.stale = false;
+    if (fresh) { p.look = null; p.mold.clear(); p.mold.picked = null; view.apply(); }
     let args;
-    try { args = ctx.args(P.method, P.choice[P.method] || {}); } catch (e) { P.state = "failed"; P.bad = e.message; options(); list(); say(); return; }
-    P.args = args; P.key = JSON.stringify(args.body); P.state = "running"; $("#pvSay").textContent = "Starting";
-    options(); list(); say();
+    try { args = ctx.args(p.method, p.choice[p.method] || {}); } catch (e) { p.args = null; p.state = "failed"; p.bad = e.message; options(p); list(p); say(p); return; }
+    p.args = args; p.key = JSON.stringify(args.body); p.state = "waiting"; at(p, "Say").textContent = "Waiting for the other mold";
+    options(p); list(p); say(p);
+    while (two && other.state === "running") { await nap(p, 200); if (seq !== p.seq) return; } // one after the other: one Blender at a time
+    p.state = "running"; at(p, "Say").textContent = "Starting"; say(p);
     let shown = 0, first = true;
     try {
       let j = await ctx.api("/api/pieces", args.body);
       for (;;) {
-        if (seq !== P.seq) return;
-        P.id = j.id;
-        if (j.look && j.look.rev !== shown) { shown = j.look.rev; if (!await show(j.look, first && fresh)) return; first = false; }
+        if (seq !== p.seq) return;
+        p.id = j.id;
+        if (j.look && j.look.rev !== shown) { shown = j.look.rev; if (!await show(p, j.look, first && fresh)) return; first = false; }
         if (j.state !== "running") break;
-        $("#pvSay").textContent = j.progress || "Working";
-        await new Promise((r) => { P.timer = setTimeout(r, 350); });
-        if (seq !== P.seq) return;
+        at(p, "Say").textContent = j.progress || "Working";
+        await nap(p, 350);
+        if (seq !== p.seq) return;
         j = await ctx.api(`/api/pieces?id=${j.id}`);
       }
-      P.state = j.state; if (j.state === "failed") P.bad = j.error; else if (j.state !== "done") P.stale = !!P.look;
-      if (j.state === "done") P.took = j;
-    } catch (e) { if (seq !== P.seq) return; P.state = "failed"; P.bad = e.message; }
-    if (P.state === "done") keepShot();
-    say();
+      p.state = j.state; if (j.state === "failed") p.bad = j.error; else if (j.state !== "done") p.stale = !!p.look;
+      if (j.state === "done") p.took = j;
+    } catch (e) { if (seq !== p.seq) return; p.state = "failed"; p.bad = e.message; }
+    if (p.state === "done" && !(p === Q && Q.method === P.method)) keepShot(p);
+    say(p);
   }
-  function keepShot() { // for the build sheet
-    try { P.shots[P.method] = { key: ctx.sheetKey(P.args), mother: P.args.mother, data: withKey(view.shoot(1300, 720, { s: 0.7, dir: view.best() }), "", matsOf(0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
+  function keepShot(p) { // for the build sheet: the pieces a little apart, seen at their best
+    const cut = view.cut; view.cut = { way: "off", at: 0.5 };
+    try { shots[p.method] = { key: ctx.sheetKey(p.args), mother: p.args.mother, data: withKey(view.shoot([p.mold], 1300, 720, { s: 0.7 }), "", matsOf([p], 0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
+    view.cut = cut; view.apply();
   }
-  function stop() { P.seq++; clearTimeout(P.timer); if (P.state === "running") ctx.api("/api/pieces", { stop: true }).catch(() => {}); P.state = ""; }
+  function stop(p) { p.seq++; clearTimeout(p.timer); if (p.state === "running") ctx.api("/api/pieces", { stop: true }).catch(() => {}); p.state = ""; }
+  function drop(p) { stop(p); Object.assign(p, { look: null, args: null, stale: false, bad: null, seen: null }); if (p.mold) { p.mold.clear(); p.mold.picked = null; } }
+  // ---- two at a time
+  function compare(method) {
+    two = true; Q.method = method; root.firstChild.classList.add("two"); root.querySelectorAll('[data-k="1"]').forEach((e) => { e.hidden = false; });
+    start(); options(P); say(P); ask(Q, true); view.frame();
+  }
+  function single() {
+    if (!two) return;
+    const lead = Q.state === "running"; drop(Q); two = false; root.firstChild.classList.remove("two"); root.querySelectorAll('[data-k="1"]').forEach((e) => { e.hidden = true; });
+    start(); view.apply(); options(P); say(P); view.frame();
+    if (!lead && P.state === "waiting") ask(P, !P.look);
+  }
   function close() {
     if (!P.on) return;
-    stop(); P.on = false; root.hidden = true; document.body.classList.remove("pv-on");
-    P.look = null; P.args = null; P.stale = false; P.bad = null; view?.clear(); if (view) view.picked = null;
+    single(); drop(P); P.on = false; root.hidden = true; document.body.classList.remove("pv-on");
     ctx.closed();
   }
   function open(method) {
+    single(); stop(P);
     P.on = true; P.method = method; root.hidden = false; document.body.classList.add("pv-on"); start();
     view.s = 0; view.cut = { way: "off", at: 0.5 }; $("#pvApart").value = 0; $("#pvApartV").textContent = "0%"; $("#pvCutAt").value = 50; $("#pvCutAt").hidden = true; press("#pvCut", "off");
-    if (P.scan !== ctx.scan()) { P.choice = {}; P.shots = {}; } // tried out on another scan
-    P.scan = ctx.scan(); ask(true); ctx.opened();
+    if (P.scan !== ctx.scan()) { P.choice = {}; Q.choice = {}; Object.keys(shots).forEach((k) => delete shots[k]); } // tried out on another scan
+    P.scan = ctx.scan(); ask(P, true); ctx.opened();
   }
   // anything it was made from may change while it's open: made again by itself, or marked as out of date
   setInterval(() => {
-    if (!P.on || !P.args || P.state === "running" || ctx.busy()) return;
+    if (!P.on || ctx.busy()) return;
     if (ctx.scan() !== P.scan) { close(); return; }
-    if (!ctx.measured()) { if (!P.stale) { P.stale = true; say(); } return; }
-    let now; try { now = JSON.stringify(ctx.args(P.method, P.choice[P.method] || {}).body); } catch (e) { return; }
-    if (now === P.key) { if (P.stale && P.state === "done") { P.stale = false; say(); } P.seen = null; return; }
-    if (!P.stale) { P.stale = true; say(); }
-    if (P.seen === now) { P.seen = null; ask(false); } else P.seen = now; // once it has settled
+    for (const p of open_()) {
+      if (!p.args || p.state === "running" || p.state === "waiting") continue;
+      if (!ctx.measured()) { if (!p.stale) { p.stale = true; say(p); } continue; }
+      let now; try { now = JSON.stringify(ctx.args(p.method, p.choice[p.method] || {}).body); } catch (e) { continue; }
+      if (now === p.key) { if (p.stale && p.state === "done") { p.stale = false; say(p); } p.seen = null; continue; }
+      if (!p.stale) { p.stale = true; say(p); }
+      if (p.seen === now) { p.seen = null; ask(p, false); } else p.seen = now; // once it has settled
+    }
   }, 700);
 
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    const d = b.dataset, x = (n) => view.items.find((q) => q.q.name === n);
-    if (d.pick) pick(d.pick);
-    else if (d.eye) { const q = x(d.eye), to = !q.on; setOf(q).forEach((i) => { i.on = to; }); if (q.on) { q.q.swap.forEach((n) => { if (x(n)) x(n).on = false; }); if (q.q.only === "apart" && view.s < 0.6) slide(0.7); } view.apply(); list(); }
-    else if (d.only) { view.items.forEach((q) => { q.on = setOf(x(d.only)).includes(q); }); if (x(d.only).q.only === "apart" && view.s < 0.6) slide(0.7); view.apply(); view.frame(); list(); }
-    else if (b.id === "pvAll") { view.items.forEach((q) => { q.on = q.q.shown; }); view.apply(); view.frame(); list(); }
-    else if (b.closest("#pvMethods")) { if (d.v !== P.method) { stop(); P.method = d.v; ask(true); } }
-    else if (b.closest("[data-choice]")) { const k = b.closest("[data-choice]").dataset.choice; stop(); P.choice[P.method] = { ...P.choice[P.method], [k]: d.v }; ask(true); }
+    const d = b.dataset, p = paneOf(b), x = (n) => p.mold.items.find((q) => q.q.name === n);
+    if (d.pick) pick(p, d.pick);
+    else if (d.eye) { const q = x(d.eye), to = !q.on; setOf(p, q).forEach((i) => { i.on = to; }); if (q.on) { q.q.swap.forEach((n) => { if (x(n)) x(n).on = false; }); if (q.q.only === "apart" && view.s < 0.6) slide(0.7); } view.apply(); list(p); }
+    else if (d.only) { const keep = setOf(p, x(d.only)); p.mold.items.forEach((q) => { q.on = keep.includes(q); }); if (x(d.only).q.only === "apart" && view.s < 0.6) slide(0.7); view.apply(); view.frame(); list(p); }
+    else if ("all" in d) { p.mold.items.forEach((q) => { q.on = q.q.shown; }); view.apply(); view.frame(); list(p); }
+    else if (b.closest(".pv-half .pills:not([data-choice])")) change(p, d.v);
+    else if (b.closest("[data-choice]")) { const k = b.closest("[data-choice]").dataset.choice; stop(p); p.choice[p.method] = { ...p.choice[p.method], [k]: d.v }; ask(p, true); }
     else if (b.closest("#pvCut")) {
       const n = { front: [0, 1], side: [1, 0] }[d.v], along = n && view.items.some((x) => x.q.moves.some((m) => Math.abs(m.pull[0] * n[0] + m.pull[1] * n[1]) > 0.9 && ["shell", "half", "rubber"].includes(x.q.role)));
       view.cut = { way: d.v, at: along ? 0.4 : 0.5 }; $("#pvCutAt").value = view.cut.at * 100; press("#pvCut", d.v); $("#pvCutAt").hidden = d.v === "off"; view.apply(); if (d.v !== "off") view.frame({ front: new V3(0.35, -1, 0.3), side: new V3(1, -0.35, 0.3), top: new V3(0.35, -0.6, 1) }[d.v]); }
-    else if (b.id === "pvStop") { stop(); if (P.look) { P.stale = true; say(); } else close(); }
+    else if ("stop" in d) { stop(p); if (p.look) { p.stale = true; say(p); } else if (p === Q) single(); else close(); }
+    else if (b.id === "pvTwo") { if (two) single(); else compare(Q.method && Q.method !== P.method && ctx.methods().some((m) => m.id === Q.method) ? Q.method : ctx.methods().find((m) => m.id !== P.method).id); }
     else if (b.id === "pvClose") close();
-    else if (b.id === "pvAgain") ctx.again().then(() => { if (P.on && ctx.measured()) ask(false); });
+    else if ("again" in d) ctx.again().then(() => { if (P.on && ctx.measured()) open_().forEach((q) => { if (q.stale) ask(q, false); }); });
     else if (b.id === "pvSave") save();
   });
+  function change(p, method) { if (method !== p.method) { stop(p); p.method = method; ask(p, true); } }
+  root.addEventListener("change", (e) => { if (e.target.matches(".pv-pick")) change(paneOf(e.target), e.target.value); });
   function slide(s) { view.spread(s); $("#pvApart").value = Math.round(s * 100); $("#pvApartV").textContent = `${Math.round(s * 100)}%`; }
   $("#pvApart").addEventListener("input", (e) => { const s = +e.target.value / 100; $("#pvApartV").textContent = `${e.target.value}%`; view.spread(s); });
   $("#pvCutAt").addEventListener("input", (e) => { view.cut.at = +e.target.value / 100; view.apply(); });
   async function save() {
-    const dir = view.camera.position.clone().sub(view.orbit.target);
-    const c = withKey(view.shoot(2400, 1600, { dir }), `${P.scan} · ${P.title}`, matsOf());
-    try { const r = await ctx.api("/api/pieces_picture", { scan: P.scan, title: P.title.replace(/ · /g, " - ").toLowerCase(), picture: c.toDataURL("image/png"), open: true }); ctx.toast(`Saved ${r.file}. The folder is opening with it picked out.`, true); } catch (e) { ctx.toast(e.message); }
+    const ps = open_(), dir = view.camera.position.clone().sub(view.orbit.target), plain = (t) => t.replace(/ · /g, " - ").toLowerCase();
+    const c = two ? withKey(view.shoot(ps.map((p) => p.mold), 1600, 1500, { dir }), P.scan, matsOf(ps), 0.75, ps.map((p) => p.title)) : withKey(view.shoot([P.mold], 2400, 1600, { dir }), `${P.scan} · ${P.title}`, matsOf(ps));
+    try { const r = await ctx.api("/api/pieces_picture", { scan: P.scan, title: ps.map((p) => plain(p.title)).join(" and "), picture: c.toDataURL("image/png"), open: true }); ctx.toast(`Saved ${r.file}. The folder is opening with it picked out.`, true); } catch (e) { ctx.toast(e.message); }
   }
-  // while it's open, the keys that work on cuts and tools underneath do nothing; Esc closes it
+  // while it's open, the keys that work on cuts and tools underneath do nothing; Esc closes the comparison, then the preview
   addEventListener("keydown", (e) => {
     if (!P.on || !document.querySelector("#busy").hidden) return;
-    if (e.key === "Escape") { const m = document.querySelector(".modal:not([hidden])"); if (m) return; e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+    if (e.key === "Escape") { const m = document.querySelector(".modal:not([hidden])"); if (m) return; e.preventDefault(); e.stopImmediatePropagation(); if (two) single(); else close(); return; }
     if (e.target.matches?.("input, select, textarea")) return;
     if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey) { e.stopImmediatePropagation(); view.frame(); return; }
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -487,5 +571,6 @@ export function initPieces(root, ctx) {
     e.stopImmediatePropagation();
   }, true);
 
-  return { P, open, close, get on() { return P.on; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (P.shots[m]?.key === key ? P.shots[m] : null), forget() { P.shots = {}; } };
+  const choiceOf = (m) => (two && Q.method === m && P.method !== m ? Q : P).choice[m] || {};
+  return { P, Q, open, close, choiceOf, get on() { return P.on; }, get two() { return two; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (shots[m]?.key === key ? shots[m] : null) };
 }

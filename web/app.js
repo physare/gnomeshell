@@ -3686,7 +3686,7 @@ function piecesArgs(id, pick) {
 }
 const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
 function piecesShot(id) { // the last preview of this method, if it still is what it would show
-  try { return PIECES.shot(id, piecesSheetKey(piecesArgs(id, PIECES.P.choice[id] || {}))); } catch (e) { return null; }
+  try { return PIECES.shot(id, piecesSheetKey(piecesArgs(id, PIECES.choiceOf(id)))); } catch (e) { return null; }
 }
 PIECES = initPieces($("#piecesView"), {
   api, toast, text: advText, icon: (on) => svgI(on ? EYE : EYE_OFF), args: piecesArgs, sheetKey: piecesSheetKey,
