@@ -269,6 +269,8 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 .plabel.sel { background: var(--c); color: #16181a; }
 
 /* cut card buttons */
+.acts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.acts-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .card-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* layouts */

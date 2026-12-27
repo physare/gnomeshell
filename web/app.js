@@ -3474,7 +3474,7 @@ const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Design from t
 const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
 function advSource(id, text) {
   const s = ADV.r.sources[id];
-  return s ? `<a href="${maskEsc(s.url)}" target="_blank" rel="noopener" title="${maskEsc(`${s.maker}: ${s.title}. Read ${s.read} (${s.how}).`)}">${maskEsc(text || s.maker)}</a>` : "";
+  return s ? `<a href="${maskEsc(s.url)}" target="_blank" rel="noopener" title="${maskEsc(`${s.maker}: ${s.title}. Read ${priceDay(s.read)} (${s.how}).`)}">${maskEsc(text || s.maker)}</a>` : "";
 }
 function advFacts(facts) {
   const used = [];
@@ -3488,7 +3488,7 @@ function advFacts(facts) {
   });
   return `<dl class="kv">${rows.join("")}</dl>` + (used.length ? `<div class="adv-src">${used.map((id) => {
     const s = ADV.r.sources[id];
-    return `<span>${advSource(id, `${s.maker}: ${s.title}`)}, read ${s.read} (${maskEsc(s.how)})</span>`;
+    return `<span>${advSource(id, `${s.maker}: ${s.title}`)}, read ${priceDay(s.read)} (${maskEsc(s.how)})</span>`;
   }).join("")}</div>` : "");
 }
 const advGroup = (key, head, body, extra = "") => `<details class="group${extra}" data-adv="${key}"${ADV.open.has(key) ? " open" : ""}><summary>${head}</summary><div class="group-body">${body}</div></details>`;
@@ -3569,7 +3569,7 @@ function advCard(x) {
     ${shells ? advGroup(x.id + ":shells", "<span>Mother mold options</span>", shells + (x.mothers[0] ? `<div class="row-label">${maskEsc(x.mothers[0].name)}</div>` + advFacts(x.mothers[0].facts) : "")) : ""}
     ${advGroup(x.id + ":facts", "<span>Material facts</span>", advFacts(x.facts))}
     <p class="adv-note">${maskEsc(x.support.text)}</p>
-    <div class="card-acts"><button type="button" class="btn sm" data-resuse="${x.id}">Record a result</button><button type="button" class="btn sm" data-sheet="${x.id}">Build sheet</button>${x.links.map((l) => `<button type="button" class="btn sm" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
+    <div class="acts-grid"><button type="button" class="btn" data-resuse="${x.id}">Record a result</button><button type="button" class="btn" data-sheet="${x.id}">Build sheet</button>${x.links.map((l) => `<button type="button" class="btn" data-advgo="${l}">${ADV_LINKS[l]}</button>`).join("")}</div>`;
   return advGroup(x.id, `<span>${maskEsc(x.name)}<span class="est-facts"><span>${estCost(x.estimate.cost)}</span><span>${estReady(x.estimate.ready.text, x.estimate.ready.complete)}</span></span></span>${advChip(x.verdict)}`, body, " adv");
 }
 function advMeasured(r) {
@@ -4496,7 +4496,7 @@ let resAskFrom = null;
 function resAskDelete(id) {
   const r = resBy(id); if (!r) return;
   resAskFrom = document.activeElement;
-  $("#resAskText").textContent = `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. It also stops counting toward limit changes. This can't be undone.`;
+  $("#resAskText").textContent = `${r.scan}, ${RES.d.names.methods[r.result.method].toLowerCase()}, ${resDate(r.created)}. It also stops counting toward limit changes. This cannot be undone.`;
   $("#resAsk").hidden = false; $("#resAskNo").focus();
   $("#resAskYes").onclick = async () => {
     $("#resAsk").hidden = true;
