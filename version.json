@@ -1,4 +1,4 @@
 {
-  "version": "0.39.0",
-  "notes": "- New on the Mold tab: Hand-laid mother mold. It works out the pieces of a shell laid up in plaster bandage, plaster with fiber, troweled plastic or fiberglass, and the printed shims to lay them against, with keys and a point at each bolt hole.\n- Every piece is checked along its pull. One that catches is named and shown in red, and its shims are not saved.\n- The preview and the build sheet show the same pieces and shims, and are no longer marked Approximate for these.\n- Prices are unchanged and do not count the shims yet. No mother mold has been made this way yet, so try it on something small first."
+  "version": "0.39.1",
+  "notes": "- The estimated cost now figures a mother mold on the outside of the rubber instead of on the bare model, so mother mold weights and costs come out higher than before."
 }

@@ -60,6 +60,9 @@ Done in 0.38.0: overhang also counts surface hidden behind another part along th
 
 Done in 0.39.0: mother molds laid up by hand (`engine/handlaid.py`): real pieces over the skin with flanges, keys and bolt holes, printed shims split for the printer, a check of every piece along its pull, a panel on the Mold tab, and the same geometry and counts in the preview, the saved shims and the build sheet. A mother mold with a piece that catches is never called ready, and its shims are not saved. The estimated cost does not count the shims yet.
 
+Done in 0.39.1: mother mold material, weight and printed parts are figured on the outside of the rubber (the planned skin, or the thickness advised for that method; nothing for a scan declared a finished skin). The area is grown as a box of the model's size does (`over_rubber` in `engine/advisor.py`). Against the real offset surface of seven scans and five test shapes it was within 3% for most at 3 mm, and within 15% on all but a noisy scan (+20%); the bare model ran up to 25% low. How the mother molds rank is unchanged.
+
+
 In order:
 
 1. **Two-piece skins, checked at the bench.** Print a flange, brush both halves and pour a cast. Set the squeeze on the rubber edges, the key size and the gap to the model from results instead of judgment, and correct the order of work. Then: a parting line that steps or leans to follow the shape, more than one seam for skins that need three pieces, and the overhang on the Cuts tab counting the rubber edges too (now only the build says when a piece catches on them).

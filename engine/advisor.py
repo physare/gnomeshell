@@ -366,8 +366,36 @@ def _span(v, unit=" mm"):
     return " to ".join(dict.fromkeys(_num(x) for x in v)) + unit
 
 
-def _mothers(m, data, L, inp):
-    """The rigid shells a thin skin can go in, best first."""
+CLEARANCE_MM = 0.5  # the printed shell's room round a skin (the same as skin.CLEARANCE_MM)
+
+
+def rubber_over(planned, key, thick):
+    """(rubber, clearance) in mm between the model and the mother mold of this
+    method. planned: what the person said the model is (see skin.check), None if
+    nothing was said, which counts as the original. A scan of the finished skin
+    has its rubber in it already."""
+    if planned and planned.get("model") != "original":
+        return 0.0, 0.0
+    if planned and planned.get("material") == key:
+        thick = planned["thickness_mm"]
+    return float(thick), float((planned or {}).get("clearance_mm", CLEARANCE_MM))
+
+
+def over_rubber(m, t):
+    """The measurements with the surface this far out from the model. It grows
+    as a box of the model's size does, open at the bottom: an estimate, close for
+    rounded and boxy shapes alike."""
+    if not t:
+        return m
+    w, d, h = m["dims"]
+    box = lambda t: (w + 2 * t) * (d + 2 * t) + 2 * (w + d + 4 * t) * (h + t)  # noqa: E731
+    return dict(m, skin_mm2=m["skin_mm2"] * box(t) / box(0))
+
+
+def _mothers(m, data, L, inp, over=0.0):
+    """The rigid shells a thin skin can go in, best first. over: the rubber under
+    them, which their weight goes by. How well each suits goes by the model."""
+    area = over_rubber(m, over)["skin_mm2"]
     kg, size, left = _weights(m, data, inp), m["size"], m["cuts"][-1][1]
     n = _best_cut(m, L["rigid_ok"])[0]
     out = []
@@ -395,21 +423,21 @@ def _mothers(m, data, L, inp):
                 why.append("Quick and cheap at this size.")
         elif key == "plaster":
             thick = f"{_num(L['plaster_shell_mm'])} mm"
-            w = m["skin_mm2"] * L["plaster_shell_mm"] / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
-            if w > L["plaster_kg"]:
+            w = area * L["plaster_shell_mm"] / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
+            if m["skin_mm2"] * L["plaster_shell_mm"] / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"]) > L["plaster_kg"]:
                 pts -= 30
                 why.append(f"A {_num(L['plaster_shell_mm'])} mm shell would weigh about {{kg:{w:.0f}}}.")
             else:
                 pts -= 4
                 why.append(f"Stiff and cheap. A {_num(L['plaster_shell_mm'])} mm shell weighs about {{kg:{w:.1f}}}.")
         elif key == "paste":
-            w = m["skin_mm2"] * mm["facts"]["thickness_mm"]["value"][0] / 1e6 * mm["facts"]["density_g_cc"]["value"]
+            w = area * mm["facts"]["thickness_mm"]["value"][0] / 1e6 * mm["facts"]["density_g_cc"]["value"]
             pts += 2 if L["large_mm"] <= size < L["fiberglass_mm"] else -3
             why.append(f"Troweled on by hand, about {{kg:{w:.1f}}}. The parting lines can follow the shape.")
         else:
             layers = L["fiberglass_layers"]
             t = layers * mm["facts"]["layer_mm"]["value"]
-            thick, w = f"{t:.1f} mm", m["skin_mm2"] * t / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
+            thick, w = f"{t:.1f} mm", area * t / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
             why.append(f"{layers:g} layers of mat, about {{kg:{w:.1f}}}.")
             if size >= L["fiberglass_mm"]:
                 pts += 12
@@ -561,22 +589,25 @@ def _links(key, seam_id, m, supp):
     return out
 
 
-def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
+def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0, planned=None):
     """The methods, best first, with everything the screen shows. original:
     the person said the model is the original, not a scan of a finished skin.
+    planned: the skin choice when the person made one, for the rubber under the
+    mother molds.
     insert_mm3: what a silicone insert takes up of the cast. It locks into a
     printed shell, so the rules for the other mother molds go by the full cast."""
     data = data or load_data()
     inp = check_inputs(data, inputs)
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
-    methods, mothers = [], _mothers(m, data, L, inp)
+    methods = []
     ranked = {k: pick_product(k, m, data, L, inp) for k in data["materials"]}
     picks = {k: inp["products"].get(k) or ps[0]["id"] for k, (ps, _) in ranked.items() if ps}
     data = with_products(data, picks)
     for key, mat in data["materials"].items():
         amt = _amount(key, m, data, L, mat)
         sc, seam_ = _rigid(m, data, L, inp, amt) if key == "plaster_piece" else _flexible(key, m, data, L, inp, amt)
-        mo = mothers if key in BRUSHED else []
+        over, clear = rubber_over(planned, key, amt["thickness_mm"]) if key in BRUSHED else (0.0, 0.0)
+        mo = _mothers(m, data, L, inp, over) if key in BRUSHED else []
         supp = _support(key, seam_[0], mo[0]["id"] if mo else None)
         methods.append({
             "id": key, "name": mat["name"], "example": mat["example"], "product": picks.get(key), "product_why": ranked[key][1],
@@ -584,14 +615,14 @@ def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
             "seam": {"id": seam_[0], "name": seam_[1], "why": seam_[2]}, "seam_show": seam_[3],
             "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
             "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
-            "amount": _rounded(amt),
+            "amount": _rounded(amt), "over_mm": over, "clear_mm": clear,
             "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": {k: f for k, f in mat["facts"].items() if k not in SHEET_FACTS}, "support": supp, "links": _links(key, seam_[0], m, supp)})
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}
     methods.sort(key=lambda x: (rank[x["verdict"]], x["out"], -x["score"]))
     kg, full = _weights(m, data, inp, insert_mm3), _weights(m, data, inp)
     return {"methods": methods, "inputs": inp, "picks": picks, "measures": m, "cast_kg": None if kg is None else round(kg, 2), "insert_mm3": insert_mm3,
             "cast_full_kg": None if full is None else round(full, 2),
-            "size_word": _size_word(m, L), "relief": _is_relief(m, L), "unknown": not_judged(m, inp, data, original), "sources": data["sources"]}
+            "size_word": _size_word(m, L), "relief": _is_relief(m, L), "planned": planned, "unknown": not_judged(m, inp, data, original), "sources": data["sources"]}
 
 
 def not_judged(m, inp, data, original=False):
