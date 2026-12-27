@@ -659,10 +659,10 @@ def _insert_parts(spec, report, folder, bed_mm, latex, skin_mm=0.0, outer=None):
     return holder, info, parts
 
 
-def _seam_parts(cards, folder):
+def _seam_parts(cards, folder, settings=None):
     """The seam cards for the build: saved laid flat as "<name> - seam card N.stl"
     (as Save seam card STL does), and the parts to show."""
-    made = _seam_cards(cards)
+    made = _seam_cards(cards, settings=settings)
     for f in os.listdir(folder):
         if " - seam card" in f and f.lower().endswith(".stl"):
             os.remove(os.path.join(folder, f))
@@ -769,14 +769,14 @@ def _with_flaps(latex, outer, cards, settings, collar=False):
         return outer, collar
     ext, flare, relief = float(settings.get("pour_extend_mm") or 0), float(settings.get("pour_flare_deg") or 0), _flap_relief()
     co, tris = ms._world_tris(outer)
-    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), cards, _skin(latex), relief, {k: load_settings()[k] for k in SEAM_KEYS}, collar or [ext, flare]])
+    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), cards, _skin(latex), relief, {k: dict(load_settings(), **settings)[k] for k in SEAM_KEYS}, collar or [ext, flare]])
     had = bpy.data.objects.get(flap.NAME)
     if had is not None and had.get("key") == key:
         return had, collar or ext > 0
     if had is not None:
         ms._remove(had)
     progress("Making room for the seam cards' flaps in the mother mold")
-    made = [card for card, _, _ in _seam_cards(_cards_now(latex, cards))]
+    made = [card for card, _, _ in _seam_cards(_cards_now(latex, cards), latex=latex, settings=settings)]
     base = ms.make_pour_extension(outer, ext, flare) if ext > 0 and not collar else outer  # the collar follows the skin's own opening, not the flap
     try:
         o = flap.join(base, latex, made, _skin_mm(latex), relief)
@@ -999,9 +999,9 @@ def job_insert_only(spec_in, cuts, settings, frame=None, two=None, cards=None):
 
 def _shell_kw(settings, spouts, two, insert):
     """The settings as build_shell takes them. A build and the preview of its
-    pieces both use this. What the shell is carved round is made twice, though:
-    in job_build, and in pieces.py (_brushed) for the preview. Room added to one
-    of them belongs in the other too."""
+    pieces both use this. What the shell is carved round is put together twice,
+    though: in job_build, and in pieces.py (_brushed) for the preview. Room added
+    to one of them belongs in the other too, as _with_flaps is."""
     return dict(
         shell_style="CONTOUR" if str(settings.get("shell_style", "BOX")).upper() == "CONTOUR" else "BOX", spouts=spouts,
         contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
@@ -1148,7 +1148,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         holder, insert_info, extras = _insert_parts(kw["insert"], report, folder, settings["bed_mm"], latex, _skin_mm(latex), outer if two or flaps else None)
     if seam_cards and not slices_only:
         progress("Making the seam cards")
-        got, seam_files = _seam_parts(seam_cards, folder)
+        got, seam_files = _seam_parts(seam_cards, folder, settings)
         extras += got
     flap_info = None
     if flaps:
@@ -2496,11 +2496,12 @@ def _parts_report(co, cuts, vol):
     return parts
 
 
-def _seam_cards(cards, said=False):
+def _seam_cards(cards, said=False, latex=None, settings=None):
     """The cards as solids: [(card, info, what the screen sent)]. said: one that
-    can't be made comes back as (None, {"error"}) for the screen to say so."""
-    latex = _latex()
-    s = load_settings()
+    can't be made comes back as (None, {"error"}) for the screen to say so.
+    latex, settings: other than the open model and the saved settings."""
+    latex = latex or _latex()
+    s = dict(load_settings(), **(settings or {}))
     out = []
     for c in cards or []:
         try:
@@ -3401,7 +3402,7 @@ PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_")
 def _pieces_key(shape, args, spouts, limits):
     s = args["settings"]
     keep = {k: v for k, v in args.items() if k not in ("settings", "scan")}
-    keys = [k for k in SHELL_KEYS if not k.startswith(("test_slice", "split_", "peg_"))] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
+    keys = [k for k in SHELL_KEYS if not k.startswith(("test_slice", "split_", "peg_"))] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS + SEAM_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
     return json.dumps([shape, spouts, keep, {k: s.get(k) for k in keys}, limits], sort_keys=True)
 
 
@@ -3509,10 +3510,24 @@ def _pieces_run(j):
         j["proc"] = None
 
 
+def _pieces_tools(J):
+    """The build's own steps, for the preview to use, so the two can't disagree."""
+    s = J["settings"]
+
+    def planned(o):  # the light copy stands for the model, with the skin this preview is of
+        o["spouts"] = json.dumps(J["spouts"])
+        o["skin"] = json.dumps({"model": J["model"], "material": J["method"], "thickness_mm": J["thickness_mm"], "clearance_mm": J["clearance_mm"]})
+        return o
+    return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
+                cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
+                with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
+                catches=lambda plain, outer: _edge_catches(plain, outer, J.get("pieces") or [], s.get("draft_deg", 2.0)))
+
+
 def _pieces_look(latex, a):
     """In the preview's own Blender: the pieces, rough and then good, as files for the screen."""
     data, s = _advisor_data(), a["settings"]
-    J = dict(a, data=data, spouts=_spouts(latex), printer=_printer(s), shell_kw=lambda sp_, two, insert: _shell_kw(s, sp_, two, insert), back=None)
+    J = _pieces_tools(dict(a, data=data, spouts=_spouts(latex), printer=_printer(s), back=None))
     if a.get("relief") and a["seam"] == "one_piece":
         co, tris = ms._world_tris(latex)
         b = measure._flat_back(co, *ms._tri_data(co, tris))

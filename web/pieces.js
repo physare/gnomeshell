@@ -163,13 +163,14 @@ export class PiecesView {
       // how far in the front wall can move at each height: up to the wall behind it, or to where the cut ends
       const N = 60, bins = Array.from({ length: N }, () => []), bin = (h) => Math.min(N - 1, Math.max(0, Math.floor((h - o.from) / long * N)));
       for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).sub(at); const h = v.dot(up); if (h <= o.to && h >= o.from - 1 && Math.abs(v.dot(n)) < Math.max(3, 2 * o.wide)) bins[bin(h)].push(v.dot(out)); }
-      const wall = bins.map((q) => { q.sort((x, y) => y - x); if (!q.length) return null; let k = 1; while (k < q.length && q[k - 1] - q[k] < Math.max(4, o.skin * 1.6)) k++; return [q[0], Math.max(k < q.length ? q[k] : q.at(-1), o.deep)]; });
+      const wall = bins.map((q) => { q.sort((x, y) => y - x); if (!q.length) return null; let k = 1; while (k < q.length && q[k - 1] - q[k] < Math.max(4, o.skin * 1.6)) k++; return [o.flap ? (k < q.length ? q[k - 1] + o.skin : q[0] - o.flap) : q[0], Math.max(k < q.length ? q[k] : q.at(-1), o.deep)]; });
       const near = wall.map((w, i) => { let f = null; for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 2); j++) if (wall[j]) f = f ? [Math.min(f[0], wall[j][0]), Math.max(f[1], wall[j][1])] : [...wall[j]]; return f; });
       for (let i = 0; i < p.count; i++) {
         v.fromBufferAttribute(p, i).sub(at); const h = v.dot(up), c = v.dot(n), a = v.dot(out), w0 = h < o.to && h > o.from - 1 && near[bin(h)]; if (!w0) continue;
         const u = Math.min(1, Math.max(0, (o.to - h) / long)), open = o.own ? Math.sqrt(Math.sin(Math.PI * u)) : Math.pow(u, 0.6), from = w0[1] + 0.08 * Math.max(4, w0[0] - w0[1]);
         const w = wide * (o.own ? 0.6 : 1) * open * Math.exp(-((c / reach) ** 2)) * smooth((a - from) / Math.max(4, (w0[0] - from) * 0.8)) * Math.min(1, Math.max(-1, c / (o.wide * 0.5)));
-        d[i * 3] += n.x * w; d[i * 3 + 1] += n.y * w; d[i * 3 + 2] += n.z * w;
+        const fan = o.flap && a > w0[0] ? 1 + 0.7 * (a - w0[0]) / o.flap : 1; // the two leaves of a flap spread like a book
+        d[i * 3] += n.x * w * fan; d[i * 3 + 1] += n.y * w * fan; d[i * 3 + 2] += n.z * w * fan;
       }
     }
     mesh.geometry.morphAttributes.position = [new THREE.BufferAttribute(d, 3)]; mesh.geometry.morphTargetsRelative = true; mesh.updateMorphTargets();
