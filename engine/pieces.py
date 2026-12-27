@@ -198,6 +198,13 @@ def _piece(obj, name, label, material, role, pull=(0, 0, 0), order=0, **more):
                  "approx": None, "shown": True, "swap": []}, **more)
 
 
+def _part(body, card, z0):
+    """Take a card out of the skin, down past the bench so no film is left there."""
+    c = _sunk(card, z0, "ms_tmp_past", 0.5)
+    _less(body, c)
+    ms._remove(c)
+
+
 def _slits(body, latex, cards, t, size, flaps=None):
     """Cut the skin open along its seams. Returns the openings, for the screen
     to spread, and how many couldn't be made. flaps: how thick the cards are
@@ -214,7 +221,7 @@ def _slits(body, latex, cards, t, size, flaps=None):
         except RuntimeError:
             lost += 1
             continue
-        ms._fast_bool(body, card, "DIFFERENCE")
+        _part(body, card, float(co[:, 2].min()))
         ms._remove(card)
         P, o, along = np.array(info["point"]), np.array(info["out"]), np.array(info.get("along") or (0.0, 0.0, 1.0))
         lo, hi = (-info["back"], info["ahead"]) if c.get("along") else (info["bottom"] - P[2], info["top"] - P[2])
@@ -311,7 +318,7 @@ def _brushed(J, latex, say, voxel):
         ms._remove(low)
         if rubbed:
             for card in made:  # what the card took up stays open, its stiff edge too
-                _less(body, card)
+                _part(body, card, z0)
         if seams == "slit":
             say("Opening the skin along its seam")
             opens, lost = _slits(body, latex, J["cards"], t, size, (max(thick, 0.3), width) if rubbed else None)
@@ -388,7 +395,7 @@ def _flaps_on_halves(both, latex, rubbed, made, P, size, z0):
                 ms._fast_bool(q["obj"], o, "UNION")
             ms._remove(o)
         for card in made:
-            _less(q["obj"], card)
+            _part(q["obj"], card, z0)
         ms._remove(side)
         n = q["obj"].name
         q["obj"] = moldbox._main(q["obj"])
