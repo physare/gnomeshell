@@ -69,7 +69,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.34.1"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.36.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -282,7 +282,7 @@ def save_settings(s):
 
 
 # Folder names Windows keeps for itself, and the one in Mold Shells that isn't a scan
-TAKEN_NAMES = {"con", "prn", "aux", "nul", "phone scans"} | {f"{x}{k}" for x in ("com", "lpt") for k in range(1, 10)}
+TAKEN_NAMES = {"con", "prn", "aux", "nul", "phone scans", moldlog.PHOTOS} | {f"{x}{k}" for x in ("com", "lpt") for k in range(1, 10)}
 
 
 def folder_name(name):
@@ -2791,7 +2791,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 4"] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 4", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
 
 
@@ -2875,9 +2875,11 @@ def job_advise(inputs=None, peek=False, insert=None):
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data),
                     round(ins.silicone_ml(ins.spec_from(insert)) / 1000, 2) if insert else None)
     try:
-        out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
+        kept = _results().read()["results"]
+        out["similar"] = moldlog.similar(m, kept, data["limits"], STATE["name"], now=measure.VERSION)
+        out["by_product"] = moldlog.by_product(moldlog.similar(m, kept, data["limits"], STATE["name"], most=None, now=measure.VERSION), kept, data)
     except RuntimeError:  # the results can't be read; the Results panel says so
-        out["similar"] = []
+        out["similar"], out["by_product"] = [], {}
     out["places"] = places
     return out
 
@@ -2887,21 +2889,48 @@ def _results():
     return moldlog.Store(OUT_ROOT)
 
 
+def _scan_kept(name):
+    return os.path.isfile(os.path.join(OUT_ROOT, folder_name(name), "scan.stl"))
+
+
 def results_all():
-    """Every result, newest first, and the limit changes they call for."""
+    """Every result, newest first, where its measurements stand, and the limit changes they call for."""
     d, data = _results().read(), _advisor_data()
     names = lambda g: {k: v["name"] for k, v in data[g].items()}  # noqa: E731
-    return {"results": sorted(d["results"], key=lambda r: r["created"], reverse=True),
-            "proposals": moldlog.proposals(d["results"], data, d.get("dismissed")), "changes": d.get("changes") or [],
+    rows = [dict(r, standing=moldlog.standing(r, measure.VERSION, _scan_kept)) for r in d["results"]]
+    return {"results": sorted(rows, key=lambda r: r["created"], reverse=True),
+            "proposals": moldlog.proposals(d["results"], data, d.get("dismissed"), measure.VERSION), "changes": d.get("changes") or [],
             "names": {"methods": names("materials"), "examples": {k: v["example"] for k, v in data["materials"].items()},
                       "mothers": names("mothers"), "castings": names("castings"), "seams": moldlog.SEAMS, "outcomes": moldlog.OUTCOMES,
                       "failures": moldlog.FAILURES},
+            "products": _products_known(d["results"], data), "max_photos": moldlog.MAX_PHOTOS, "again": remeasure_state(),
             "seams_for": {k: moldlog.SEAMS_FOR[moldlog.kind(k)] for k in data["materials"]}}
 
 
-def job_result_new(fields, scan, inputs=None):
+def _products_known(results, data):
+    """The products to pick from for each material: {method: {"listed": [...], "own": [typed before, newest first]}}."""
+    out = {k: {"listed": [p["name"] for p in m.get("base", m).get("products") or []], "own": []} for k, m in data["materials"].items()}
+    seen = set()
+    for r in sorted(results, key=lambda r: r["created"], reverse=True):
+        k = r["result"]["method"]
+        key, name = moldlog.product_key(r["result"].get("product"), data["materials"][k]) if k in out else ("", "")
+        if key.startswith("own ") and (k, key) not in seen:
+            seen.add((k, key))
+            out[k]["own"].append(name)
+    return out
+
+
+def _photos_sent(data):
+    """The new photos of a result, as the screen sends them: [(JPEG, small JPEG)]."""
+    try:
+        return [tuple(base64.b64decode(p[k], validate=True) for k in ("full", "small")) for p in data.get("photos") or []]
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("The photos did not arrive whole. Try again.")
+
+
+def job_result_new(fields, scan, inputs=None, photos=()):
     """A new result for the open scan, with its measurements and the advice it
-    was last given (worked out now if it never was)."""
+    was last given (worked out now if it never was), and the skin planned for it."""
     if scan != STATE["name"]:
         raise RuntimeError("Another scan is open now. Go back to its tab, then save.")
     data = _advisor_data()
@@ -2910,17 +2939,25 @@ def job_result_new(fields, scan, inputs=None):
         job_advise(inputs)
     kept = _read_json(os.path.join(STATE["folder"], "advice.json"), {}) or {}
     given = kept.get("given") or moldlog.snapshot(advisor.advise(kept["measures"], kept["inputs"], data), data)
-    return _results().save(fields, data, {"scan": STATE["name"], "app": APP_VERSION, "measures": kept["measures"], "advice": given})
+    context = {"scan": STATE["name"], "app": APP_VERSION, "measure_version": measure.VERSION, "measures": kept["measures"], "advice": given}
+    planned = _skin(_latex())
+    if planned["model"] == skin.ORIGINAL:
+        context["planned"] = {k: planned[k] for k in ("material", "thickness_mm", "clearance_mm")}
+    return _results().save(fields, data, context, photos=photos)
 
 
 def results_op(data, busy):
     op = data.get("op")
     if op == "save" and not data.get("id"):
-        rid = busy(job_result_new, data.get("fields") or {}, data.get("scan"), data.get("inputs"))["id"]
+        rid = busy(job_result_new, data.get("fields") or {}, data.get("scan"), data.get("inputs"), _photos_sent(data))["id"]
         return dict(results_all(), saved=rid)
     if op == "save":
-        _results().save(data.get("fields") or {}, _advisor_data(), rid=data["id"])
+        _results().save(data.get("fields") or {}, _advisor_data(), rid=data["id"], photos=_photos_sent(data), drop=[str(x) for x in data.get("drop") or []])
         return dict(results_all(), saved=data["id"])
+    if op == "remeasure":
+        return remeasure_start(data.get("ids"))
+    if op == "remeasure_stop":
+        return remeasure_stop()
     if op == "delete":
         _results().delete(data.get("id"))
         return results_all()
@@ -2936,6 +2973,130 @@ def results_op(data, busy):
                 _results().dismiss(p)
         return results_all()
     raise RuntimeError("Unknown results request.")
+
+
+# When the way of measuring changed (measure.VERSION), the scans behind older
+# results can be measured again. That runs in a Blender of its own like a build,
+# a scan at a time, and each scan's numbers are kept as soon as they are there,
+# beside the recorded ones. Stopping loses only the scan it is on.
+AGAIN = {"job": None, "lock": threading.Lock()}
+
+
+def remeasure_state():
+    j = AGAIN["job"]
+    return {k: j[k] for k in ("state", "done", "total", "scan", "failed", "problem")} if j else None
+
+
+def remeasure_start(ids=None):
+    """Measure the scans behind older results again: these, or all that have not been tried yet."""
+    with AGAIN["lock"]:
+        if AGAIN["job"] and AGAIN["job"]["state"] == "running":
+            return remeasure_state()
+        items = {}
+        for r in _results().read()["results"]:
+            at = moldlog.standing(r, measure.VERSION, _scan_kept)
+            if (r["id"] in ids and at in ("older", "changed")) if ids else at == "older":
+                m = {k: r["measures"][k] for k in ("dims", "area_mm2", "volume_mm3", "closed")}
+                items.setdefault(json.dumps([r["scan"], m]), {"scan": r["scan"], "folder": os.path.join(OUT_ROOT, folder_name(r["scan"])), "was": m, "ids": []})["ids"].append(r["id"])
+        if not items:
+            raise RuntimeError("There is no scan here to measure again.")
+        s = load_settings()
+        pdir = tempfile.mkdtemp(prefix="again-", dir=PREVIEW_DIR)
+        j = AGAIN["job"] = {"state": "running", "done": 0, "total": len(items), "scan": "", "failed": 0, "problem": None, "proc": None, "dir": pdir, "items": list(items.values())}
+        _write_json(os.path.join(pdir, "job.json"), {"preview_dir": pdir, "args": {"measure_again": j["items"], "settings": {k: v for k, v in s.items() if k != "gnomework_token"},
+                                                                                "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items()}}})
+    threading.Thread(target=_remeasure_run, args=(j,), daemon=True).start()
+    return remeasure_state()
+
+
+def remeasure_stop():
+    with AGAIN["lock"]:
+        j = AGAIN["job"]
+        if j and j["state"] == "running":
+            j["state"] = "stopped"
+            if j["proc"] is not None:
+                j["proc"].kill()
+    return remeasure_state()
+
+
+def _remeasure_run(j):
+    try:
+        flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        with AGAIN["lock"]:
+            if j["state"] != "running":
+                return
+            proc = j["proc"] = subprocess.Popen(_worker_cmd(os.path.join(j["dir"], "job.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                stdin=subprocess.DEVNULL, creationflags=flags, text=True, encoding="utf-8", errors="replace")
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line.startswith("@@again "):
+                k = int(line.split()[1])
+                got = _read_json(os.path.join(j["dir"], f"{k}.json"), {}) or {}
+                _results().measured(j["items"][k]["ids"], measure.VERSION, APP_VERSION, got.get("measures"), got.get("why"))
+                j["done"], j["failed"] = k + 1, j["failed"] + (not got.get("measures"))
+            elif line.startswith("@@scan "):
+                j["scan"] = j["items"][int(line.split()[1])]["scan"]
+            else:
+                print("  [measure again]", line, flush=True)
+        proc.wait()
+        with AGAIN["lock"]:
+            if j["state"] == "running":
+                whole = j["done"] == j["total"]
+                j.update(state="done" if whole else "failed", problem=None if whole else "Measuring stopped before it finished. What was measured is kept. Try again for the rest.")
+    except Exception as e:
+        traceback.print_exc()
+        if j["proc"] is not None:
+            j["proc"].kill()
+        j.update(state="failed", problem=str(e))
+    finally:
+        j["proc"] = None
+        shutil.rmtree(j["dir"], ignore_errors=True)
+
+
+def _measured_again(item, settings, limits):
+    """In a Blender of its own: the measurements of the model a result was
+    recorded with, from the scan as it was prepared or as it came. The scan's
+    folder is only read."""
+    why = "The scan could not be read."
+    for f in ("prepared.stl", "scan.stl"):
+        path = os.path.join(item["folder"], f)
+        if not os.path.isfile(path):
+            continue
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        try:
+            bpy.ops.wm.stl_import(filepath=path)
+            latex = bpy.context.selected_objects[0]
+            latex.name = "LATEX"
+            bpy.context.view_layer.objects.active = latex
+            grow = _tiny_scale(float(max(latex.dimensions)))
+            if grow != 1:
+                _apply_matrix(latex, Matrix.Scale(grow, 4))
+            _settle(latex)
+            co, tris = ms._world_tris(latex)
+            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris)[2].sum()))
+        except Exception:
+            traceback.print_exc()
+            continue
+        if not alike:
+            why = "The scan was sized, turned or changed after this result was recorded."
+            continue
+        m = measure.measure(latex, settings, limits)
+        m.pop("places", None)
+        return {"measures": m}
+    return {"why": why}
+
+
+def _measure_again_worker(a):
+    for k, item in enumerate(a["measure_again"]):
+        print(f"@@scan {k}", flush=True)
+        try:
+            got = _measured_again(item, a["settings"], a["limits"])
+        except Exception:  # one scan that will not measure does not stop the rest
+            traceback.print_exc()
+            got = {"why": "The scan could not be measured."}
+        _write_json(os.path.join(PREVIEW_DIR, f"{k}.json"), got)
+        print(f"@@again {k}", flush=True)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------ build sheets
@@ -3557,6 +3718,10 @@ def worker_main(job_path):
     out = os.path.join(PREVIEW_DIR, "result.json")
     try:
         a = job["args"]
+        if a.get("measure_again"):
+            _write_json(out, _measure_again_worker(a))
+            sys.stdout.flush()
+            os._exit(0)
         progress("Opening the scan")
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.wm.stl_import(filepath=job["scan"])
@@ -3949,6 +4114,8 @@ def _work_waiting():
         out.append(f"{n} build{'s' if n != 1 else ''}")
     if any(j["state"] == "running" for j in PIECES["jobs"]):
         out.append("piece preview")
+    if AGAIN["job"] and AGAIN["job"]["state"] == "running":
+        out.append("measuring")
     if PHONE is not None and (PHONE.scans.busy() or PHONE.scans.receiving()):
         out.append("phone scan")
     if time.time() - STATE["hold_at"] < HOLD_S:
@@ -4035,7 +4202,7 @@ def _restart_engine():
 # ----------------------------------------------------------------- web
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
         ".stl": "model/stl", ".woff2": "font/woff2", ".json": "application/json"}
 
 
@@ -4130,6 +4297,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, results_all())
             except RuntimeError as e:
                 return self._send(400, {"error": str(e)})
+        if p == "/api/results/again":
+            return self._send(200, remeasure_state() or {"state": "none"})
+        if p.startswith("/api/results/photo/"):
+            sub = p[len("/api/results/photo/"):].split("/")
+            path = _results().photo(sub[0], sub[1], self.path.endswith("?small")) if len(sub) == 2 else None
+            return self._file(path) if path else self._send(404, {"error": "not found"})
         if p == "/api/recent":
             return self._send(200, recent())
         if p.startswith("/api/preview/"):
@@ -4522,6 +4695,7 @@ def main():
                 traceback.print_exc()
             print("  Window closed, quitting." if not STATE["quit"] else "  A newer GnomeShell took over, quitting.", flush=True)
             pieces_stop()  # nobody is left to look at it
+            remeasure_stop()  # what it measured so far is kept
             builds_stop()
             shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
             if PHONE is not None:

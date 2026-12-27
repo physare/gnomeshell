@@ -27,4 +27,4 @@ When GnomeShell opens, it reads `version.json` from this repo's `main` branch. I
    - `version.json`, along with its short `notes`
 2. Push to `main`. Every copy of the app offers the update the next time it opens.
 
-Inter is bundled under the SIL Open Font License (`web/vendor/fonts/Inter-LICENSE.txt`).
+Inter is bundled under the SIL Open Font License (`web/vendor/fonts/Inter-LICENSE.txt`). HEIC photos are read with libheif, unchanged from the `libheif-js` 1.23.7 package, under the LGPL 3.0 (`web/vendor/libheif-LICENSE.txt`).

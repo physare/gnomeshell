@@ -1,4 +1,4 @@
 {
-  "version": "0.34.1",
-  "notes": "- The build sheet now counts mother mold pieces from the preview, so the two agree. One cut can take the mother mold in two places, which makes one more piece than cuts.\n- Preview the pieces: mother mold pieces pull apart evenly, with none flying far off.\n- The Mold advisor tries one more piece sooner, so a complicated figure can be advised more pieces with less overhang. Press Recommend a mold again on scans measured before.\n- A relief with its flat back standing up or leaning, such as a mask, is now recognized."
+  "version": "0.36.0",
+  "notes": "- Plaster piece molds: Mold box now has Plaster next to urethane and silicone. It parts the mold along your cuts, sets keys between the pieces, and builds one printed box with dams to pour each piece against. The plaster wall is yours to set.\n- Plaster does not give, so every piece is followed along its pull first. One that catches is named and shown in red, and such a mold is not built.\n- The preview shows the real plaster pieces, no longer approximate, and the build sheet lists the same pieces, dams, plaster, water and order of work.\n- No plaster mold has been printed and poured this way yet, so try it on something small first. The estimated cost of this method is unchanged."
 }
