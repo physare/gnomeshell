@@ -70,10 +70,10 @@ export function cardCatches(info, pieces, tol, side) {
   return bad.map((a, k) => [a, k]).filter(([a]) => a > LEAST_MM2).map(([, k]) => k);
 }
 
-// The places for a card that pass the check above, the best first: with the
-// fewest openings left over, then the plainest and least on show.
+// The places for a card that pass the check above, the best first: the
+// plainest and least on show.
 export function goodSpots(spots, catches) {
-  return (spots || []).filter((s) => !catches(s.look, s.card).length).sort((a, b) => (a.openings?.length || 0) - (b.openings?.length || 0) || a.score - b.score);
+  return (spots || []).filter((s) => !catches(s.look, s.card).length).sort((a, b) => a.score - b.score);
 }
 // Cards for an opening on the body and one on each part that needs its own, moved
 // off the places where the mother mold would catch. first: {main, own: [card]} as

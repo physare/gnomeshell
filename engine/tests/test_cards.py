@@ -181,6 +181,13 @@ class Spots(Case):
             self.assertLess(np.abs((np.array(q["look"]["face"]) - p) @ n).max(), 0.2)
         self.assertEqual(len(seam.spots(o, [((0, 0, 50), (0, 0, 1))])["spots"]), 16)  # a level cut brings none
 
+    def test_the_space_under_an_arm_is_not_the_first_choice(self):
+        """Along the cut there are two sides: one is under the arm, and a card there would fill all of it."""
+        for name in ("raised_arm", "level_arm"):
+            got = [q for q in seam.spots(make(name), turned(0))["spots"] if abs(q["card"]["out"][1]) < 1e-6]
+            best = min(got, key=lambda q: q["score"])
+            self.assertLess(best["card"]["out"][0], 0, name)
+
     def test_a_limbs_places_take_a_real_card(self):
         o = make("raised_arm")
         q = next(x for x in seam.spots(o, turned(0))["spots"] if any(k["card"] and k["card"]["along"][0] > 0.5 for k in x["openings"]))

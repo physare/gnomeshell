@@ -581,7 +581,9 @@ def spots(latex_obj, cuts, stretch=1.5, width=50.0, thick=0.56, gap=0.0):
     two along each cut. Every one opens the skin just as far: from the bottom to
     the same height, or over the same two rings of an arm or a leg. Each has
     "look" (see outlook) for the check on what the mother mold catches on, and
-    "score", lower being plainer and less on show. A place for the main card
+    "score", lower being plainer and less on show; for the main card it counts
+    the size of the flap too, so a card doesn't fill the whole space under an
+    arm when another side is as plain. A place for the main card
     brings the "openings" that are left with it."""
     co, tris = ms._world_tris(latex_obj)
     z0, z1, best, top, _ = _tightest(co, tris)
@@ -619,5 +621,6 @@ def spots(latex_obj, cuts, stretch=1.5, width=50.0, thick=0.56, gap=0.0):
         card = {"point": [float(x) for x in pt], "out": [d.x, d.y, 0.0], "top": round(top, 1)}
         look = outlook(co, tris, card, **kw)
         if look is not None:
-            out.append({"card": card, "score": round(rough, 3), "look": look, "line": as_list(thin_line(line, H / 150)), "openings": left(thin_line(line, H / 60))})
+            size = len(look["face"]) * look["cell_mm2"] / 100
+            out.append({"card": card, "score": round(rough * size, 1), "look": look, "line": as_list(thin_line(line, H / 150)), "openings": left(thin_line(line, H / 60))})
     return {"spots": out, "openings": None}

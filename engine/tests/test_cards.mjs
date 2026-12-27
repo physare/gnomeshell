@@ -37,8 +37,8 @@ console.log("cards: all passed");
 {
   const { clearSpots, goodSpots } = await import("../../web/cards.js");
   const spot = (id, score, bad, openings = []) => ({ card: { out: [id, 0, 0], top: 9 }, score, look: { bad }, openings });
-  const catches = (q) => (q.bad ? [0] : []), sp = [spot(0, 1, true), spot(1, 5, false), spot(2, 3, false), spot(3, 2, false, [{ card: { out: [5, 0, 0] } }])];
-  assert.deepEqual(goodSpots(sp, catches).map((s) => s.card.out[0]), [2, 1, 3]); // the plainest first, but one that needs another opening last
+  const catches = (q) => (q.bad ? [0] : []), sp = [spot(0, 1, true), spot(1, 5, false), spot(2, 3, false), spot(3, 9, false, [{ card: { out: [5, 0, 0] } }])];
+  assert.deepEqual(goodSpots(sp, catches).map((s) => s.card.out[0]), [2, 1, 3]); // the plainest first
   const main = sp[0].card, lean = { out: [7, 0, 0], along: [1, 0, 0] }, asked = [];
   const run = (first, all, bad) => clearSpots(first, async () => all, catches, async (cards) => { asked.push(cards.map((c) => c.out[0])); return cards.map((c) => bad.includes(c.out[0])); });
   const first = { main, own: [] };
