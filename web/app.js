@@ -3470,7 +3470,7 @@ const ADV_FACTS = {
   thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"], layer_mm: ["One layer", "mm"], glass_pct: ["Glass by weight", "%"], resin_g_cc: ["Resin density", "g/cm³"],
 };
 const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
-const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Design from the original", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
+const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Planned skin", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
 const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
 function advSource(id, text) {
   const s = ADV.r.sources[id];

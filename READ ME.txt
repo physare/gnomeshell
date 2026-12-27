@@ -136,7 +136,7 @@ USE
          GnomeShell shows, but the shell leaves room for it. The edges of a two-piece skin are: see Two-piece
          skin below.
          The choice is kept with the scan, and Ctrl+Z takes a change back. On
-         the Mold tab, Design from the original on a brushed-skin method fills
+         the Mold tab, Planned skin on a brushed-skin method fills
          all this in for you. If you load a different file by the same name,
          it starts as Finished skin again.
        - Mold advisor (Mold tab, or press 6): how to mold this model, and in
@@ -154,7 +154,7 @@ USE
          amount to mix, the risks, and the material facts with links to the
          makers' pages. A fact that wasn't found says unknown. The buttons at
          the bottom go to Cuts, Seam card, Gap webs and Air vents where they
-         help. Design from the original sets up the shell for that skin,
+         help. Planned skin sets up the shell for that skin,
          Two-piece skin sets up its flange, and Mold box sets up a box for
          that rubber. GnomeShell can't build plaster piece molds or skins in
          more than two pieces yet, and says so on those. With a silicone
