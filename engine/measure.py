@@ -13,6 +13,9 @@ import pour
 import seam
 import web as gapweb
 
+# The way the numbers are worked out. Add one whenever a change here gives the same model other numbers: scans are then
+# measured afresh, and recorded mold results say which way they were measured (results.py). 1 is 0.34.1's.
+VERSION = 1
 THIN_RAYS = 4000
 # A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
 # molds confirm it: at 0.15 a real figure stayed at 2 pieces (17.7% catching) where 0.10 finds 6 (13.2%).
