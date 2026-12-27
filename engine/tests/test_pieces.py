@@ -322,6 +322,15 @@ class Apart(unittest.TestCase):
     def test_mushroom_plaster(self):
         self.check("mushroom", "plaster_piece")
 
+    def test_figure(self):
+        self.check("figure", "latex")
+
+    def test_striding(self):
+        self.check("striding", "latex")
+
+    def test_striding_poured(self):
+        self.check("striding", "silicone_pour")
+
     def test_everything_ends_clear(self):
         for name in ("dome", "figure"):
             o, seen = model(name)

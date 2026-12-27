@@ -22,7 +22,7 @@ Done in 0.26.0: the Mold advisor shows its findings on the model (closed gaps, s
 
 Done in 0.27.0: seam cards that lean along an arm or a leg, up to level, with a warning where the mother mold would catch on one. Cards stay in place when the model is turned or sized.
 
-Done in VERSION: a realistic 3D preview of the finished pieces for every method on the Mold tab, made from the loaded model with the engine's own geometry: pull apart, a cutaway, one color for each material, and a picture for the folder and the build sheet.
+Done in 0.28.0: a realistic 3D preview of the finished pieces for every method on the Mold tab, made from the loaded model with the engine's own geometry: pull apart, a cutaway, one color for each material, and a picture for the folder and the build sheet.
 
 In order:
 

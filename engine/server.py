@@ -65,7 +65,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.27.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.28.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -937,7 +937,10 @@ def job_insert_only(spec_in, cuts, settings, frame=None, two=None):
 
 
 def _shell_kw(settings, spouts, two, insert):
-    """The settings as build_shell takes them. A build and the preview of its pieces both use this."""
+    """The settings as build_shell takes them. A build and the preview of its
+    pieces both use this. What the shell is carved round is made twice, though:
+    in job_build, and in pieces.py (_brushed) for the preview. Room added to one
+    of them belongs in the other too."""
     return dict(
         shell_style="CONTOUR" if str(settings.get("shell_style", "BOX")).upper() == "CONTOUR" else "BOX", spouts=spouts,
         contour_mm=float(settings["contour_mm"]), strip_w_mm=float(settings["strip_w_mm"]),
