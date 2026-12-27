@@ -288,6 +288,9 @@ class _Sheet:
         if self.mat["rubber"] in ("urethane", "silicone"):
             out.append(self.row("Working time", *self.fact("pot_life")))
         cure = self.fact("cure")
+        setting = (self.mat["facts"].get("cure") or {}).get("set")  # kept apart, so it isn't taken for the drying time
+        if setting and cure[0]:
+            cure = (f"Sets in {setting}, then {cure[0]}", cure[1])
         out.append(self.row("Set and dry" if self.kind == "rigid" else "Full cure" if self.x["id"] == "latex" else "Cure", *cure))
         mo = self.mother
         if mo and mo["id"] != "printed":

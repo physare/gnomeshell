@@ -231,12 +231,24 @@ class Time(unittest.TestCase):
         self.assertEqual((r["lo"], r["hi"]), (2 * (9 + 168), 2 * (76 + 168)))
 
     def test_missing_and_mother(self):
-        r = made()["latex"]["estimate"]["ready"]
+        r = made(data=data_with(latex__recoat=None))["latex"]["estimate"]["ready"]
         self.assertEqual((r["complete"], r["text"]), (False, "at least 7 days"))
         self.assertIsNone(made()["plaster_piece"]["estimate"]["ready"]["text"])
         d = data_with(urethane_brush__recoat="1 hour", paste__cure="2 hours")
         self.assertEqual(made(data=d)["urethane_brush"]["estimate"]["mothers"]["paste"]["ready"], "21 to 23 hours")  # 3 to 5 waits, 16 h, 2 h
-        self.assertEqual(made()["urethane_pour"]["estimate"]["ready"]["text"], "16 hours")
+        self.assertEqual(made()["urethane_pour"]["estimate"]["ready"]["text"], "16 to 24 hours")
+
+    def test_the_built_in_times(self):
+        for group in ("materials", "mothers"):
+            for k, mat in DATA[group].items():
+                for f in ("recoat", "cure"):
+                    if f in mat["facts"]:
+                        # drying a plaster piece mold has no maker's time: its set time must not stand in for it
+                        self.assertEqual(E.hours(mat["facts"][f]) is None, k == "plaster_piece", (k, f))
+        ready = {k: x["estimate"]["ready"] for k, x in made().items()}
+        self.assertEqual({k for k, r in ready.items() if not r["complete"]}, {"plaster_piece"})
+        self.assertEqual(made()["latex"]["estimate"]["mothers"]["bandage"]["ready_complete"], True)
+        self.assertEqual(made(inputs={"casting": "resin", "casts": 100})["silicone_pour"]["estimate"]["cost"]["life"]["casts"], [50, 300])
 
     def test_wording(self):
         for a, want in (((0.5, 0.75), "30 to 45 minutes"), ((1, 1), "60 minutes"), ((16, 16), "16 hours"), ((40, 47), "40 to 47 hours"), ((24, 168), "1 to 7 days"), ((9, 76), "9 hours to 3.2 days"), ((0.5, 4), "30 minutes to 4 hours"), ((168, 168, True), "at least 7 days")):
@@ -258,8 +270,10 @@ class Time(unittest.TestCase):
         ctx = {"name": "Gnome", "plain_kind": "block", "plain_steps": ["Pour the rubber."]}
         row = lambda s: next(q for q in s["times"] if q["k"] == "Mold ready to use")  # noqa: E731
         self.assertEqual(row(sheet.make(a, "latex", d, ctx)["sheets"][0])["v"], "7.4 to 10 days")
-        self.assertEqual(row(sheet.make(a, "latex", DATA, ctx)["sheets"][0])["v"], "At least 7 days, incomplete")
-        self.assertIsNone(row(sheet.make(a, "plaster_piece", d, ctx)["sheets"][0])["v"])
+        self.assertEqual(row(sheet.make(a, "latex", data_with(latex__recoat=None), ctx)["sheets"][0])["v"], "At least 7 days, incomplete")
+        piece = sheet.make(a, "plaster_piece", d, ctx)["sheets"][0]
+        self.assertIsNone(row(piece)["v"])
+        self.assertEqual(next(q for q in piece["times"] if q["k"] == "Set and dry")["v"], "Sets in 14 to 24 minutes, then dry to a constant weight (the maker gives no time)")
 
 
 class Engine(unittest.TestCase):

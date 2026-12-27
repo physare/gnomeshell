@@ -241,7 +241,8 @@ def _flaps(latex, made, t):
 
 def _known(facts):
     v = (facts.get("thickness_mm") or {}).get("value")
-    return None if v is None else float(v[0] if isinstance(v, (list, tuple)) else v)
+    # a figure given only in words (plaster bandage in layers) is no thickness to draw
+    return None if v is None or isinstance(v, str) else float(v[0] if isinstance(v, (list, tuple)) else v)
 
 
 def _hand_thickness(key, data):
