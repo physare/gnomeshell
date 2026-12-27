@@ -1,4 +1,4 @@
 {
- "version": "0.30.0",
+ "version": "0.31.0",
  "notes": "- The Mold tab now shows an estimated cost on the mold methods, from built-in US prices read on December 27, 2026, without shipping or tax. You can still replace any price with your own.\n- A plaster bandage or fiberglass mother mold has no total yet, because no published thickness for them is known."
 }

@@ -2,7 +2,7 @@
 method has its pieces, closed; they are the ones a build makes; they come apart
 without going through each other; and nothing but the preview changes.
 
-    python engine/tests/test_pieces.py [Dome|Figure|Mushroom|Striding|HipArm|Relief|Thickness|Build|TwoPiece|Boxes|Apart|Insert|Engine|Colors ...]
+    python engine/tests/test_pieces.py [Dome|Figure|Mushroom|Striding|HipArm|Relief|Thickness|Build|Flaps|TwoPiece|Boxes|Apart|Insert|Engine|Colors ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -25,10 +25,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import advisor  # noqa: E402
+import flap  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import moldbox  # noqa: E402
 import pieces  # noqa: E402
 import preview_jobs as pj  # noqa: E402
+import seam  # noqa: E402
 import server  # noqa: E402
 import shapes  # noqa: E402
 
@@ -227,6 +229,87 @@ class Build(_Built):
                 ms._remove(q["obj"])
 
 
+class Flaps(_Built):
+    """Seam cards on the model: their flaps, and the room for them, as a build has it."""
+    BIG = {"split_big_pieces": False, "bed_mm": 600, "bed_d_mm": 600, "bed_h_mm": 600}
+
+    def cards(self, o):
+        """One upright, down the side the parting cut runs, and one that leans along the arm."""
+        lean = [dict(q["card"]) for q in seam.suggest(o)["openings"] if q["card"]]
+        self.assertTrue(lean and lean[0]["along"])
+        return [{"point": [-75, 0, 60], "out": [-1, 0, 0], "top": 185.0}, lean[0]]
+
+    def common(self, a, b):
+        q = moldbox._copy(a, "KEEP_both")
+        ms._fast_bool(q, b, "INTERSECT")
+        v = ms._volume(q) if len(q.data.polygons) else 0.0
+        ms._remove(q)
+        return v
+
+    def look(self, o, seen, cards, **more):
+        J = pj.job(o, "latex", seen, placed=cards, seam="slit", cards=cards, thickness_mm=3.2, settings=self.BIG, **more)
+        got = pieces.make(o, J, 40000)
+        for q in got["pieces"]:
+            q["obj"].name = "MINE_" + q["name"]
+        return J, got, {q["name"]: q for q in got["pieces"]}
+
+    def test_mother_mold_is_the_built_one_and_clear_of_the_flaps(self):
+        o, seen = self.load("raised_arm", {"model": "original", "material": "latex", "thickness_mm": 3.2, "clearance_mm": 0.5})
+        cards = self.cards(o)
+        J, got, mine = self.look(o, seen, cards)
+        self.assertEqual(len(by(got, "card")), 2)
+        r = server.job_build(J["cuts"], J["settings"], J["pieces"], seam_cards=cards)
+        self.assertEqual(r["flap_room"]["cards"], 2)
+        real = {q.name: q for q in ms._pieces()}
+        shells = [q["name"] for q in by(got, "shell")]
+        self.assertEqual(set(shells), set(real))
+        flaps = []
+        for c in cards:
+            card, _ = seam.solid(o, c)
+            flaps.append(flap.room(o, card, 3.2)[0])
+            flaps[-1].name = "KEEP_flap"
+        skin_co = ms._world_tris(mine["SKIN_1"]["obj"])[0]
+        for n in shells:
+            self.same(mine[n]["obj"], real[n], label=n)
+            self.assertLess(self.common(mine[n]["obj"], mine["SKIN_1"]["obj"]), 1.0, n)
+            for f in flaps:
+                self.assertLess(self.common(mine[n]["obj"], f), 1.0, n)
+        for f in flaps:  # and the skin drawn has them: rubber all the way out to each flap's edge
+            t = tree(mine["SKIN_1"]["obj"])
+            out = points(f, 400)
+            near = [t.find_nearest(Vector(p))[3] for p in out]
+            self.assertLess(np.percentile(near, 90), 1.0)
+        self.assertGreater(-skin_co[:, 0].min(), 40 + 50)
+        self.assertEqual(bool(r["flap_room"]["caught"]), any("catch on a seam card" in n for n in got["notes"]))
+
+    def test_no_flap_on_a_finished_skin(self):
+        o, seen = self.load("raised_arm", {"model": "finished"})
+        cards = self.cards(o)
+        _, got, mine = self.look(o, seen, cards, model="finished")
+        _, _, bare = self.look(o, seen, [], model="finished")
+        self.assertAlmostEqual(np.ptp(ms._world_tris(mine["SKIN_1"]["obj"])[0][:, 0]), np.ptp(ms._world_tris(o)[0][:, 0]), delta=0.5)
+        for q in by(got, "shell"):
+            self.assertAlmostEqual(ms._volume(q["obj"]), ms._volume(bare[q["name"]]["obj"]), delta=1.0)
+        self.assertEqual(len(by(got, "card")), 2)
+        self.assertIn("no flap", mine["SEAM_CARD_1"]["about"])
+
+    def test_flaps_on_two_halves(self):
+        o, seen = self.load("mushroom", {"model": "original", "material": "urethane_brush", "thickness_mm": 9.5, "clearance_mm": 0.5})
+        s = seam.suggest(o)
+        u = seen[1]["upright"][0]
+        neg = [-v for v in u["normal"]]
+        cuts, parts = pj.cut_args([u], [{"hs": [(u["point"], u["normal"])], "pull": u["normal"]}, {"hs": [(u["point"], neg)], "pull": neg}])
+        more = dict(seam="two_piece", two={"point": u["point"], "normal": u["normal"]}, cuts=cuts, pieces=parts)
+        bare = pieces.make(o, pj.job(o, "urethane_brush", seen, **more), pieces.ROUGH)
+        v0 = sum(ms._volume(q["obj"]) for q in by(bare, "half"))
+        for q in bare["pieces"]:
+            ms._remove(q["obj"])
+        got = pieces.make(o, pj.job(o, "urethane_brush", seen, placed=[{k: s[k] for k in ("point", "out", "top")}], **more), pieces.ROUGH)
+        self.assertGreater(sum(ms._volume(q["obj"]) for q in by(got, "half")), v0 + 50000)
+        for q in got["pieces"]:
+            self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
+
+
 class TwoPiece(_Built):
     def test_halves_flange_and_shell_are_the_built_ones(self):
         t = 9.5
@@ -377,8 +460,8 @@ class Engine(_Built):
         super().tearDown()
 
     def ask(self, o, seen, **more):
-        J = pj.job(o, "latex", seen, **more)
-        body = {k: J[k] for k in ("method", "mother", "model", "thickness_mm", "clearance_mm", "seam", "cards", "two", "skin_pieces", "cuts", "pieces", "box", "insert", "settings", "measured")}
+        J = pj.job(o, "latex", seen, **{"placed": [], **more})
+        body = {k: J[k] for k in ("method", "mother", "model", "thickness_mm", "clearance_mm", "seam", "cards", "two", "skin_pieces", "cuts", "pieces", "box", "insert", "settings", "measured", "placed")}
         return json.loads(json.dumps(dict(body, frame=None, relief=False, scan=server.STATE["name"])))
 
     def wait(self, pid, t=60):
@@ -411,6 +494,13 @@ class Engine(_Built):
         self.assertEqual(server.pieces_start(dict(body, settings=dict(body["settings"], bambu_path="x")))["id"], j["id"])  # not something it depends on
         k = server.pieces_start(dict(body, settings=dict(body["settings"], wall_mm=9)))
         self.assertNotEqual(k["id"], j["id"])
+        # a seam card added, moved or taken off, or how far it sticks out
+        card = {"point": [0, -90, 40], "out": [0, -1, 0], "top": 70}
+        ids = [server.pieces_start(dict(body, placed=p, settings=dict(body["settings"], **s)))["id"] for p, s in (
+            ([card], {}), ([dict(card, top=60)], {}), ([dict(card, top=60)], {"seam_w_mm": 30}))]
+        self.assertEqual(len({j["id"], k["id"], *ids}), 5)
+        self.assertEqual(server.pieces_start(body)["id"], j["id"])
+        k = server.pieces_start(dict(body, settings=dict(body["settings"], wall_mm=10)))
         server.pieces_stop()
         self.assertEqual(server.pieces_state(k["id"])["state"], "cancelled")
         self.assertNotIn("piece preview", server._work_waiting())

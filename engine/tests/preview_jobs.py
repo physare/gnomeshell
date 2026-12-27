@@ -30,7 +30,7 @@ def job(o, method, seen, mother="printed", data=None, settings=None, **more):
     show = x["seam_show"] or {}
     J = {"method": method, "mother": mother, "model": "original", "thickness_mm": x["amount"]["thickness_mm"], "clearance_mm": 0.5, "seam": x["seam"]["id"],
          "cards": [], "two": None, "skin_pieces": None, "box": {"method": method}, "insert": None, "back": None, "settings": settings, "data": data, "spouts": [],
-         "printer": server._printer(settings), "measured": m, "shell_kw": lambda sp, two, ins: server._shell_kw(settings, sp, two, ins)}
+         "printer": server._printer(settings), "measured": m}
     n = show["n"] if show.get("what") == "cuts" else advisor._best_cut(m, data["limits"]["rigid_ok"]["value"])[0]
     cuts, parts = places["cuts"][str(n)], places["overhang"][str(n)]
     if show.get("what") == "slit":
@@ -44,4 +44,4 @@ def job(o, method, seen, mother="printed", data=None, settings=None, **more):
     if J["seam"] == "multi_piece" and method in advisor.BRUSHED:
         J["skin_pieces"] = J["pieces"]
     J.update(more)
-    return J
+    return server._pieces_tools(J)
