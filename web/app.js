@@ -3467,7 +3467,7 @@ const priceDay = (d) => { const t = new Date(`${d}T12:00:00`); return isNaN(t) ?
 const priceFrom = (r) => (r.own ? `Your price${r.read ? `, ${priceDay(r.read)}` : ""}` : `${/^https?:/.test(r.url || "") ? `<a href="${maskEsc(r.url)}" target="_blank" rel="noopener">${maskEsc(r.seller || "Seller")}</a>` : maskEsc(r.seller || "Seller unknown")}, ${priceDay(r.read)}`);
 function costBody(x) {
   const c = x.estimate.cost, part = c.complete ? "" : ", incomplete", casting = $("#advCasting").selectedOptions[0]?.textContent.toLowerCase() || "casting material";
-  const line = (q) => `<dt>${maskEsc(q.what)}<span class="faint"> ${maskEsc(q.name)}</span></dt><dd>${q.used == null ? estNone : usd(q.used)}<span class="faint"> ${q.kg == null ? "amount unknown" : advKg(q.kg)}${q.missing === "price" ? ", no price" : ""}</span></dd>`;
+  const line = (q) => `<dt>${maskEsc(q.what)}<span class="faint"> ${maskEsc(q.name)}</span></dt><dd>${q.used == null ? estNone : usd(q.used)}<span class="faint"> ${q.kg != null ? advKg(q.kg) : q.l != null ? advL(q.l) : "amount unknown"}${q.missing === "price" ? ", no price" : ""}</span></dd>`;
   const lots = c.buys.flatMap((b) => b.containers.map((r) => `<li><span>${r.count} × ${maskEsc(r.product || b.name)}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)} each<span class="est-from">${priceFrom(r)}</span></span></li>`)).join("");
   const molds = c.molds[0] === c.molds[1] ? advPlural(c.molds[0], "mold") : `${c.molds[0]} to ${c.molds[1]} molds`;
   const guess = c.lines.filter((q) => q.key === "filament").map((q) => q.note)[0];
@@ -3480,7 +3480,7 @@ function costBody(x) {
       ${guess ? `<dt>Printed parts</dt><dd>${maskEsc(guess)}</dd>` : ""}</dl>
     ${lots ? `<div class="row-label">To buy</div><ul class="adv-list est-buy">${lots}</ul>` : ""}
     ${c.extras.length ? `<div class="row-label">Amount unknown, not in the total</div><ul class="adv-list est-buy">${c.extras.map((r) => `<li><span>${maskEsc(r.name)}: ${maskEsc(r.product || "")}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)}<span class="est-from">${priceFrom(r)}</span></span></li>`).join("")}</ul>` : ""}
-    <p class="adv-note">Not included: ${c.extras.length ? "" : "release agent, sealer, "}hardware, reinforcing fiber, labor, shipping, tax, and the ${maskEsc(casting)} for the casts.</p>
+    <p class="adv-note">Not included: release agent, sealer, hardware, labor, shipping, tax, and the ${maskEsc(casting)} for the casts.</p>
     <div class="card-acts"><button type="button" class="btn sm" data-prices="${x.id}">Change prices</button></div>`;
 }
 function readyBody(x) {

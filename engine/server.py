@@ -2697,7 +2697,8 @@ def job_advise(inputs=None, peek=False, insert=None):
     out = advisor.advise(m, inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
         _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "given": moldlog.snapshot(out, data)})
-    estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data))
+    estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data),
+                    round(ins.silicone_ml(ins.spec_from(insert)) / 1000, 2) if insert else None)
     try:
         out["similar"] = moldlog.similar(m, _results().read()["results"], data["limits"], STATE["name"])
     except RuntimeError:  # the results can't be read; the Results panel says so
