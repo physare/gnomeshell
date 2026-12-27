@@ -4448,8 +4448,14 @@ async function handAsk() {
     r.previews.forEach((p, i) => groups.hand.add(handMesh(p, geo[i])));
     $("#tHandRow").hidden = false; $("#tHand").checked = true;
     handRender(); handPlace(); renderOutliner(); refresh({ keepHandle: true });
-    if (first) frameGroup(groups.hand);
+    if (first) handFrame(r);
   }, true);
+}
+function handFrame(r) { // from the side the first shims stand on, a little round and up
+  frameGroup(groups.hand);
+  const n = new V3(...(r.previews.find((p) => p.kind === "shim") || r.previews[0]).pull), d = camera.position.distanceTo(orbit.target);
+  if (Math.abs(n.z) > 0.7) return;
+  camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.6).setZ(0.35).normalize(), d * Math.max(1, 1 / camera.aspect)); orbit.update();
 }
 const HAND_LOOK = { shim: "#c9b27a", catch: "#e5674a", hand: ["#ece8dc", "#a9bccb", "#b9c9a6", "#d3b3a0", "#c3b4d2", "#cfc79a"] };
 function handMesh(p, g) {
@@ -4495,7 +4501,7 @@ function handRender() {
   $("#handStage").innerHTML = r.stages.map((q, i) => `<button type="button" data-v="${i + 1}">${q.shims.length ? `Piece ${q.pieces.join(" and ")} and its shims` : `Piece ${q.pieces.join(" and ")} laid`}</button>`).join("") + '<button type="button" data-v="0">Finished</button>';
   press("handStage", HAND.stage);
   $("#handKv").innerHTML = handNumbers(r);
-  $("#handNotes").innerHTML = [r.why[0].toUpperCase() + r.why.slice(1), ...r.notes].map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
+  $("#handNotes").innerHTML = `<li><span>${advText(r.why[0].toUpperCase() + r.why.slice(1))}</span></li>` + r.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
   $("#handOrder").hidden = !r.ready; $("#handSteps").innerHTML = r.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("");
   $("#handActs").hidden = !r.shims.length; $("#handSave").disabled = $("#handSend").disabled = !r.ready;
 }
