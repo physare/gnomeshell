@@ -1,4 +1,4 @@
 {
-  "version": "0.36.2",
+  "version": "0.37.2",
   "notes": "- Totals that leave out release agent and sealer now say so.\n- Fiberglass resin prices now say the hardener is included, as the seller states."
 }

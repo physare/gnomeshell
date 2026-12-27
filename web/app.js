@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.36.2"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.37.2"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -92,7 +92,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group(), two: new THREE.Group(), marks: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group(), boxSpot: new THREE.Group(), two: new THREE.Group(), marks: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -1370,7 +1370,7 @@ function setMode(m) {
 let drag = null, down = null, hoverT = null;
 canvas.addEventListener("pointerdown", (e) => {
   down = null; closeMenu();
-  if (SEAM.picking || WEB.picking || SPOUT.picking || splitHandleAt(e) || maskTab()) return; // their own click handlers deal with it
+  if (SEAM.picking || WEB.picking || SPOUT.picking || BOX.picking || splitHandleAt(e) || maskTab()) return; // their own click handlers deal with it
   const kh = e.button === 0 && !e.shiftKey ? keepAt(e) : null;
   if (kh) { keepStart(e, kh); e.stopImmediatePropagation(); return; }
   if (KEEP?.on && (keepRot.axis || keepRot.dragging)) return; // the keep box's rings take it
@@ -3971,7 +3971,7 @@ $$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout((
 var BOX = { r: null, key: null, seq: 0, pour: 1 }; // var: the render loop and showScan run before this line
 const BOX_KIND = { face: "Open face", block: "One block", halves: "Two halves", pieces: "Plaster pieces" };
 const boxDefaults = () => ({ method: "urethane_pour", kind: "auto", wall_mm: null, depth_mm: null, hold: "screws", cut: "auto", vents: true, parting: "auto" });
-function boxOn() { return !!(BOX?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tBox").checked && !insViewOn()); }
+function boxOn() { return !!((BOX?.r?.previews || BOX?.picking) && S.step === "cut" && curTab() === "mold" && ($("#tBox").checked || BOX.picking) && !insViewOn()); } // or its pour opening is being placed: the cuts stay out of the way
 // whole cuts through the model that stand up: the ones two halves can part along
 const boxCuts = () => S.cuts.map((c, i) => ({ c, i, inf: S.T?.info[i] })).filter((x) => x.c.parent == null && x.inf?.valid);
 // the cuts a plaster mold is parted along: the person's own, or the advisor's while there are none
@@ -3988,8 +3988,13 @@ function plasterSpec(b = S.box?.method === "plaster_piece" ? S.box : {}) {
 function boxSpec() {
   if (isPlaster(S.box?.method || "")) return plasterSpec();
   const b = { ...boxDefaults(), ...S.box }, x = b.parting === "auto" ? null : boxCuts().find((q) => q.c.id === b.parting);
-  return { ...b, parting: x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray() } : null };
+  const { pour_at: at, ...rest } = b;
+  return { ...rest, ...(at ? { pour_at: spotOnModel(at).toArray().map((v) => +v.toFixed(2)) } : {}), parting: x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray() } : null };
 }
+// the pour opening placed by hand is kept where it is on the scan as loaded. The engine says how the model was turned
+// and sized since, so undo, saved layouts and opening the scan again all find it in its place
+const scanFrame = () => new THREE.Matrix4().set(...(S.scan?.frame || [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]).flat());
+const spotOnModel = (p) => new V3(...p).applyMatrix4(scanFrame());
 const boxKey = () => JSON.stringify([boxSpec(), ADV.opt?.limits.filter((l) => (isPlaster(S.box?.method || "") ? /^(box|relief|plaster_[wkcd])/ : /^(box|block|relief)/).test(l.id)).map((l) => l.value), S.settings?.pour_d_mm, S.settings?.vent_d_mm, S.settings?.vent_min_mm3, S.settings?.bed_mm, S.settings?.bed_d_mm, S.settings?.bed_h_mm]);
 function boxTake(b) { // undo, a saved layout, or a scan opened again
   S.box = { ...boxDefaults(), ...b };
@@ -3999,7 +4004,7 @@ function boxTake(b) { // undo, a saved layout, or a scan opened again
 function boxClear() { dispose(groups.box); groups.box.clear(); BOX.r = null; BOX.key = null; $("#tBoxRow").hidden = true; }
 function boxReset(keep) { // the model changed: what was worked out is for the shape it had
   const was = !!BOX.r;
-  boxClear(); BOX.seq++; BOX.want = !!keep && (was || BOX.want); $("#boxApart").value = 0;
+  spotPick(false); boxClear(); BOX.seq++; BOX.want = !!keep && (was || BOX.want); $("#boxApart").value = 0;
   if (!keep || !S.box) S.box = { ...boxDefaults(), ...S.scan?.layouts?.auto?.box };
   boxRender();
   if (BOX.want) setTimeout(boxOpen, 0);
@@ -4018,7 +4023,9 @@ async function boxAsk() {
   BOX.want = true;
   await withBusy(isPlaster(S.box?.method || "") ? "Working out the plaster pieces" : "Working out the mold box", async () => {
     let r;
-    try { r = await api("/api/mold_box", { box: boxSpec() }); } catch (e) { boxClear(); BOX.want = false; boxRender(); refresh({ keepHandle: true }); throw e; }
+    try { r = await api("/api/mold_box", { box: boxSpec() }); } catch (e) {
+      if (/Still working/.test(e.message)) { setTimeout(() => { if (seq === BOX.seq) { BOX.key = null; boxOpen(); } }, 400); return; } // the engine is on something else just now
+      boxClear(); BOX.want = false; boxRender(); refresh({ keepHandle: true }); throw e; }
     const geo = await Promise.all((r.previews || []).map((p) => loadSTL(p.url)));
     if (seq !== BOX.seq) return;
     boxClear(); BOX.r = r; BOX.key = key; BOX.want = false; BOX.pour = Math.min(BOX.pour, r.pours?.length || 1);
@@ -4052,8 +4059,10 @@ function boxPlace() {
 }
 function boxVis() { // every frame, like the rest of the scene list
   if (!BOX) return;
-  groups.box.visible = boxOn();
-  grid.visible = !groups.box.visible && !(S.step === "done" && S.build?.box && S.show !== "plates"); // its base goes under the floor
+  if (BOX.picking && !(S.step === "cut" && curTab() === "mold")) spotPick(false);
+  groups.boxSpot.visible = !!(S.scan && S.box?.pour_at && S.step === "cut" && curTab() === "mold" && spotAsked() && !BOX.picking && !insViewOn() && !PIECES?.on);
+  groups.box.visible = boxOn() && !BOX.picking;
+  grid.visible = !groups.box.visible && !BOX.picking && !(S.step === "done" && S.build?.box && S.show !== "plates"); // its base goes under the floor
   if (!groups.box.visible) return;
   if (BOX.r.kind === "pieces") { plasterVis(); return; }
   const halves = BOX.r.kind === "halves", two = BOX.pour === 2;
@@ -4081,7 +4090,7 @@ function boxNumbers(r) {
   rows.push([r.pours.length > 1 ? "To mix, both" : "To mix", boxMix(r.pours.reduce((a, p) => ({ l: a.l + p.l, kg: a.kg + p.kg }), { l: 0, kg: 0 }))]);
   rows.push(["Waste included", `${+r.waste_pct}%`], ["Box, outside", `${r.box_mm.join(" × ")} mm`]);
   if (r.kind === "halves") rows.push(["Overhang at the cut", `${r.overhang_pct}%`], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
-  if (r.kind !== "face") rows.push(["Pour opening", r.plug ? "printed plug" : "through the base"], ["Air vents", r.vents || "none"]);
+  if (r.kind !== "face") rows.push(["Pour opening", `${{ hand: "placed by hand, ", suggested: "suggested place, " }[r.pour?.by] || ""}${r.plug ? "printed plug" : "through the base"}`], ["Air vents", r.vents || "none"]);
   if (r.kind === "block") rows.push(["Cut line", r.cut ? "down one side" : "none"]);
   rows.push(["Original held by", r.screws ? `${advPlural(r.screws, "screw")}, ${r.screw_mm} mm holes` : "glue"], ["Rubber can lift it with", `up to ${advKg(r.lift_kg)}`]);
   rows.push(["Clamp with", `${advPlural(r.straps, "strap")}, ${r.strap_mm} mm round, or ${r.rods} threaded rods, 1/4 in or M6, longer than ${r.rod_mm} mm`]);
@@ -4099,6 +4108,7 @@ function boxRender() {
   const pl = isPlaster(b.method);
   $("#boxKindRow").hidden = $("#boxDepthRow").hidden = pl; $("#boxWallName").textContent = pl ? "Plaster wall (mm)" : "Rubber wall (mm)"; $("#box_t_mm").min = pl ? 10 : 3; $("#box_t_mm").max = pl ? 200 : 100;
   $("#boxShow").textContent = pl ? "Show the plaster pieces" : "Show the box"; $("#boxBuild").textContent = pl ? "Build box and dams" : "Build mold box";
+  $("#boxSpotRow").hidden = !spotAsked(); spotRender();
   if (pl) { boxRenderPlaster(r); return; }
   $("#boxPour").innerHTML = '<button type="button" data-v="1">First pour</button><button type="button" data-v="2">Second pour</button>'; BOX.pour = BOX.pour === 2 ? 2 : 1; press("boxPour", BOX.pour); $("#boxBuild").disabled = false;
   $("#boxPlasterRow").hidden = true;
@@ -4107,7 +4117,7 @@ function boxRender() {
   $("#boxPart").innerHTML = `<button type="button" data-v="auto">Best upright cut</button>` + cuts.map((x) => `<button type="button" data-v="${x.c.id}">Cut ${x.i + 1}</button>`).join("");
   press("boxPart", cuts.some((x) => x.c.id === b.parting) ? b.parting : "auto");
   const f = r && kind ? r.fit?.[kind] : null;
-  $("#boxWhy").innerHTML = !r ? "" : r.unsuited ? `<li class="stop"><span>${advText(r.unsuited)}</span></li>` : f ? `<li class="${f.fit === "suited" ? "good" : "less"}"><span>${advText(f.why)}</span></li>` : "";
+  $("#boxWhy").innerHTML = !r ? "" : r.unsuited && !r.pour?.bad ? `<li class="stop"><span>${advText(r.unsuited)}</span></li>` : f ? `<li class="${f.fit === "suited" ? "good" : "less"}"><span>${advText(f.why)}</span></li>` : "";
   $("#boxShow").hidden = !!r; $("#boxOut").hidden = !r?.pours;
   $("#boxSum").textContent = r?.pours ? `${BOX_KIND[r.kind].toLowerCase()} · ${advL(r.pours.reduce((a, p) => a + p.l, 0))}` : "";
   if (!r?.pours) return;
@@ -4130,8 +4140,51 @@ function boxRenderPlaster(r) {
   press("boxPour", BOX.pour); $("#boxKv").innerHTML = boxNumbers(r); $("#boxBuild").disabled = !r.ready;
   $("#boxNotes").innerHTML = [...r.notes, ...boxTooBig(r)].map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("");
 }
-const boxTooBig = (r) => (!r.too_big?.length ? [] : [S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Glue those joints so they do not leak.`
+const boxTooBig = (r) => (!r.too_big?.length ? [] : [S.settings.split_big_pieces !== false ? `${r.too_big.join(", ")} ${r.too_big.length > 1 ? "are" : "is"} bigger than your printer, so ${r.too_big.length > 1 ? "they get" : "it gets"} split. Sides and ends overlap at their joints, and a base gets a strip over each. Glue every joint over its whole surface so it does not leak.`
   : `${r.too_big.join(", ")} will not fit your printer. Turn on Split shell pieces under Settings, Printer & cutting.`]);
+// ---- the pour opening, placed by clicking the model
+const spotAsked = () => !isPlaster(S.box?.method || "") && (S.box?.kind === "auto" ? BOX.r?.kind : S.box?.kind) !== "face" && BOX.r?.pour?.by !== "spouts";
+function spotRender() {
+  const at = S.box?.pour_at, hand = $("#boxSpot [data-v=hand]");
+  $("#boxSpot [data-v=auto]").setAttribute("aria-pressed", String(!at && !BOX.picking)); hand.setAttribute("aria-pressed", String(!!at || !!BOX.picking));
+  $("#boxSpotWhy").innerHTML = at && !BOX.picking && BOX.r?.unsuited && BOX.r.pour?.bad ? `<li class="stop"><span>${advText(BOX.r.unsuited)}</span></li>` : "";
+  hand.textContent = BOX.picking ? "Click the model…" : at ? "Placed by hand" : "Place on model"; hand.title = at && !BOX.picking ? "Click to choose another place" : "";
+  const g = groups.boxSpot; dispose(g); g.clear();
+  if (!at || !S.scan) return;
+  const d = +S.settings?.pour_d_mm || 20, bad = BOX.r?.unsuited && BOX.r.pour?.bad;
+  const look = new THREE.MeshBasicMaterial({ color: bad ? "#e5674a" : "#4f9be0", depthTest: false, transparent: true, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(d / 2 - Math.max(0.8, d / 14), d / 2, 48), look), dot = new THREE.Mesh(new THREE.CircleGeometry(d / 12, 24), look);
+  ring.renderOrder = dot.renderOrder = 6; g.add(ring, dot); g.position.copy(spotOnModel(at)).add(new V3(0, 0, -0.5));
+}
+function spotPick(on) {
+  if (!!BOX.picking === on) return;
+  BOX.picking = on; canvas.style.cursor = on ? "crosshair" : "";
+  if (on) { // the base is what it goes on, so look at the model from below
+    BOX.view = [camera.position.clone(), orbit.target.clone()];
+    const c = center().setZ(S.scan.dims[2] * 0.2);
+    camera.position.copy(c).add(new V3(0.3, -0.55, -1).normalize().multiplyScalar(size() * 2.1 * Math.max(1, 1 / camera.aspect))); orbit.target.copy(c); orbit.update();
+    if (innerWidth < 760) scrollTo(0, 0);
+    toast("Click a spot that faces the base.", true);
+  } else if (BOX.view) { camera.position.copy(BOX.view[0]); orbit.target.copy(BOX.view[1]); orbit.update(); BOX.view = null; }
+  spotRender(); if (S.T) refresh({ keepHandle: true });
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (!BOX.picking || !latexMesh || e.button !== 0) return;
+  setRay(e);
+  const hit = ray.intersectObject(latexMesh, false)[0];
+  if (!hit) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  const at = hit.point.clone().applyMatrix4(scanFrame().invert()).toArray().map((v) => +v.toFixed(4)), shown = !!BOX.r;
+  spotPick(false); boxSet({ pour_at: at });
+  if (!shown) boxAsk();
+}, true);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && BOX.picking) { spotPick(false); e.stopImmediatePropagation(); } }, true);
+$("#boxSpot").addEventListener("click", (e) => {
+  const v = e.target.dataset?.v; if (!v || !S.scan) return;
+  if (v === "hand") { spotPick(!BOX.picking); return; }
+  spotPick(false);
+  if (S.box?.pour_at) boxSet({ pour_at: null });
+});
 const boxStart = (m) => ADV.r?.methods.find((x) => x.id === m)?.amount.thickness_mm; // the method's own wall, once the advisor has it
 function boxSet(v) { // one choice changed
   if (!S.scan) return;
@@ -4203,13 +4256,18 @@ async function showBoxBuild(res) {
   $("#openBambu").hidden = $("#sendShell").hidden = false; $("#buildNow").hidden = $("#shellNext").hidden = true;
   $("#doneTitle").textContent = `Mold box built in ${res.seconds} s`;
   $("#doneSub").textContent = `${BOX_KIND[b.kind]}, ${b.material.toLowerCase()}, ${advPlural(res.pieces, "part")}`;
-  const bad = res.open_pieces || [];
+  const bad = res.open_pieces || [], air = res.split_pieces.flatMap((s) => s.supports || []);
   $("#doneWarn").hidden = !bad.length;
   $("#doneWarn").textContent = bad.length ? `${bad.join(", ")} did not come out closed, so do not print ${bad.length === 1 ? "it" : "them"}. Change the ${b.kind === "pieces" ? "plaster" : "rubber"} wall a little and build again.` : "";
   $("#doneKv").innerHTML = (b.kind === "pieces" ? `<dt>Plaster</dt><dd>${b.spec.wall_mm} mm wall, at its thinnest</dd>` : `<dt>Rubber</dt><dd>${b.spec.wall_mm} mm wall, ${b.spec.depth_mm} mm deep</dd>`) + boxNumbers(b) +
     `<dt>Fits your printer</dt><dd class="${res.fits_plate ? "good" : "bad"}">${res.fits_plate ? "yes" : "no"}</dd><dt>Plates</dt><dd>${res.plates.length}</dd>` +
-    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}. Glue the joints so they do not leak.</dd>` : "");
-  $("#doneOrder").innerHTML = `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
+    (res.split_pieces.length ? `<dt>Split to fit</dt><dd>${res.split_pieces.map((s) => `${maskEsc(s.piece)} into ${s.parts}, ${s.lap_mm ? `overlapping ${+s.lap_mm} mm` : s.strips ? `joined by ${advPlural(s.strips, "strip")}` : s.pegs ? advPlural(s.pegs, "peg") : "no room for pegs"}`).join("; ")}.</dd>` : "");
+  const has = (k) => res.split_pieces.some((s) => s[k]), glue = [ // the split parts come first
+    has("lap_mm") && "Sides and ends: lay the parts with the overlap on the outside down first, and spread glue over the whole overlap.",
+    has("strips") && "Bases: glue the parts edge to edge on a flat table, inner face up. Then glue the strips into the channels over the joints.",
+    res.split_pieces.some((s) => !s.lap_mm && !s.strips) && "Glue the other joints over their whole surface, so nothing leaks.",
+    air.length && `Print ${air.join(", ")} with supports.`].filter(Boolean);
+  $("#doneOrder").innerHTML = (glue.length ? `<h2>Glue the split parts</h2><ul class="adv-list">${glue.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>` : "") + `<h2>Order of work</h2><ol class="adv-list steps-list">${b.steps.map((t) => `<li><span>${advText(t)}</span></li>`).join("")}</ol>` +
     (b.notes.length ? `<h2>Watch for</h2><ul class="adv-list">${b.notes.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>` : "");
   showFolder(res.folder);
   renderOutliner();
