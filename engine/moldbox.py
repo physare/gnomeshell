@@ -339,14 +339,16 @@ def _cone_points(at, z, d, face):
     return out
 
 
-def _hand_rod(P, tree, hand, d):
-    """The pour plug at the place chosen by hand, or why it can't go there."""
+def _hand_rod(P, tree, hand, d, near):
+    """The pour plug at the place chosen by hand, or why it can't go there.
+    near: how far off the surface the place may be, in mm: a preview is worked
+    out on a lighter copy of the model."""
     x, y, z = hand
-    up, r, t = Vector((0, 0, 1)), d / 2, P["spec"]["wall_mm"]
+    up, r = Vector((0, 0, 1)), d / 2
     under = lambda a, b: tree.ray_cast(Vector((a, b, -1000.0)), up)[0]  # noqa: E731
     P["pour"]["bad"] = True  # until it's known to work
     h = under(x, y)
-    if h is None or abs(h.z - z) > 1.5:
+    if h is None or abs(h.z - z) > near:
         inside = tree.ray_cast(Vector((x, y, z - 0.3)), -up)
         if h is None or h.z > z or inside[0] is not None and inside[1].z < 0:
             raise Unsuited("The pour opening is on a side that faces away from the base. Casts are poured in through the base, so choose a place that faces it.", P)
@@ -442,7 +444,7 @@ def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
             rods.append({"kind": "pour", "at": [float(at[0]), float(at[1])], "z": float(at[2]), "d": pour_d})
         if hand:
             P["pour"] = {"by": "hand", "at": hand, "d": pour_d, "closed": not small}
-            usual, rods = rods, [_hand_rod(P, tree, hand, pour_d)]
+            usual, rods = rods, [_hand_rod(P, tree, hand, pour_d, max(1.5, float(np.ptp(co, axis=0).max()) / 150))]
             P["pour"]["at"] = [round(v, 3) for v in (*rods[0]["at"], rods[0]["z"])]
         elif small:
             P["pour"] = {"by": "suggested", "at": [*rods[0]["at"], rods[0]["z"]], "d": pour_d}
