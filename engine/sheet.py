@@ -173,7 +173,7 @@ class _Sheet:
                self.row("Seam plan", "Two-piece skin, printed flange" if self.two() else x["seam"]["name"])]
         if self.mother:
             n, h = self.mother_pieces(), self.hand
-            out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them")))
+            out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them") + (", not ready" if h and not h["ready"] else "")))
             if h:
                 out.append(self.row("Shims", ", ".join([_n(len(h["shims"]), "printed shim")] + ([_n(h["keys"], "key")] if h["keys"] else []) + ([_n(h["bolts"], "bolt")] if h["bolts"] else [])) if h["shims"] else "None needed"))
         else:
@@ -328,7 +328,7 @@ class _Sheet:
         mo = self.mother
         if mo and mo["id"] != "printed":
             limit, h = mo["id"] == "plaster", self.hand
-            if h:
+            if h and mo["id"] == "bandage":  # its figure is in layers; the shell is worked out in mm
                 out.append(self.row("Mother mold wall", h["why"]))
             out.append(self.row("Mother mold thickness", mo["thickness"] and mo["thickness"] + (", set under Limits" if limit else ""),
                                 not limit and self.mark(mo["facts"]["thickness_mm"].get("source"))))

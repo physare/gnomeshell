@@ -4554,7 +4554,7 @@ function handRender() {
     `<li class="good"><span>${r.pieces > 1 ? "Every piece comes straight off the skin and off the other pieces." : "The mother mold lifts straight off the skin."}</span></li>`;
   $("#handShow").hidden = fresh; $("#handShow").textContent = r ? "Show the mother mold again" : "Show the mother mold";
   $("#handOut").hidden = !fresh;
-  $("#handSum").textContent = fresh ? `${advPlural(r.pieces, "piece")} · ${advPlural(r.shims.length, "shim")}${r.ready ? "" : " · not ready"}` : "";
+  $("#handSum").textContent = !fresh ? "" : r.ready ? `${advPlural(r.pieces, "piece")} · ${advPlural(r.shims.length, "shim")}` : "not ready";
   if (!fresh) return;
   $("#handStage").innerHTML = r.stages.map((q, i) => `<button type="button" data-v="${i + 1}">${q.shims.length ? `Piece ${q.pieces.join(" and ")} and its shims` : `Piece ${q.pieces.join(" and ")} laid`}</button>`).join("") + '<button type="button" data-v="0">Finished</button>';
   press("handStage", HAND.stage);
