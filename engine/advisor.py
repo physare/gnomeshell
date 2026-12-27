@@ -510,7 +510,7 @@ def _flexible(key, m, data, L, inp, amt):
         s = mat["facts"]["shrinkage_pct"]
         sc.add("shrink", (f"Its data sheet lists {s['value'][0]:g} to {s['value'][1]:g}% shrinkage while drying" if s["value"] else "Latex shrinks as it dries, and its maker gives no figure") +
                ", so it is the wrong choice when size has to be exact.", s["source"])
-    if m["thin_pct"] >= L["thin_share"] and not relief:  # a relief is thin all over, and lies on its back
+    if m["thin_pct"] >= L["thin_share"]:  # on a relief, only what stands free of its backing
         if (mat["facts"]["hardness_shore_a"]["value"] or 0) >= 40:
             sc.add("thin_stiff", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and firm rubber can snap thin parts coming off.", show={"what": "thin"})
         else:
@@ -638,7 +638,7 @@ def not_judged(m, inp, data, original=False):
         out.append("Whether fine detail is real or scan noise.")
     if m.get("limbs_seen") is False:
         out.append("Whether an arm or a leg needs an opening of its own: the mesh is too open to measure them one by one.")
-    out += ["Parts hidden behind other parts. Overhang is checked for a straight pull.",
+    out += ["Pieces that come off by turning or tipping. Overhang is checked for one straight pull for each piece.",
             "How strong, porous or sticky the original's surface is."]
     if not original:
         out.append("Whether the scan is of the piece or of a skin already on it. Rubber amounts are for the shape as loaded. The cast's weight has the skin's thickness taken off.")

@@ -14,6 +14,8 @@ import unittest
 from unittest import mock
 from urllib.parse import urlparse
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
@@ -121,12 +123,19 @@ class FlatBack(unittest.TestCase):
 
 class TwoPieces(unittest.TestCase):
     def test_two_pieces_count_their_best_pull(self):
-        two = {"point": (0.0, 0.0, 0.0), "normal": (1.0, 0.0, 0.0), "overhang_pct": 23.16}
-        more = {"cuts": [], "before_pct": 17.73, "after_pct": 17.73, "pulls": {"1p": [1.0, 0.0, 0.2], "1n": [-1.0, 0.0, 0.2]}}
-        with mock.patch.object(measure.ms, "suggest_cut", return_value=two), mock.patch.object(measure.ms, "suggest_more_cuts", return_value=more):
-            curve, _, parts = measure._cuts(None, 6, 2.0)
-        self.assertEqual(curve, [[2, 17.73]])
-        self.assertEqual([q["pull"] for q in parts[2]], [more["pulls"]["1p"], more["pulls"]["1n"]])
+        """Straight apart is not always the way a half comes off with the least that catches."""
+        shapes.clear()
+        o = shapes.figure()
+        C = ms.Catching(*ms._world_tris(o))
+        n = np.array([0.0, math.cos(math.radians(30)), math.sin(math.radians(30))])
+        p = [0.0, 0.0, 150.0]
+        with mock.patch.object(measure.ms, "suggest_cut", return_value={"point": p, "normal": n, "overhang_pct": 50.0}):
+            curve, _, parts = measure._cuts(o, 2, 2.0, C)
+        side = (C.cen - p) @ n >= 0
+        straight = 100 * (C.over(side, n) + C.over(~side, -n)) / C.total
+        best = 100 * sum(C.over(s, q["pull"]) for s, q in zip((side, ~side), parts[2])) / C.total
+        self.assertEqual(curve, [[2, round(best, 2)]])
+        self.assertLess(best, straight)
 
 
 class Ranking(unittest.TestCase):
@@ -279,6 +288,6 @@ class Data(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "FlatBack", "Ranking", "Products", "Data")], exit=False, verbosity=1).result.wasSuccessful()
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Measuring", "FlatBack", "TwoPieces", "Ranking", "Products", "Data")], exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)

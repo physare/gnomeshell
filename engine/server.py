@@ -47,6 +47,7 @@ import seam  # noqa: E402
 import flap  # noqa: E402
 import skin  # noqa: E402
 import flange  # noqa: E402
+import handlaid  # noqa: E402
 import photoscan  # noqa: E402
 import marker_sheet  # noqa: E402
 import cleanup as scanclean  # noqa: E402
@@ -69,7 +70,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.37.3"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.39.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -483,7 +484,7 @@ def _shell_file(f):
     replaces. The scan and what the other tools saved there are not."""
     low = f.lower()
     return low.endswith((".stl", ".3mf")) and f not in ("scan.stl", "prepared.stl") and not low.endswith((" - model.stl", MASK_FILES + ".stl", MASK_FILES + ".3mf")) \
-        and " - part " not in f and " - seam card" not in f and FLANGE_FILES not in f and not f.startswith(BOX_FILES)
+        and " - part " not in f and " - seam card" not in f and FLANGE_FILES not in f and SHIM_FILES not in f and not f.startswith(BOX_FILES)
 
 
 CAST_FILE = "cast.json"  # what the piece is cast in, and how thick a finished skin is
@@ -924,10 +925,10 @@ def _two_rows(parts):
     return out
 
 
-def _two_files(rows, folder):
-    """Save the flange's parts as they print, one STL each. Returns the file names."""
+def _two_files(rows, folder, mark=FLANGE_FILES):
+    """Save the flange's parts (or the shims) as they print, one STL each. Returns the file names."""
     for f in os.listdir(folder):
-        if FLANGE_FILES in f and f.lower().endswith((".stl", ".3mf")):
+        if mark in f and f.lower().endswith((".stl", ".3mf")):
             os.remove(os.path.join(folder, f))
     files = []
     for r in rows:
@@ -969,21 +970,157 @@ def job_two_save(two, open_folder=False):
     bad, rows = _two_open(parts), _two_rows(parts)
     for q in parts + halves:
         ms._remove(q["obj"])
-    folder, (W, D, H) = STATE["folder"], _printer(s)
+    folder = STATE["folder"]
     files = _two_files(rows, folder)
     main = [(r["label"], _xf(r["A"], r["co"]), r["tris"], None) for r in rows]
-    got, named = {m[0]: m for m in main}, []
-    for pl in ms.plan_plates([(m[0], m[1]) for m in main], W, D, H):
-        named.append([(it["name"], got[it["name"]][1] @ ms._turn_z(it["turn"]).T + np.array(it["off"]), got[it["name"]][2]) for it in pl])
-    name = f"{STATE['name']}{FLANGE_FILES}.3mf"
-    if len(named) > 1:
-        ms.write_bambu_project(os.path.join(folder, name), named, W, D)
-    else:
-        ms.write_3mf(os.path.join(folder, name), named[0], W, arrange=False, keep=True)
+    name, named = _plates_3mf(main, folder, f"{STATE['name']}{FLANGE_FILES}.3mf", _printer(s))
     _keep_print_parts(folder, main, FLANGE_PARTS)
     if open_folder:
         _show_in_folder(os.path.join(folder, name))
     return {"files": [name] + files, "folder": folder, "plates": len(named), "open_parts": bad, "info": info}
+
+
+# ------------------------------------------------------------ hand-laid mother molds
+# The shell laid up by hand over the skin, and the printed shims to lay it
+# against (see handlaid.py). The shims' files all have " - shim" in their name,
+# so a shell build leaves them alone.
+SHIM_FILES = " - shim"
+SHIM_PARTS = "shim parts"  # the last shims saved, kept for Send shims to printers
+
+
+def _hand_inputs(latex, hand, settings):
+    """Everything a hand-laid mother mold depends on, to compare later."""
+    two, cards = hand.get("two_piece") or None, _flap_cards(latex, hand.get("seam_cards"))
+    keys = ("bed_mm", "bed_d_mm", "bed_h_mm") + (SEAM_KEYS if cards else ()) + (FLANGE_KEYS if two else ())
+    lim = handlaid.LIMITS + ((TWO_LIMITS,) if two else ()) + ("box_gap",)
+    return json.loads(json.dumps({
+        "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex), "mother": hand.get("mother"),
+        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"]},
+        "settings": {k: settings.get(k) for k in keys}, "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(lim)}}))
+
+
+def _hand_round(latex, two, cards, settings, P=None):
+    """What a hand-laid mother mold goes over: the skin itself, with its flaps
+    and rubber edges, without the clearance a printed shell needs. Returns
+    {"outer", "spouts", "clear", "two", "plan"}: two is what handlaid.plan takes,
+    plan the flange's. P: the flange as planned on the full model, for a lighter
+    copy of it. The caller removes the objects (_hand_drop)."""
+    c, M, f = _skin(latex), latex.matrix_world, latex.matrix_world.median_scale
+    sps, planned = [dict(x, top=list(M @ Vector(x["top"])), d=float(x["d"]) * f) for x in _spouts(latex)], c["model"] == skin.ORIGINAL
+    t = float(c["thickness_mm"]) if planned else 0.0
+    if not planned:
+        outer = moldbox._copy(latex, "ms_look_skin")
+    else:
+        progress("Working out the skin")
+        outer, _ = skin.make(latex, t, sps, "ms_look_skin")
+        sps = skin.grow_spouts(sps, t)
+    out = {"spouts": sps, "clear": float(c["clearance_mm"]) if planned else 0.0, "two": None, "plan": None}
+
+    def instead(o):
+        ms._remove(outer)
+        return o
+    if two:
+        P = P or _two_plan(latex, two, settings, look=False)
+        plates = []
+        for q in flange.build(latex, dict(P, notes=[]), progress):
+            if q["kind"] == "flange":
+                q["obj"].name = "ms_look_plate"
+                plates.append(q["obj"])
+            else:
+                ms._remove(q["obj"])
+        outer = instead(flange.join(outer, dict(P, c=0.0, L=dict(P["L"], flange_squeeze_mm=0.0)), "ms_look_edges"))  # laid right on the rubber: nothing to squeeze
+        out.update(plan=P, two={"point": list(P["point"]), "normal": list(P["normal"]), "plates": plates})
+    cards = _flap_cards(latex, cards)
+    if cards:
+        progress("Adding the seam cards' flaps to the skin")
+        made = [card for card, _, _ in _seam_cards(_cards_now(latex, cards), latex=latex, settings=settings)]
+        try:
+            outer = instead(flap.join(outer, latex, made, t, _flap_relief(), "ms_look_flapped"))
+        finally:
+            for card in made:
+                ms._remove(card)
+    return dict(out, outer=outer)
+
+
+def _hand_drop(R):
+    for o in [R["outer"]] + (R["two"]["plates"] if R["two"] else []):
+        ms._remove(o)
+
+
+def _hand_plan(R, mother, pieces, settings):
+    return handlaid.plan(R["outer"], {"mother": mother, "pieces": pieces}, _advisor_data(), R["spouts"], _printer(settings), R["clear"], R["two"], progress)
+
+
+def _hand_made(latex, hand, settings):
+    """The shims, the shell's pieces and the numbers: (shims, looks, info)."""
+    if _open_edge_count(latex):
+        raise RuntimeError("The model has holes in its surface, so the mother mold cannot be worked out. Press Repair mesh on the Scan tab.")
+    R = _hand_round(latex, hand.get("two_piece"), hand.get("seam_cards"), settings)
+    try:
+        P = _hand_plan(R, hand.get("mother"), hand.get("pieces"), settings)
+        shims, looks, rep = handlaid.build(R["outer"], P, R["two"]["plates"] if R["two"] else (), progress)
+    finally:
+        _hand_drop(R)
+    info = dict(handlaid.info(P, rep), open_parts=rep["open_parts"], printed=_printed_size([ms._world_tris(q["obj"]) for q in shims]))
+    STATE.setdefault("hand_seen", {})[info["mother"]] = {"inputs": _hand_inputs(latex, hand, settings), "info": info}
+    return shims, looks, info
+
+
+def job_hand_preview(hand):
+    """A hand-laid mother mold and its shims, to look at before anything is printed."""
+    latex, s, t0 = _latex(), load_settings(), time.time()
+    shims, looks, info = _hand_made(latex, hand, s)
+    STATE["hand_rev"] = STATE.get("hand_rev", 0) + 1
+    out = dict(info, previews=_box_previews(shims, looks, STATE["hand_rev"]), seconds=round(time.time() - t0, 1))
+    for q in shims + looks:
+        ms._remove(q["obj"])
+    return out
+
+
+def job_hand_save(hand, open_folder=False):
+    """The shims: an STL for each and a 3MF set out on plates. Never for a mother mold with a piece that catches."""
+    latex, s = _latex(), load_settings()
+    shims, looks, info = _hand_made(latex, hand, s)
+    try:
+        if not info["ready"]:
+            raise RuntimeError("Not ready. " + " ".join(info["stop"]))
+        if not shims:
+            raise RuntimeError("This mother mold is in one piece, so it needs no shims.")
+        rows = _two_rows(shims)
+    finally:
+        for q in shims + looks:
+            ms._remove(q["obj"])
+    folder = STATE["folder"]
+    files = _two_files(rows, folder, SHIM_FILES)
+    main = [(r["label"], _xf(r["A"], r["co"]), r["tris"], None) for r in rows]
+    name, plates = _plates_3mf(main, folder, f"{STATE['name']}{SHIM_FILES}s.3mf", _printer(s))
+    _keep_print_parts(folder, main, SHIM_PARTS)
+    _built_keep("hand", _hand_inputs(latex, hand, s), {"folder": folder, "pieces": len(rows), "plates": plates, "split_pieces": [], "order": [], "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                                       "scan_dims": [round(x, 1) for x in latex.dimensions]}, [r["label"] for r in rows], hand=info, printed=info["printed"])
+    if open_folder:
+        _show_in_folder(os.path.join(folder, name))
+    return {"files": [name] + files, "folder": folder, "plates": len(plates), "open_parts": [q for q in info["open_parts"] if q.startswith("Shim")], "info": info}
+
+
+def job_send_shims(settings):
+    """Send shims to printers: the shims saved last, sent the way a shell is."""
+    parts = _print_parts(STATE["folder"], SHIM_PARTS)
+    if not parts:
+        raise RuntimeError("Save the shims first, then send them.")
+    return _send_plates(parts, settings, "shims", "Set the plate to the printer's under Settings and save the shims again.")
+
+
+def _plates_3mf(main, folder, name, vol):
+    """Parts as they print, set out on as many plates as they take, in one file: (its name, the plates)."""
+    W, D, H = vol
+    got, named = {m[0]: m for m in main}, []
+    for pl in ms.plan_plates([(m[0], m[1]) for m in main], W, D, H):
+        named.append([(it["name"], got[it["name"]][1] @ ms._turn_z(it["turn"]).T + np.array(it["off"]), got[it["name"]][2]) for it in pl])
+    if len(named) > 1:
+        ms.write_bambu_project(os.path.join(folder, name), named, W, D)
+    else:
+        ms.write_3mf(os.path.join(folder, name), named[0], W, arrange=False, keep=True)
+    return name, named
 
 
 def job_send_flange(settings):
@@ -1700,7 +1837,7 @@ def job_send_box(settings):
 def _send_plates(parts, settings, kind, too_big_fix):
     """parts (name, label, points, triangles) laid out for the printer model
     in Settings, sliced in Bambu Studio and spread over GnomeWork's printers
-    of that model. kind ("shell", "parts", "mold box" or "flange") names them in files and titles."""
+    of that model. kind ("shell", "parts", "mold box", "flange" or "shims") names them in files and titles."""
     folder = STATE["folder"]
     check_settings(settings)
     t0 = time.time()
@@ -1747,7 +1884,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
         src = os.path.join(send_dir, f"{name} {kind} {what}.3mf")
         dst = os.path.join(send_dir, f"{name} {kind} {what}.gcode.3mf")
         ms.write_3mf(src, named, W, arrange=False, keep=True)
-        whose = {"parts": "the parts'", "mold box": "the mold box's", "flange": "the flange's"}.get(kind, "the shell's")
+        whose = {"parts": "the parts'", "mold box": "the mold box's", "flange": "the flange's", "shims": "the shims'"}.get(kind, "the shell's")
         progress(f"Slicing {whose} {what} in Bambu Studio for the {model}")
         bambu.slice_plate(studio, src, dst, model, layer_mm=layer, filament=settings.get("print_filament") or "Bambu PLA Basic",
                           nozzle=nozzle, process_extra=extra, what=f"{whose} {what}", timeout=1800)
@@ -2820,7 +2957,7 @@ def _printed_now(latex, s, data):
 
 def _advice_key(latex, s, lim):
     return ["places 4", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
-        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share")]
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height")]
 
 
 def _measured(latex):
@@ -3200,7 +3337,7 @@ def _built(folder):
             had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
                          "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
                          "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}
-    for kind, f in (("shell", "shell.3mf"), ("box", BOX_FILES + ".3mf")):
+    for kind, f in (("shell", "shell.3mf"), ("box", BOX_FILES + ".3mf"), ("hand", f"{STATE['name']}{SHIM_FILES}s.3mf")):
         if had.get(kind):
             had[kind]["file"] = f
             if not os.path.isfile(os.path.join(folder, f)):
@@ -3234,7 +3371,7 @@ def job_sheet(v):
     built, dims = _built(STATE["folder"]), [round(q, 1) for q in latex.dimensions]
     ctx = {"name": STATE["name"], "skin": _skin(latex), "spouts": _spouts(latex), "webs": int(latex.get("webs", 0)), "webs_placed": int(v.get("webs") or 0),
            "seam_cards": v.get("seam_cards") or [], "pieces": len((args or {}).get("pieces") or []),
-           "mother_pieces": {k: n for k, n in (v.get("mother_pieces") or {}).items() if k in ("printed", "hand") and type(n) is int and 0 < n < 1000}}
+           "mother_pieces": {k: n for k, n in (v.get("mother_pieces") or {}).items() if k == "printed" and type(n) is int and 0 < n < 1000}}
     shell = built.get("shell")
     if shell and method in advisor.BRUSHED:
         had = (shell.get("inputs") or {}).get("seam_cards") or []
@@ -3252,6 +3389,8 @@ def job_sheet(v):
     two = (args or {}).get("two_piece")
     if two and method in advisor.BRUSHED and _skin(latex).get("material") == method:
         ctx["two"] = _two_seen(latex, two, s)
+    if method in advisor.BRUSHED:
+        ctx["hand"], ctx["hand_built"] = _hand_now(latex, v, args or {}, s, method, built.get("hand"))
     if method in BOXED:
         spec = v.get("box") if (v.get("box") or {}).get("method") == method else {"method": method}
         now, box, seen = _box_inputs(latex, spec, s), built.get("box"), STATE.get("box_seen")
@@ -3284,6 +3423,26 @@ def job_sheet(v):
     for k in list(SHEETS)[:-30]:
         del SHEETS[k]
     return {"id": sid}
+
+
+def _hand_now(latex, v, args, s, method, built):
+    """The hand-laid mother molds counted for this method: ({mother: its numbers}, the shims saved last). From
+    the Hand-laid mother mold panel or the preview, whichever was shown, while nothing they depend on changed."""
+    seen, out, had = STATE.get("hand_seen") or {}, {}, None
+    if _skin(latex).get("material") in (None, method) and args:
+        hand = {"pieces": args.get("pieces"), "seam_cards": v.get("seam_cards"), "two_piece": args.get("two_piece")}
+        for k, q in seen.items():
+            if sheet.same(q["inputs"], _hand_inputs(latex, dict(hand, mother=k), s)):
+                out[k] = q["info"]
+        if built and built.get("hand"):
+            k = built["hand"]["mother"]
+            had = dict(built, standing=sheet.standing(built, _hand_inputs(latex, dict(hand, mother=k), s)))
+            if had["standing"]["state"] == "current":
+                out[k] = built["hand"]
+    shot = v.get("hand")  # what the preview of this method showed last: the screen sends it only while it still holds
+    if isinstance(shot, dict) and shot.get("mother") in handlaid.MOTHERS and shot["mother"] not in out:
+        out[shot["mother"]] = shot
+    return out, had
 
 
 def sheet_page(sid):
@@ -3615,7 +3774,7 @@ def build_enqueue(args, snap):
         send = args.get("send") or False  # "test" or "shell": a send, not a build
         if send and any(j["name"] == name and j["state"] == "running" and j.get("send") == send for j in BUILDS["jobs"]):
             # A second click would slice and queue the same test slices again, maybe on another printer.
-            what = {"shell": "shell", "box": "mold box", "flange": "flange"}.get(send, "test slices")
+            what = {"shell": "shell", "box": "mold box", "flange": "flange", "shims": "shims"}.get(send, "test slices")
             raise RuntimeError(f"This scan's {what} {'is' if send in ('shell', 'box', 'flange') else 'are'} being sent now. Wait for that to finish; "
                                "it says which printers' queues they went in.")
         same = next((j for j in BUILDS["jobs"] if j["name"] == name and j["state"] == "queued" and (j.get("send") or False) == send
@@ -3772,6 +3931,8 @@ def worker_main(job_path):
             res = job_send_box(a["settings"])
         elif a.get("send") == "flange":
             res = job_send_flange(a["settings"])
+        elif a.get("send") == "shims":
+            res = job_send_shims(a["settings"])
         elif a.get("box"):
             res = job_box_build(a["box"], a["settings"])
         elif a.get("send"):
@@ -3797,7 +3958,7 @@ def worker_main(job_path):
 # worked out is kept until the model or something it depends on changes.
 PIECES = {"jobs": [], "next": 1, "lock": threading.Lock(), "scan": None}
 PIECES_KEPT = 12
-PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_")
+PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_") + handlaid.LIMITS
 
 
 def _pieces_key(shape, args, spouts, limits):
@@ -3922,6 +4083,8 @@ def _pieces_tools(J):
     return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
                 cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
                 with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
+                hand_round=lambda o, P=None: _hand_round(planned(o), J.get("two") if J["seam"] == "two_piece" else None, J.get("placed"), s, P),
+                hand_plan=lambda R: _hand_plan(R, J["mother"], J.get("pieces"), s),
                 catches=lambda plain, outer: _edge_catches(plain, outer, J.get("pieces") or [], s.get("draft_deg", 2.0)))
 
 
@@ -3957,7 +4120,7 @@ def _pieces_look(latex, a):
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
         print("@@look", flush=True)
     return {"ok": True}
 
@@ -4486,9 +4649,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, build_enqueue({"cuts": data["cuts"], "settings": settings, "pieces": data.get("pieces"),
                                                       "frame": data.get("frame"), "slices_only": bool(data.get("slices_only")),
                                                       "insert": data.get("insert"), "seam_cards": data.get("seam_cards"), "two_piece": data.get("two_piece") or None, "box": data.get("box") or None,
-                                                      "send": data.get("send") if data.get("send") in ("shell", "parts", "box", "flange") else "test" if data.get("send") else False}, snap))
+                                                      "send": data.get("send") if data.get("send") in ("shell", "parts", "box", "flange", "shims") else "test" if data.get("send") else False}, snap))
             if p == "/api/mold_box":
                 return self._send(200, self._busy(job_box_preview, data.get("box") or {}))
+            if p == "/api/hand_shell":
+                hand = data.get("hand") or {}
+                return self._send(200, self._busy(job_hand_save, hand, bool(data.get("open"))) if data.get("save") else self._busy(job_hand_preview, hand))
             if p == "/api/two_piece":
                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
             if p == "/api/pieces":

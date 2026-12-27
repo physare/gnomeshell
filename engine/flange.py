@@ -271,13 +271,17 @@ def _thin(P, tol):
 
 # ------------------------------------------------------------ how it comes off
 
-def _ways(key_h, thick):
-    """The ways a part may leave: first off the keys, then away. Straight back is tried first."""
+def _ways(key_h, thick, lean=(0.0, 0.0), down=False):
+    """The ways a part may leave: first off the keys, then away. Straight back is
+    tried first. lean: how far the keys lean sideways for each mm they stand up
+    (handlaid.py). down: it may leave downward too, off the bench as it is."""
     out = max(key_h + 1.0, thick + 0.5)
     k = 0.9 * draft()
     first = [(0, 0)] + [(k * x, k * y) for x, y in ((1, 0), (-1, 0), (0.7, 0.7), (-0.7, 0.7), (0, 1))]
     then = [(0, 0, -1), (1, 0, 0), (-1, 0, 0), (0.7, 0.7, 0), (-0.7, 0.7, 0), (0, 1, 0), (0.7, 0, -0.7), (-0.7, 0, -0.7), (0, 0.7, -0.7)]
-    return [((x * out, y * out, -out), d) for x, y in first for d in then]
+    if down:
+        then += [(0, -1, 0), (0.7, -0.7, 0), (-0.7, -0.7, 0), (0, -0.7, -0.7)]
+    return [(((x + lean[0]) * out, (y + lean[1]) * out, -out), d) for x, y in first for d in then]
 
 
 def _caught(tree, pts, thick, way, far, zs=None):
@@ -319,7 +323,7 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
     some = np.arange(0, len(pts), max(1, len(pts) // 400))
     best = None
-    for way in _ways(key_h, thick):
+    for way in _ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False)):
         side = np.array(way[0][:2])
         if side.any() and _bumps(M, part, others, side):
             continue
@@ -501,7 +505,6 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     pt, n = plane(spec)
     say("Following the original along the parting line")
     co, tris = ms._world_tris(latex)
-    cen, nrm, area = ms._tri_data(co, tris)
     s = co @ np.array(n) - pt.dot(n)
     if s.max() < 2 or s.min() > -2:
         raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
@@ -551,9 +554,9 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     P["keys"] = _keys_on(M, tree, L, thick, W, region & ~P["drop"], lines, M.y0)
     # what the seam doesn't free
     nn, d0 = np.array(n), pt.dot(n)
-    tol = math.sin(math.radians(float(settings.get("draft_deg", 2.0))))
-    base = (nrm[:, 2] < -0.98) & (cen[:, 2] < float(co[:, 2].min()) + 0.5)
-    P["overhang_pct"] = round(100 * ms._overhang_score(cen[~base], nrm[~base], area[~base], nn, d0, tol) / float(area.sum()), 1)
+    C = ms.Catching(np.asarray(co, float), np.asarray(tris), float(settings.get("draft_deg", 2.0)))
+    base, side = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < float(co[:, 2].min()) + 0.5), C.cen @ nn > d0
+    P["overhang_pct"] = round(100 * (C.over(side & ~base, nn) + C.over(~side & ~base, -nn)) / C.total, 1)
     P["gaps"] = None if webs is None else [dict(w, free=_freed(M, F, w)) for w in webs]
     _say_notes(P, narrow.any())
     return P

@@ -142,7 +142,9 @@ class Plain(unittest.TestCase):
     def test_made_by_hand(self):
         for key, mother in (("latex", "plaster"), ("latex", "fiberglass")):
             s = next(s for s in sheets(key)[2]["sheets"] if mother is None or s["mother"]["id"] == mother)
-            self.assertIn("made by hand", s["parts"]["by_hand"])
+            self.assertEqual(s["parts"]["title"], "Printed shims")
+            self.assertIn("Not counted yet", s["parts"]["none"])  # nothing shown, so nothing is guessed
+            self.assertTrue(any("Hand-laid mother mold" in q["text"] for q in s["steps"]))
 
     def test_choices_for_this_scan(self):
         cards = [{"point": [1, 2, 3], "out": [1, 0, 0], "top": 30}] * 2

@@ -3,6 +3,7 @@
 // the engine's "places" (measure.py). This only draws; it never changes cuts,
 // settings or results.
 import * as THREE from "three";
+import { catchingOf } from "./hidden.js";
 
 const V3 = THREE.Vector3;
 const v3 = (p) => new V3(p[0], p[1], p[2]);
@@ -77,7 +78,7 @@ function gather(pts, weight, near) {
   }
   return out.sort((a, b) => b[0] - a[0]).map((q) => q[1]);
 }
-function spotItems(pts, nor, weight, size, name) {
+function spotItems(pts, nor, weight, size, name, C) {
   const all = gather(pts, weight, size * 0.06);
   return all.slice(0, MOST_SPOTS).map((q, k) => {
     // look at the thick of it, and rather at a side that faces up than at one underneath
@@ -87,12 +88,15 @@ function spotItems(pts, nor, weight, size, name) {
     const d = by.reduce((a, o) => (nor[o].dot(nor[c]) > 0 ? a.addScaledVector(nor[o], weight(o)) : a), new V3()).normalize();
     if (d.z < -0.35) d.setZ(-0.35);
     if (d.lengthSq() < 0.2) d.set(0.5, -1, -0.35);
-    return { label: `${name} ${k + 1}`, note: at.z, tag: String(k + 1), tone: MARK.bad, at, pts: by.map((o) => pts[o]), dirs: [d], room: 1.8, objs: [] };
+    // another part in the way: from higher up, or else a little to the side
+    const round = (a, up) => { const az = Math.atan2(d.y, d.x) + a * Math.PI / 180, el = up * Math.PI / 180; return new V3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)); };
+    const ways = [d.clone().normalize(), ...[0, 50, -50].flatMap((a) => [25, 45, 65].map((up) => round(a, up)))], see = ways.find((w) => w.dot(nor[c]) > 0.1 && C.inView(at, nor[c], w));
+    return { label: `${name} ${k + 1}`, note: at.z, tag: String(k + 1), tone: MARK.bad, at, pts: by.map((o) => pts[o]), dirs: [see || d], room: 1.8, objs: [] };
   });
 }
-function thinItems(places, size) {
+function thinItems(places, size, tri) {
   const pts = places.thin.map(v3), nor = places.thin.map((p) => new V3(p[3], p[4], p[5])); if (!pts.length) return [];
-  const items = spotItems(pts, nor, () => 1, size, "Thin part"), dots = new THREE.InstancedMesh(new THREE.CircleGeometry(size * 0.009, 14),
+  const items = spotItems(pts, nor, () => 1, size, "Thin part", seenBy(places, tri)), dots = new THREE.InstancedMesh(new THREE.CircleGeometry(size * 0.009, 14),
     new THREE.MeshBasicMaterial({ color: MARK.bad, side: THREE.DoubleSide, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), pts.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new V3(1, 1, 1), z = new V3(0, 0, 1);
   pts.forEach((p, i) => dots.setMatrixAt(i, m.compose(p.clone().addScaledVector(nor[i], size * 0.002), q.setFromUnitVectors(z, nor[i]), one)));
@@ -100,13 +104,19 @@ function thinItems(places, size) {
   items[0].objs.push(dots);
   return items;
 }
-function hangItems(places, show, size, tri, pos) {
-  const parts = (places.overhang[show.n] || []).map((p) => ({ pull: v3(p.pull), hs: p.hs.map(([a, n]) => ({ n: v3(n), d: v3(n).dot(v3(a)) })) })), tol = Math.sin((places.draft_deg || 2) * Math.PI / 180);
-  const hit = [], c = new V3(), n = new V3();
+const seenBy = (places, tri) => catchingOf(tri, Math.sin((places.draft_deg || 2) * Math.PI / 180));
+// the triangles that still catch with the engine's pieces for n pieces, each pulled the way it comes off
+export function hanging(places, n, tri) {
+  const C = seenBy(places, tri), c = new V3(), hit = [];
+  const parts = (places.overhang[n] || []).map((p) => ({ caught: C.mask(v3(p.pull).normalize()), hs: p.hs.map(([a, m]) => ({ n: v3(m), d: v3(m).dot(v3(a)) })) }));
   for (let i = 0; i < tri.n; i++) {
-    c.fromArray(tri.cen, i * 3); n.fromArray(tri.nor, i * 3);
-    if (parts.some((p) => p.hs.every((h) => h.n.dot(c) >= h.d) && n.dot(p.pull) < -tol)) hit.push(i);
+    c.fromArray(tri.cen, i * 3);
+    if (parts.some((p) => p.caught[i] && p.hs.every((h) => h.n.dot(c) >= h.d))) hit.push(i);
   }
+  return hit;
+}
+function hangItems(places, show, size, tri, pos) {
+  const hit = hanging(places, show.n, tri);
   if (!hit.length) return [];
   const xyz = new Float32Array(hit.length * 9); hit.forEach((i, k) => xyz.set(pos.subarray(i * 9, i * 9 + 9), k * 9));
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
@@ -114,7 +124,7 @@ function hangItems(places, show, size, tri, pos) {
   red.renderOrder = 3;
   // the places from the biggest triangles, few enough to sort through quickly
   const big = hit.length > 3000 ? [...hit].sort((a, b) => tri.area[b] - tri.area[a]).slice(0, 3000) : hit;
-  const items = spotItems(big.map((i) => new V3().fromArray(tri.cen, i * 3)), big.map((i) => new V3().fromArray(tri.nor, i * 3)), (k) => tri.area[big[k]], size, "Overhang");
+  const items = spotItems(big.map((i) => new V3().fromArray(tri.cen, i * 3)), big.map((i) => new V3().fromArray(tri.nor, i * 3)), (k) => tri.area[big[k]], size, "Overhang", seenBy(places, tri));
   items[0].objs.push(red);
   return items;
 }
@@ -123,7 +133,7 @@ function hangItems(places, show, size, tri, pos) {
 export function markItems(places, show, size, tri, pos) {
   if (!places || !show) return [];
   if (show.what === "gaps") return gapItems(places, size);
-  if (show.what === "thin") return thinItems(places, size);
+  if (show.what === "thin") return thinItems(places, size, tri);
   if (show.what === "overhang") return hangItems(places, show, size, tri, pos);
   return seamItems(places, show, size);
 }
