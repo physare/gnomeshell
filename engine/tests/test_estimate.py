@@ -8,6 +8,7 @@ try:
 except ImportError:
     bpy = None
 import copy
+import datetime
 import json
 import os
 import sys
@@ -88,6 +89,25 @@ class Prices(unittest.TestCase):
         got = E.load_prices(path=self.file({"currency": "USD", "prices": rows}))
         self.assertEqual([r["price"] for r in got["latex"]], [60])  # a price of 0 is a blank, not a gift
         self.assertNotIn("filament", got)
+
+    def test_the_built_in_list(self):
+        if not os.path.exists(E.PRICE_FILE):
+            self.skipTest("no built-in price list yet")
+        with open(E.PRICE_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        self.assertEqual(d["currency"], "USD")
+        self.assertLessEqual(set(d["prices"]), set(E.names(DATA)))
+        for key, rows in d["prices"].items():
+            for r in rows:
+                with self.subTest(key=key, product=r.get("product"), size=r.get("size")):
+                    for field in ("product", "size", "seller"):
+                        self.assertTrue(r[field].strip())
+                    self.assertTrue(r["url"].startswith("https://"))
+                    datetime.date.fromisoformat(r["read"])
+                    self.assertGreater(r["price"], 0)
+                    self.assertTrue((r.get("net_kg") or 0) > 0 or (r.get("net_l") or 0) > 0)
+        # nothing is dropped on the way in
+        self.assertEqual({k: len(v) for k, v in E.load_prices().items()}, {k: len(v) for k, v in d["prices"].items() if v})
 
     def test_own_price_wins(self):
         f = self.file({"currency": "USD", "prices": {"latex": [can(3.6, 60)], "filament": [can(1, 20)]}})

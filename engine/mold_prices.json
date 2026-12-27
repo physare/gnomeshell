@@ -1,0 +1,59 @@
+{
+ "currency": "USD",
+ "prices": {
+  "latex": [
+   {"product": "HX-974 White Brushable Mold Making Latex", "size": "Quart, 2 lb", "net_kg": 0.907, "price": 25.53, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27"},
+   {"product": "HX-974 White Brushable Mold Making Latex", "size": "Gallon, 8 lb", "net_kg": 3.629, "price": 62.75, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27"},
+   {"product": "HX-974 White Brushable Mold Making Latex", "size": "5 gal pail, 40 lb", "net_kg": 18.144, "price": 182.09, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/hx-974-white", "read": "2026-12-27"}
+  ],
+  "urethane_brush": [
+   {"product": "Brush-On 50", "size": "Trial, 1.8 lb", "net_kg": 0.816, "price": 24.22, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27"},
+   {"product": "Brush-On 50", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 147.73, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27"},
+   {"product": "Brush-On 50", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 583.78, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/brush-series", "read": "2026-12-27"}
+  ],
+  "silicone_brush": [
+   {"product": "Rebound 25", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 38.36, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27"},
+   {"product": "Rebound 25", "size": "1 gal unit, 18 lb", "net_kg": 8.165, "price": 247.58, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27"},
+   {"product": "Rebound 25", "size": "5 gal unit, 90 lb", "net_kg": 40.823, "price": 1027.03, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/rebound-series", "read": "2026-12-27"}
+  ],
+  "urethane_pour": [
+   {"product": "VytaFlex 40", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 23.83, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27"},
+   {"product": "VytaFlex 40", "size": "1 gal unit, 16 lb", "net_kg": 7.257, "price": 130.37, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27"},
+   {"product": "VytaFlex 40", "size": "5 gal unit, 80 lb", "net_kg": 36.287, "price": 514.01, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/vytaflex-series", "read": "2026-12-27"}
+  ],
+  "silicone_pour": [
+   {"product": "Mold Star 30", "size": "Trial, 2 lb", "net_kg": 0.907, "price": 37.31, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27"},
+   {"product": "Mold Star 30", "size": "1 gal unit, 17.6 lb", "net_kg": 7.983, "price": 230.56, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27"},
+   {"product": "Mold Star 30", "size": "5 gal unit, 88 lb", "net_kg": 39.916, "price": 957.14, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/mold-star", "read": "2026-12-27"}
+  ],
+  "plaster_piece": [
+   {"product": "USG No. 1 Pottery Plaster", "size": "50 lb bag", "net_kg": 22.68, "price": 52.0, "seller": "Clay King", "url": "https://www.clay-king.com/product/pottery-plaster-no-1-50-lb-bag/", "read": "2026-12-27"}
+  ],
+  "bandage": [
+   {"product": "Gypsona plaster bandage, 4 inch", "size": "Case of 12 rolls, 6.25 lb", "net_kg": 2.835, "price": 47.64, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/gypsona-plaster-bandages", "read": "2026-12-27"},
+   {"product": "Gypsona plaster bandage, 8 inch", "size": "Case of 12 rolls, 11.75 lb", "net_kg": 5.33, "price": 81.46, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/gypsona-plaster-bandages", "read": "2026-12-27"}
+  ],
+  "plaster": [
+   {"product": "USG Hydrocal FGR 95", "size": "5 lb", "net_kg": 2.268, "price": 20.0, "seller": "The Compleat Sculptor", "url": "https://shop.sculpt.com/products/hydrocal-fgr-95", "read": "2026-12-27"},
+   {"product": "USG Hydrocal FGR 95", "size": "25 lb", "net_kg": 11.34, "price": 39.0, "seller": "The Compleat Sculptor", "url": "https://shop.sculpt.com/products/hydrocal-fgr-95", "read": "2026-12-27"},
+   {"product": "USG Hydrocal FGR 95", "size": "50 lb bag", "net_kg": 22.68, "price": 46.0, "seller": "Sheffield Pottery", "url": "https://sheffield-pottery.com/products/u-s-gypsum-hydrocal-fgr-95-50-lbs-rmhydfgr50", "read": "2026-12-27"}
+  ],
+  "paste": [
+   {"product": "Plasti-Paste II", "size": "Trial, 3.3 lb", "net_kg": 1.497, "price": 56.88, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/plasti-paste-ii", "read": "2026-12-27"},
+   {"product": "Plasti-Paste II", "size": "1 gal unit, 13 lb", "net_kg": 5.897, "price": 156.35, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/plasti-paste-ii", "read": "2026-12-27"},
+   {"product": "Plasti-Paste II", "size": "5 gal unit, 60.1 lb", "net_kg": 27.261, "price": 567.72, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/plasti-paste-ii", "read": "2026-12-27"}
+  ],
+  "filament": [
+   {"product": "Bambu PLA Basic", "size": "1 kg spool", "net_kg": 1.0, "price": 17.99, "seller": "Bambu Lab US Store", "url": "https://us.store.bambulab.com/products/pla-basic-filament", "read": "2026-12-27"}
+  ],
+  "release_agent": [
+   {"product": "AquaCon concrete release", "size": "1 gal, 8.3 lb", "net_kg": 3.765, "price": 22.72, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/aquacon", "read": "2026-12-27"},
+   {"product": "AquaCon concrete release", "size": "5 gal, 41.6 lb", "net_kg": 18.869, "price": 81.17, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/aquacon", "read": "2026-12-27"}
+  ],
+  "sealer": [
+   {"product": "SuperSeal", "size": "Pint, 0.8 lb", "net_kg": 0.363, "price": 20.46, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"},
+   {"product": "SuperSeal", "size": "Gallon, 7 lb", "net_kg": 3.175, "price": 45.33, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"},
+   {"product": "SuperSeal", "size": "5 gal, 30 lb", "net_kg": 13.608, "price": 185.73, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"}
+  ]
+ }
+}
