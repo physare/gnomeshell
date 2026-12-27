@@ -35,6 +35,9 @@ def load(name, planned=True):
     o = {**shapes.ALL, **shapes.POSED}[name]()
     path = os.path.join(server.OUT_ROOT, "in.stl")
     ms._write_stl(path, *ms._world_tris(o))
+    kept = os.path.join(server.OUT_ROOT, name, server.SKIN_FILE)  # what a test before this one said the same shape is
+    if os.path.isfile(kept):
+        os.remove(kept)
     with open(path, "rb") as f:
         server.job_load(f.read(), name + ".stl")
     # said either way: the same file loaded again keeps what it was before

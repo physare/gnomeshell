@@ -56,7 +56,7 @@ class Plain(unittest.TestCase):
             self.assertAlmostEqual(got["kg"], x["amount"]["kg"], places=3, msg=key)
             if key != "plaster_piece":
                 self.assertAlmostEqual(got["l"], x["amount"]["l"], places=3, msg=key)
-            self.assertAlmostEqual(dict(numbers(item(d["sheets"][0], "Concrete")))["kg"], a["cast_kg"], places=3)
+            self.assertAlmostEqual(dict(numbers(item(d["sheets"][0], "Concrete")))["kg"], a["cast_kg"], delta=0.0051)  # the advisor rounds to 0.01
         _, x, d = sheets("plaster_piece")
         dry, water = [v for _, v in numbers(d["sheets"][0]["materials"][0])]
         self.assertAlmostEqual(water / dry, 0.7, places=3)

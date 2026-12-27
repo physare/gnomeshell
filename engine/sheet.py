@@ -134,10 +134,10 @@ class _Sheet:
         m = self.m
         if not m["closed"]:
             return None, None
-        if not self.insert_on():
-            return m["volume_mm3"], self.a.get("cast_full_kg", self.a["cast_kg"])
-        v = max(0.0, m["volume_mm3"] - self.c["insert"].get("displaced_mm3", 0.0))
-        return v, advisor.cast_kg(v, self.inp["casting"], self.data)
+        v = m["volume_mm3"] if m.get("fill_mm3") is None else m["fill_mm3"]  # with what stands in the spouts
+        if self.insert_on():
+            v = max(0.0, v - self.c["insert"].get("displaced_mm3", 0.0))
+        return v, advisor.cast_kg(v, self.inp["casting"], self.data, wet=True)
 
     def make(self, mother=None):
         self.mother = mother
@@ -257,7 +257,7 @@ class _Sheet:
             h.append(f"{_n(b['straps'], 'strap')}, {b['strap_mm']:g} mm round, or {b['rods']} threaded rods, 1/4 in or M6, longer than {b['rod_mm']:g} mm")
             add("Box hardware", None, h)
         vol, kg = self.cast()
-        vol, src = None if vol is None else vol / 1e6, self.casting["density_g_cc"].get("source")
+        vol, src = None if vol is None else vol / 1e6, (self.casting.get("wet_density_g_cc") or self.casting["density_g_cc"]).get("source")
         note = "Each cast, around the insert. No waste added." if self.insert_on() else "Each cast. No waste added."
         if vol is None:
             add(self.casting["name"], self.casting["density_g_cc"].get("note"), "Unknown, the mesh has holes")

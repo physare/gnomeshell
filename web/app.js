@@ -12,7 +12,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.31.3"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.32.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that's still running in the background, so some buttons won't work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -1883,36 +1883,71 @@ async function saveLayout() {
 $("#layoutSave").onclick = saveLayout;
 $("#layoutName").addEventListener("keydown", (e) => { if (e.key === "Enter") saveLayout(); });
 
-// how much concrete the mold takes, in the units picked next to it. The engine
-// gives the volume and the weight; this only shows them.
-const VOL = { // mm³ in one of each, and how to show it
-  l: { per: 1e6, name: "L", small: [1e3, "mL"] },
+// what the finished cast weighs, in the material picked for it. The engine gives
+// the volume without rubber, spouts and vents, and the weight in every material;
+// a silicone insert is taken off here, as it changes while it is dragged.
+const VOL = { // mm³ in one of each
+  l: { per: 1e6, name: "L" },
   cm3: { per: 1e3, name: "cm³" },
-  usgal: { per: 3785411.784, name: "gal", small: [946352.946, "qt"], us: true },
-  qt: { per: 946352.946, name: "qt", small: [236588.2365, "cups"], us: true },
+  usgal: { per: 3785411.784, name: "gal", us: true },
+  qt: { per: 946352.946, name: "qt", us: true },
   in3: { per: 16387.064, name: "in³", us: true },
   ft3: { per: 28316846.592, name: "ft³", us: true },
 };
 function volText(mm3, unit) {
   const u = VOL[unit];
-  let v = mm3 / u.per, name = u.name;
-  if (u.small && v < 1) { v = mm3 / u.small[0]; name = u.small[1]; }
-  return `${v.toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 0 : v >= 10 ? 1 : 2 })} ${name}`;
+  const v = mm3 / u.per;
+  return `${v.toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 0 : v >= 10 ? 1 : v >= 0.1 ? 2 : 4 })} ${u.name}`;
 }
-function showFill() {
-  const all = S.scan?.volume_mm3, v = all && Math.max(0, all - insTakes()); // no concrete where the insert is
-  $("#fillRow").hidden = !all;
-  if (!all) return;
-  let unit = "l";
-  try { unit = localStorage.getItem("gs.volUnit") || "l"; } catch (e) { /* default */ }
-  if (!VOL[unit]) unit = "l";
+var CAST = null, castSeq = 0; // var: showScan may run before this line
+const CAST_SHORT = { concrete: "Concrete", plaster: "Plaster", resin: "Resin", wax: "Wax" };
+function volUnit() {
+  let u = null;
+  try { u = localStorage.getItem("gs.volUnit"); } catch (e) { /* default */ }
+  return VOL[u] ? u : advUS() ? "usgal" : "l";
+}
+function showCast() {
+  $("#castCard").hidden = !S.scan || !CAST;
+  if (!S.scan || !CAST) return;
+  const m = CAST.materials.find((x) => x.id === CAST.casting), all = CAST.cast_mm3, took = Math.min(all || 0, insTakes()), v = all && all - took, unit = volUnit();
+  $("#castMats").innerHTML = Object.entries(CAST_SHORT).map(([id, n]) => `<button type="button" data-cast="${id}" aria-pressed="${id === CAST.casting}">${n}</button>`).join("");
+  const kg = m.kg != null && all ? m.kg * v / all : null, us = advUS() || !!VOL[unit].us;
+  $("#castKg").innerHTML = kg == null ? "<small>Not available</small>" : `${advKg(kg, us)} <small>(${advKg(kg, !us)})</small>`;
+  $("#castVolRow").hidden = !all;
+  if (all) $("#castVol").textContent = volText(v, unit);
   $("#volUnit").value = unit;
-  $("#fillVol").textContent = volText(v, unit);
-  $("#fillKg").textContent = `, about ${advKg(S.scan.concrete_kg * v / all, !!VOL[unit].us)}${v < all ? ", around the insert" : ""}`;
+  $("#castSkinRow").hidden = !CAST.finished;
+  $("#castSkin_mm").value = CAST.rubber_mm;
+  const note = !all ? "The mesh has holes, so its volume is unknown. Press Repair mesh on the Scan tab." : m.hollow ? "A slip cast is hollow, so its weight depends on how long the slip stands in the mold." : took ? "The silicone insert is taken off." : "";
+  $("#castNote").textContent = note; $("#castNote").hidden = !note;
 }
+function castShown() { // one choice of material, here and with the advice
+  if (CAST && $("#advCasting").options.length) $("#advCasting").value = CAST.casting;
+  showCast();
+}
+async function castAsk(change) { // a choice made here
+  const scan = S.scan, seq = ++castSeq; if (!scan) return;
+  try {
+    const r = await api("/api/cast", change);
+    if (seq !== castSeq || S.scan !== scan) return;
+    CAST = r; showCast();
+  } catch (e) {
+    if (seq !== castSeq || S.scan !== scan) return;
+    if (/Still working/.test(e.message)) setTimeout(() => { if (seq === castSeq) castAsk(change); }, 400);
+    else { toast(e.message); showCast(); }
+  }
+}
+$("#castMats").addEventListener("click", async (e) => {
+  const id = e.target.closest("[data-cast]")?.dataset.cast; if (!id || id === CAST.casting) return;
+  CAST.casting = id; showCast(); $(`#castMats [data-cast="${id}"]`).focus();
+  castShown();
+  await castAsk({ casting: id });
+  if (ADV.r) advAsk(); // the advice depends on it
+});
+$("#castSkin_mm").addEventListener("change", async (e) => { await castAsk({ rubber_mm: e.target.value === "" ? null : +e.target.value }); if (ADV.r) advAsk(); });
 $("#volUnit").addEventListener("change", () => {
   try { localStorage.setItem("gs.volUnit", $("#volUnit").value); } catch (e) { /* not kept */ }
-  showFill();
+  showCast();
 });
 
 // the "still has the floor" tip can be dismissed for a scan that doesn't need cleaning up; remembered per scan
@@ -1941,7 +1976,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   advReset(); // so was the mold advice
   boxReset(keepCuts); twoReset(keepCuts);
   resScan();
-  showFill();
+  CAST = info.cast; castSeq++; castShown();
   $("#fileName").textContent = info.file || info.name;
   renderOutliner(); // it shows the name too
   $("#fileMeta").innerHTML = `${sizeHTML(info.dims)} · ${info.triangles.toLocaleString()} triangles · ${info.watertight ? "watertight" : info.open_edges + " open edges"}`;
@@ -1973,7 +2008,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   if (!keepCuts) {
     S.cuts = []; S.pulls = {}; S.joins = []; S.nextId = 1; S.active = null;
     S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
-    S.insert = insDefaults(); insFill(); showFill(); S.sliceAt = null; S.sliceTurn = 0;
+    S.insert = insDefaults(); insFill(); showCast(); S.sliceAt = null; S.sliceTurn = 0;
     if (info.suggested) { const { c, point } = cutFromSuggestion(info.suggested); S.cuts.push(c); placeFromPoint(c, point); c.auto = true; S.active = c.id; S.selCuts.add(c.id); }
     resetHistory();
   }
@@ -3390,7 +3425,7 @@ function skinSet(v) {
     let r;
     try { r = await api("/api/prep", { op: "skin", value: want }); } catch (e) { skinFill(); throw e; }
     const planes = new Map(S.cuts.map((c, i) => [c.id, S.T?.info[i]?.valid ? S.T.info[i].d : null]));
-    S.scan.skin = r.skin;
+    S.scan.skin = r.skin; CAST = r.cast; castSeq++; showCast();
     await skinLoad();
     pullCache = {};
     if (S.cuts.length) refit(planes);
@@ -3511,7 +3546,7 @@ function advCard(x) {
 }
 function advMeasured(r) {
   const m = r.measures, b = m.back, last = m.cuts.at(-1), one = m.cuts[0], pc = (v) => `${+v.toFixed(1)}%`;
-  const rows = [["Size", sizeHTML(m.dims)], ["Volume", m.closed ? advL(m.volume_mm3 / 1e6) : "unknown, the mesh has holes"],
+  const rows = [["Size", sizeHTML(m.dims)], ["Volume, as loaded", m.closed ? advL(m.volume_mm3 / 1e6) : "unknown, the mesh has holes"],
     ["Surface", `${(m.area_mm2 / 100).toFixed(0)} cm²`], [r.insert_mm3 ? "Cast weight, around the insert" : "Cast weight", r.cast_kg == null ? "unknown" : advKg(r.cast_kg)],
     ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
   if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
@@ -3541,7 +3576,8 @@ function advShow(r) {
   const top = ADV.r?.methods[0].id, picked = ADV.sel;
   ADV.r = r; ADV.sel = null; ADV.again = null;
   if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); }
-  $("#advCasting").value = r.inputs.casting; $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
+  $("#advCasting").value = r.inputs.casting; if (CAST) { CAST.casting = r.inputs.casting; showCast(); }
+  $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
   advRender(); if (picked) refresh({ keepHandle: true });
 }
 // ---- the findings on the model: press a reason to see where it is
@@ -3759,7 +3795,7 @@ async function advOptions() {
   if (ADV.opt) return;
   ADV.opt = await api("/api/advisor");
   const fill = (id, list, v) => { $(id).innerHTML = list.map((o) => `<option value="${o.id}">${maskEsc(o.name)}</option>`).join(""); $(id).value = v; };
-  fill("#advCasting", ADV.opt.castings, ADV.opt.defaults.casting); fill("#advOriginal", ADV.opt.originals, ADV.opt.defaults.original);
+  fill("#advCasting", ADV.opt.castings, CAST?.casting || ADV.opt.defaults.casting); fill("#advOriginal", ADV.opt.originals, ADV.opt.defaults.original);
   $("#advCasts").value = ADV.opt.defaults.casts;
   advLimits();
 }
@@ -3787,6 +3823,7 @@ $("#advGo").onclick = advAsk;
 ["#advCasting", "#advOriginal", "#advCasts"].forEach((id) => $(id).addEventListener("change", () => {
   const n = $("#advCasts"), v = +n.value;
   if (!(v >= 1 && v <= 10000 && Number.isInteger(v))) { toast("Casts planned must be a whole number from 1 to 10000."); n.value = ADV.r?.inputs.casts ?? 10; return; }
+  if (id === "#advCasting" && CAST) { CAST.casting = $(id).value; showCast(); if (!ADV.r) castAsk({ casting: CAST.casting }); }
   if (ADV.r) advAsk();
 }));
 $("#advOut").addEventListener("toggle", (e) => { const k = e.target.dataset?.adv; if (k) ADV.open[e.target.open ? "add" : "delete"](k); }, true);
@@ -3873,7 +3910,7 @@ $("#advLimitReset").onclick = async () => {
   if (ADV.r) await advAsk();
   boxOpen(); twoOpen();
 };
-$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); resProps(); boxRender(); twoRender(); }, 0)));
+$$("[data-units]").forEach((b) => b.addEventListener("click", () => setTimeout(() => { if (ADV.opt) advLimits(); if (ADV.r) advRender(); showCast(); resProps(); boxRender(); twoRender(); }, 0)));
 
 // ------------------------------------------------------------ mold box
 // A printed box to pour rubber in, round the original itself. The choices are
@@ -6533,7 +6570,7 @@ function drawInsert(T) {
     <dt>Silicone to mix</dt><dd>about ${litres.toFixed(2)} L</dd>
     <dt>To lock</dt><dd>turn ${Math.round(L.theta * 180 / Math.PI)}° clockwise</dd>
     ${lockNote}`;
-  S.insertCheck = { thin: thin.d, turn: turn.d, litres }; showFill();
+  S.insertCheck = { thin: thin.d, turn: turn.d, litres }; showCast();
   if (insViewOn()) insSolids(s, L, T);
   // handles to pull: white on the side for width (and depth), at the far end
   // for height; gold at the opening to slide it
