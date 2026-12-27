@@ -1,6 +1,6 @@
 """Tests for seam cards, upright and leaning.
 
-    python engine/tests/test_cards.py [Upright|Limbs|Placed|Engine ...]
+    python engine/tests/test_cards.py [Upright|Limbs|Placed|Spots|Engine ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -150,6 +150,62 @@ class Placed(Case):
         seam.solid(o, dict(c, point=[70, 0, 140], out=[0, 0, 1]))  # on top there is
 
 
+def turned(deg, at=(0, 0, 0)):
+    a = math.radians(deg)
+    return [(list(at), [-math.sin(a), math.cos(a), 0.0])]
+
+
+class Spots(Case):
+    """The other places Suggest a spot can pick from."""
+
+    def test_every_place_opens_the_skin_as_far_as_the_first(self):
+        for name in ("mushroom", "raised_arm", "striding", "two_feet"):
+            o = make(name)
+            s, z0, t = seam.suggest(o), float(ms._world_tris(o)[0][:, 2].min()), tree(o)
+            got = seam.spots(o, turned(20, (2, 3, 0)))["spots"]
+            self.assertTrue(got, name)
+            self.assertIn([round(x, 6) for x in s["out"]], [[round(x, 6) for x in q["card"]["out"]] for q in got])  # the first is one of them
+            for q in got:
+                self.assertEqual(q["card"]["top"], s["top"])
+                line = np.array(q["line"])
+                self.assertLess(line[0, 2], z0 + 4)
+                self.assertGreater(line[:, 2].max(), s["top"] - 0.03 * o.dimensions.z)
+                self.assertLess(max(t.find_nearest(Vector(p))[3] for p in line), 0.6)
+
+    def test_there_is_one_along_the_cut(self):
+        o = make("mushroom")
+        p, n = turned(35, (3, -4, 0))[0]
+        on = [q for q in seam.spots(o, [(p, n)])["spots"] if abs((np.array(q["card"]["point"]) - p) @ n) < 0.1 and abs(np.array(q["card"]["out"]) @ n) < 1e-6]
+        self.assertEqual(len(on), 2)  # one on each side
+        for q in on:
+            self.assertLess(np.abs((np.array(q["look"]["face"]) - p) @ n).max(), 0.2)
+        self.assertEqual(len(seam.spots(o, [((0, 0, 50), (0, 0, 1))])["spots"]), 16)  # a level cut brings none
+
+    def test_a_limbs_places_take_a_real_card(self):
+        o = make("raised_arm")
+        q = next(x for x in seam.spots(o, turned(0))["spots"] if any(k["card"] and k["card"]["along"][0] > 0.5 for k in x["openings"]))
+        arm = next(k for k in q["openings"] if k["card"]["along"][0] > 0.5)
+        self.assertGreater(len(arm["spots"]), 4)
+        flat = [s for s in arm["spots"] if abs(np.cross(s["card"]["along"], s["card"]["out"])[1]) > 0.9999 and abs(s["card"]["point"][1]) < 0.05]
+        self.assertTrue(flat)  # one in the cut's own plane
+        card, info = seam.solid(o, flat[0]["card"])
+        self.check(o, card, info, info["line"])
+        self.assertAlmostEqual(info["back"] + info["ahead"], arm["card"]["back"] + arm["card"]["ahead"], delta=1.0)
+
+    def test_the_quick_look_is_close_to_the_made_card(self):
+        for name in ("mushroom", "raised_arm"):
+            o = make(name)
+            s = seam.suggest(o)
+            co, tris = ms._world_tris(o)
+            for c in [{"point": s["point"], "out": s["out"], "top": s["top"]}] + [q["card"] for q in s["openings"]]:
+                look = seam.outlook(co, tris, c)
+                card, info = seam.solid(o, c)
+                info = info if info.get("normal") else dict(info, **seam.faces(o, card, info))
+                area = lambda q: len(q["face"]) * q["cell_mm2"]  # noqa: E731
+                self.assertAlmostEqual(area(look) / area(info), 1.0, delta=0.12, msg=name)
+                np.testing.assert_allclose(look["normal"], info["normal"], atol=1e-6)
+
+
 class Engine(unittest.TestCase):
     def test_a_shell_built_with_a_leaning_card(self):
         os.environ["HOME"] = tempfile.mkdtemp()
@@ -186,6 +242,6 @@ class Engine(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Upright", "Limbs", "Placed", "Engine")], exit=False, verbosity=1).result.wasSuccessful()
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Upright", "Limbs", "Placed", "Spots", "Engine")], exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)

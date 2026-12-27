@@ -301,10 +301,19 @@ def _edges(card, P, o, n, t, a0, a1, s0, s1, z0):
     way out of the card, mm of edge], ...]}."""
     co, tris = ms._world_tris(card)
     tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(x) for x in tris])
-    step = max(2.0, min(a1 - a0, s1 - s0) / 14, math.sqrt((a1 - a0) * (s1 - s0) / 900))
-    A, S_ = np.arange(a0 + step / 2, a1, step), np.arange(s0 + step / 2, s1, step)
+    step, A, S_ = _grid(a0, a1, s0, s1)
     here = lambda a, s: (lambda q: q.z > z0 and tree.find_nearest(q)[3] is not None and tree.find_nearest(q)[3] < 1.2)(P + o * a + t * s)  # noqa: E731
     g = np.array([[here(a, s) for a in A] for s in S_]).reshape(len(S_), len(A))
+    return _look(g, step, A, S_, P, o, t, a1, s0, s1)
+
+
+def _grid(a0, a1, s0, s1):
+    step = max(2.0, min(a1 - a0, s1 - s0) / 14, math.sqrt((a1 - a0) * (s1 - s0) / 900))
+    return step, np.arange(a0 + step / 2, a1, step), np.arange(s0 + step / 2, s1, step)
+
+
+def _look(g, step, A, S_, P, o, t, a1, s0, s1):
+    """_edges from the grid cells the card is in."""
     pts = lambda a, s: [round(float(x), 1) for x in P + o * float(a) + t * float(s)]  # noqa: E731
     face = [pts(A[j], S_[i]) for i, j in zip(*np.nonzero(g))]
     rim = []
@@ -322,6 +331,49 @@ def faces(latex_obj, card, info):
     a = (co - np.array(P)) @ np.array(out)
     z0 = float(ms._world_tris(latex_obj)[0][:, 2].min())
     return dict(_edges(card, P, out, n, EZ, float(a.min()), float(a.max()), info["bottom"] - P.z, info["top"] - P.z, z0), normal=[float(x) for x in n])
+
+
+def outlook(co, tris, c, width=50.0, thick=0.56, gap=0.0):
+    """What _edges gives for a card that isn't made yet, from where its plane
+    cuts the model: quick enough to compare many places. None where it doesn't
+    meet the model."""
+    P, z0 = Vector(c["point"]), float(co[:, 2].min())
+    if c.get("along"):
+        o, n, t = lean_frame(c["out"], c["along"])
+        got = follow(co, tris, P, t, o, float(c["back"]), float(c["ahead"]))
+        if got is None:
+            return None
+        a = (got[0] - np.array(P)) @ np.array(o)
+        a0, reach, s0, s1 = float(a.min()), float(a.max()), -got[1], got[2]
+    else:
+        (o, n), t = _frame(c["out"]), EZ
+        a, b = (co - np.array(P)) @ np.array(o), (co - np.array(P)) @ np.array(n)
+        near = (np.abs(b) < max(2.0, thick)) & (co[:, 2] <= c["top"] + 0.01)
+        if not near.any():
+            return None
+        reach = float(a[near].max())
+        a0, s0, s1 = min(float(np.median(a)), reach - 1.0), (c.get("bottom") or z0) - P.z, c["top"] - P.z
+    a1 = reach + gap + width
+    step, A, S_ = _grid(a0, a1, s0, s1)
+    aa, ss = np.meshgrid(A, S_)
+    q = np.stack([aa.ravel(), ss.ravel()], 1)
+    inside = np.zeros(len(q), bool)
+    for w in outlines(co, tris, P, n):
+        inside ^= sp._pip(q, np.stack([(w - np.array(P)) @ np.array(o), (w - np.array(P)) @ np.array(t)], 1))
+    free = (~inside & (P.z + q[:, 0] * o.z + q[:, 1] * t.z > z0)).reshape(aa.shape)
+    g = np.zeros_like(free)
+    g[:, -1] = free[:, -1]
+    while True:  # what hangs together with the outer edge: bits in hollows of the model go
+        m = g.copy()
+        m[1:] |= g[:-1]
+        m[:-1] |= g[1:]
+        m[:, 1:] |= g[:, :-1]
+        m[:, :-1] |= g[:, 1:]
+        m &= free
+        if (m == g).all():
+            break
+        g = m
+    return dict(_look(g, step, A, S_, P, o, t, a1, s0, s1), normal=[float(x) for x in n], thick=float(thick))
 
 
 def solid(latex_obj, c, **kw):
@@ -435,13 +487,10 @@ def _up_the_side(co, tris, at, d, top):
     return None if best is None else best[1]
 
 
-def suggest(latex_obj, stretch=1.5):
-    """Does the skin need a seam card, and where? The skin comes off over the
-    bottom opening; if it has to stretch over a part well bigger round than
-    the narrowest part below it (a head over a neck, shoulders over a narrow
-    stand), it needs one. The card goes up the plainest side, from the bottom
-    to that bigger part."""
-    co, tris = ms._world_tris(latex_obj)
+def _tightest(co, tris):
+    """(bottom, top of the model, how far the skin has to stretch to come off
+    over the bottom, the height of the part that stretches it, the height of the
+    narrowest part below that)."""
     z0, z1 = float(co[:, 2].min()), float(co[:, 2].max())
     H = z1 - z0
     zs = [z0 + H * (k + 0.5) / 40 for k in range(40)]
@@ -456,34 +505,60 @@ def suggest(latex_obj, stretch=1.5):
         r = p / lowest[1]
         if r > best:
             best, top, low = r, z, lowest[0]
+    return z0, z1, best, top, low
+
+
+def _rough(pts, at, th, z0, top):
+    """How uneven the side th of the point at is, up to height top: the plainest is best. 1e9 when much of it is missing."""
+    nb = 24
+    bins = np.clip(((pts[:, 2] - z0) / max(top - z0, 1e-6) * nb).astype(int), 0, nb - 1)
+    d = np.array((math.cos(th), math.sin(th)))
+    rel = pts[:, :2] - at
+    along = rel @ d
+    side = np.abs(rel @ np.array((-d[1], d[0])))
+    prof = []
+    for b in range(nb):
+        m = (bins == b) & (side < 10.0)
+        prof.append(float(along[m].max()) if m.any() else np.nan)
+    prof = np.array(prof)
+    if np.isnan(prof).mean() > 0.3:
+        return 1e9
+    prof = np.where(np.isnan(prof), np.nanmean(prof), prof)
+    return float(np.abs(np.diff(prof, 2)).sum())
+
+
+def _beside(co, at, th, zm):
+    """(direction, the point on the surface that way from at, at height zm)."""
+    d = Vector((math.cos(th), math.sin(th), 0))
+    m = (np.abs(co[:, 2] - zm) < 3.0)
+    rel = co[m][:, :2] - at
+    side = np.abs(rel @ np.array((-d.y, d.x)))
+    along = rel @ np.array((d.x, d.y))
+    sel = side < 5.0
+    a = float(along[sel].max()) if sel.any() else 0.0
+    return d, Vector((at[0], at[1], zm)) + d * a
+
+
+def suggest(latex_obj, stretch=1.5):
+    """Does the skin need a seam card, and where? The skin comes off over the
+    bottom opening; if it has to stretch over a part well bigger round than
+    the narrowest part below it (a head over a neck, shoulders over a narrow
+    stand), it needs one. The card goes up the plainest side, from the bottom
+    to that bigger part."""
+    co, tris = ms._world_tris(latex_obj)
+    z0, z1, best, top, low = _tightest(co, tris)
+    H = z1 - z0
     if best < stretch or top is None:
         more = limbs.openings(latex_obj)
         return {"needed": False, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2),
                 "openings": more or [], "limbs_seen": more is not None}
     # the plainest side over that height: the smoothest outline seen from each direction
-    band = (co[:, 2] >= z0) & (co[:, 2] <= top)
-    pts = co[band]
+    pts = co[(co[:, 2] >= z0) & (co[:, 2] <= top)]
     cx, cy = float(np.median(pts[:, 0])), float(np.median(pts[:, 1]))
-    nb = 24
-    bins = np.clip(((pts[:, 2] - z0) / max(top - z0, 1e-6) * nb).astype(int), 0, nb - 1)
     scores = []
     for k in range(16):
         th = 2 * math.pi * k / 16
-        d = np.array((math.cos(th), math.sin(th)))
-        rel = pts[:, :2] - (cx, cy)
-        along = rel @ d
-        side = np.abs(rel @ np.array((-d[1], d[0])))
-        prof = []
-        for b in range(nb):
-            m = (bins == b) & (side < 10.0)
-            prof.append(float(along[m].max()) if m.any() else np.nan)
-        prof = np.array(prof)
-        if np.isnan(prof).mean() > 0.3:
-            scores.append((1e9, th))
-            continue
-        prof = np.where(np.isnan(prof), np.nanmean(prof), prof)
-        rough = float(np.abs(np.diff(prof, 2)).sum())
-        scores.append((rough, th))
+        scores.append((_rough(pts, (cx, cy), th, z0, top), th))
     # the plainest one that runs all the way down: a side that looks into a gap is no use
     scores.sort()
     rough, th = scores[0]
@@ -492,16 +567,57 @@ def suggest(latex_obj, stretch=1.5):
         if rough_ < 1e9 and (line := _up_the_side(co, tris, (cx, cy), (math.cos(th_), math.sin(th_)), top)) is not None:
             rough, th = rough_, th_
             break
-    d = Vector((math.cos(th), math.sin(th), 0))
-    zm = (z0 + top) / 2
-    m = (np.abs(co[:, 2] - zm) < 3.0)
-    rel = co[m][:, :2] - (cx, cy)
-    side = np.abs(rel @ np.array((-d.y, d.x)))
-    along = rel @ np.array((d.x, d.y))
-    sel = side < 5.0
-    a = float(along[sel].max()) if sel.any() else 0.0
-    pt = Vector((cx, cy, zm)) + d * a
+    d, pt = _beside(co, (cx, cy), th, (z0 + top) / 2)
     more = limbs.openings(latex_obj, None if line is None else thin_line(line, H / 60))
     return {"needed": True, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2), "line": None if line is None else as_list(thin_line(line, H / 150)),
             "openings": more or [], "limbs_seen": more is not None, "point": [float(x) for x in pt], "out": [d.x, d.y, 0.0],
             "top": round(top + 0.15 * (z1 - z0) * 0, 1), "narrow_at": round(low, 1)}
+
+
+def spots(latex_obj, cuts, stretch=1.5, width=50.0, thick=0.56, gap=0.0):
+    """Other places for the cards suggest() gives, for a mother mold with these
+    cuts, [(point, normal)]: {"spots": for the main card, "openings": suggest's
+    own, each with its "spots"}. The sides suggest() looks at are in it, and the
+    two along each cut. Every one opens the skin just as far: from the bottom to
+    the same height, or over the same two rings of an arm or a leg. Each has
+    "look" (see outlook) for the check on what the mother mold catches on, and
+    "score", lower being plainer and less on show. A place for the main card
+    brings the "openings" that are left with it."""
+    co, tris = ms._world_tris(latex_obj)
+    z0, z1, best, top, _ = _tightest(co, tris)
+    kw = {"width": width, "thick": thick, "gap": gap}
+    R = limbs.Rings(latex_obj)
+
+    def left(line):
+        out = limbs.openings(latex_obj, line, rings=R, cuts=cuts) or []
+        for o in out:
+            o["spots"] = [dict(q, look=k) for q in o["spots"] if (k := outlook(co, tris, q["card"], **kw)) is not None]
+        return out
+    if best < stretch or top is None:
+        return {"spots": [], "openings": left(None)}
+    H = z1 - z0
+    pts = co[(co[:, 2] >= z0) & (co[:, 2] <= top)]
+    c = np.array((float(np.median(pts[:, 0])), float(np.median(pts[:, 1]))))
+    tries = [(c, 2 * math.pi * k / 16) for k in range(16)]
+    for p, n in cuts:
+        n = np.array(n, float) / np.linalg.norm(n)
+        flat = float(np.hypot(n[0], n[1]))
+        if flat < 0.7:  # a level cut has no side to stand along
+            continue
+        # where the cut runs halfway up, in line with the middle of the model
+        m = np.array((c[0], c[1], (z0 + top) / 2))
+        at = c - n[:2] / flat * (float((m - np.array(p, float)) @ n) / flat)
+        th = math.atan2(n[0], -n[1])
+        tries += [(at, th), (at, th + math.pi)]
+    out = []
+    for at, th in tries:
+        rough = _rough(pts, tuple(at), th, z0, top)
+        line = _up_the_side(co, tris, tuple(at), (math.cos(th), math.sin(th)), top) if rough < 1e9 else None
+        if line is None:
+            continue
+        d, pt = _beside(co, tuple(at), th, (z0 + top) / 2)
+        card = {"point": [float(x) for x in pt], "out": [d.x, d.y, 0.0], "top": round(top, 1)}
+        look = outlook(co, tris, card, **kw)
+        if look is not None:
+            out.append({"card": card, "score": round(rough, 3), "look": look, "line": as_list(thin_line(line, H / 150)), "openings": left(thin_line(line, H / 60))})
+    return {"spots": out, "openings": None}

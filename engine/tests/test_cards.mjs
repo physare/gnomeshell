@@ -32,3 +32,27 @@ assert.deepEqual(cardCatches(card([1, 0, 0], ([x, z]) => [5, x + 10, z]), two, 0
 const end = [[[20, 20, 20], [0, -1, 0], 40]];
 assert.deepEqual(cardCatches({ normal: [1, 0, 0], face: [], cell_mm2: 1, rim: end }, two, 0.035, 3), [0]); // its end is behind the piece
 console.log("cards: all passed");
+
+// Suggest a spot: a place that passes the check, the plainest of those, and never a card moved for nothing
+{
+  const { clearSpots, goodSpots } = await import("../../web/cards.js");
+  const spot = (id, score, bad, openings = []) => ({ card: { out: [id, 0, 0], top: 9 }, score, look: { bad }, openings });
+  const catches = (q) => (q.bad ? [0] : []), sp = [spot(0, 1, true), spot(1, 5, false), spot(2, 3, false), spot(3, 2, false, [{ card: { out: [5, 0, 0] } }])];
+  assert.deepEqual(goodSpots(sp, catches).map((s) => s.card.out[0]), [2, 1, 3]); // the plainest first, but one that needs another opening last
+  const main = sp[0].card, lean = { out: [7, 0, 0], along: [1, 0, 0] }, asked = [];
+  const run = (first, all, bad) => clearSpots(first, async () => all, catches, async (cards) => { asked.push(cards.map((c) => c.out[0])); return cards.map((c) => bad.includes(c.out[0])); });
+  const first = { main, own: [] };
+  assert.equal(await clearSpots(first, () => assert.fail("asked for more"), catches, async () => [false]), first); // it passes: nothing is looked for
+  assert.equal((await run(first, { spots: sp }, [0])).main.out[0], 2);
+  assert.equal((await run(first, { spots: sp }, [0, 2])).main.out[0], 1); // the made card catches after all: the next one
+  assert.equal((await run(first, { spots: sp }, [0, 1, 2, 3])).main, main); // none passes: it stays, and the warning with it
+  assert.equal((await run(first, { spots: [sp[0]] }, [0])).main, main);
+  const arm = { card: lean, spots: [spot(7, 0, true), spot(8, 1, false)] }, two = { main, own: [lean] };
+  let r = await run(two, { spots: [{ ...sp[0], openings: [arm] }] }, [7]); // only the arm's card moves
+  assert.equal(r.main, main); assert.equal(r.own[0].out[0], 8);
+  r = await run(two, { spots: [{ ...sp[0], openings: [arm] }, spot(4, 1, false, [arm])] }, [0, 7]); // both do
+  assert.equal(r.main.out[0], 4); assert.equal(r.own[0].out[0], 8);
+  r = await run({ main: null, own: [lean] }, { spots: [], openings: [arm] }, [7]); // a body that needs none
+  assert.equal(r.main, null); assert.equal(r.own[0].out[0], 8);
+}
+console.log("spots: all passed");
