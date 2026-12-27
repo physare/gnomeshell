@@ -54,6 +54,9 @@ Done in 0.37.0: mold boxes for poured rubber: lap joints where a side or end is 
 
 Done in 0.37.1: the base of a mold box that is split for the printer lies edge to edge on the table with a glued strip in a channel over each joint (`split_base` in `engine/lap.py`), in the boxes for rubber and for plaster. Every part prints flat without supports.
 
+Done in 0.37.2: collapsed totals that leave out release agent and sealer say so. U.S. Composites states that its resin prices include the hardener (`polyesters.html` and `prices.html`, read 2026-12-27), so fiberglass totals have it. The two-part rubbers and the troweled plastic are priced by the unit, one price for the weight of both parts.
+
+
 Done in 0.38.0: overhang also counts surface hidden behind another part along the pull, in the advisor, the marks on the model, the Cuts tab, Slice automatically and two-piece skins (`Hidden` and `Catching` in `engine/mold_shell.py`, and their twin `web/hidden.js`: change both). The advisor and the Cuts tab now pick each piece's pull the same way, so the same pieces give the same percentage. A relief's thin parts are those of its figure, never the slab behind it. This raised `VERSION` to 2, so scans are measured afresh and recorded results offer to be measured again.
 
 In order:

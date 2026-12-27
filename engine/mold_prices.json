@@ -90,14 +90,11 @@
    {"product": "SuperSeal", "size": "5 gal, 30 lb", "net_kg": 13.608, "price": 185.73, "seller": "Reynolds Advanced Materials", "url": "https://www.reynoldsam.com/product/superseal", "read": "2026-12-27"}
   ],
   "fiberglass_resin": [
-   {"product": "816 General Purpose Boatyard Resin", "size": "1 gal", "price": 34.0, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 3.785},
-   {"product": "816 General Purpose Boatyard Resin", "size": "5 gal, hazardous-goods fee included", "price": 172.5, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 18.927}
+   {"product": "816 General Purpose Boatyard Resin", "size": "1 gal, hardener included", "price": 34.0, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 3.785},
+   {"product": "816 General Purpose Boatyard Resin", "size": "5 gal, hardener and hazardous-goods fee included", "price": 172.5, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 18.927}
   ],
   "fiberglass_mat": [
    {"product": "1.5 oz chopped strand mat", "size": "1 yd, 50 in wide", "price": 4.0, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_kg": 0.532}
-  ],
-  "fiberglass_hardener": [
-   {"product": "MEKP hardener, clear", "size": "4 fl oz", "price": 5.3, "seller": "U.S. Composites", "url": "https://uscomposites.com/prices.html", "read": "2026-12-27", "net_l": 0.118}
   ]
  }
 }
