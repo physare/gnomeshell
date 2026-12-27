@@ -303,7 +303,9 @@ USE
          at. Parts lie flat to print. Ones too big for the printer are split.
          The parts of a side or an end overlap: lay down first the ones with
          the overlap on the outside, spread glue over the whole overlap and
-         clamp it. Glue the other joints too, so nothing leaks. Send mold box to printers works
+         clamp it. The parts of a base go edge to edge on a flat table, and a
+         strip goes into the channel over each joint; glue both. Glue the
+         other joints too, so nothing leaks. Send mold box to printers works
          as it does for a shell. After a build, Order of work lists what to do
          step by step.
          The four sides fit together with tongues and grooves. Clamp the two

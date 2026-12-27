@@ -1,4 +1,4 @@
 {
-  "version": "0.37.0",
-  "notes": "- Mold box: place the pour opening yourself. Press Place on model and click a spot that faces the base; Suggested place goes back. It stays on the model when you turn, size, undo or reopen. A place that traps air or will not work is explained.\n- Two halves: the printed bed now stands up under parts that hang over it, so the first pour of rubber cannot run beneath them. It still lifts straight off.\n- A side or end too big for the printer is split into parts that overlap, with about four times the glued surface of the old cut.\n- Overhang at the cut now counts what still catches after the bed, on both halves.\n- None of this has been tested with a real pour yet, so try it on something small first."
+  "version": "0.37.1",
+  "notes": "- Mold box: a base too big for the printer now has a glued strip over each joint instead of a few pegs or none. The parts lie edge to edge on the table, so the base stays flat, and every part prints without supports. This goes for rubber and for plaster boxes.\n- The build and the build sheet say how to glue it.\n- Amounts and prices are unchanged. The joint has not been tested with a real pour yet, so try it on something small first."
 }

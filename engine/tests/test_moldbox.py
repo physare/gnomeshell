@@ -647,7 +647,7 @@ class Printer(Box):
             co = ms._world_tris(q["obj"])[0] @ q["R"].T
             self.assertTrue(sp.fits((*sp._footprint(co, vol=vol), float(np.ptp(co[:, 2]))), vol)[0], q["name"])
             self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
-            base = q["label"].rstrip("ABCDEFGH").rstrip()
+            base = q["label"].rstrip("ABCDEFGH").rstrip().removesuffix(" strip")
             got[base] = got.get(base, 0) + ms._volume(q["obj"])
         for k, v in was.items():
             self.assertAlmostEqual(got[k] / v, 1, delta=0.02)  # only the pegs' clearance is gone
