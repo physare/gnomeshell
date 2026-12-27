@@ -36,11 +36,9 @@ Done in 0.31.2: the Mold advisor's figures checked against the makers' own docum
 
 Done in 0.32.0: the weight of the finished cast in concrete, plaster, resin or wax, without the rubber of a scanned skin, spouts, vents or an insert.
 
-<<<<<<< HEAD
-Done in 0.34.0: a choice of product within each mold material (`products` in `engine/mold_materials.json`), the hardness that suits the piece (`hardness` there, our judgment), and prices for fiberglass mother molds.
-=======
 Done in 0.32.1: a hunt for bugs in the engine, the server, the updater and the phone scans, with tests for what was fixed (`engine/tests/test_server.py`, `test_photoscan.py`, `test_tools.py`).
->>>>>>> origin/main
+
+Done in 0.34.0: a choice of product within each mold material (`products` in `engine/mold_materials.json`), the hardness that suits the piece (`hardness` there, our judgment), and prices for fiberglass mother molds.
 
 In order:
 
