@@ -360,23 +360,39 @@ USE
          mother mold, casting material, casts so far, what failed, coats,
          thickness, amount mixed and notes are there when you want them. Click
          a result to change it later, such as the casts so far. Delete asks
-         first. The model's measurements and the advice at the time are kept
-         with each result.
+         first. The model's measurements, the advice at the time and the
+         planned skin thickness, if there is one, are kept with each result.
+         Product: pick it from the list, or pick Another product and type its
+         name. A name you typed before is in the list from then on.
+         Photos: Add photos takes JPEG, PNG, WebP and HEIC (iPhone) files,
+         several at once, up to 24 for each result. They are turned upright
+         and made smaller, and stay on this computer. Press one to see it
+         large; the arrow keys go to the next. The X on a photo removes it.
          Search looks through everything in a result: the scan, material,
          product, seam, outcome, what failed, notes and date. Type several
-         words to narrow it down.
+         words to narrow it down. The newest results are first; Show all
+         lists the rest.
          Results from models like the one you have open show in the advice, on
          the card of the material they used, with why they're similar: the
          same scan, close in size, a similar stretch, a similar overhang.
+         Above them is the count for each product, such as "Brush-On 50: 3 of
+         4 molds worked on similar models". Worked means it came off clean.
+         Older measurement: GnomeShell has changed the way it measures since
+         that result. Measure again measures the scans behind those results
+         once more, while you keep working, and shows the old and new numbers
+         side by side in the result. What was recorded is never changed. A
+         result whose scan is gone or has changed since stays marked.
          Suggested limit change shows when your results disagree with a limit:
          a mold came off clean past it, or failed inside it. It names the new
          number and the results for and against. Use changes the limit; Not now
-         leaves it until new results back it. One result is marked Weak
-         evidence. A mold that was hard to remove, or that failed because the
+         leaves it until new results back it. Fewer than two results with
+         current measurements are marked Weak evidence. A mold that was hard to remove, or that failed because the
          rubber didn't cure, stuck to the original or had air bubbles, doesn't
          count for or against a shape limit.
          Results are kept in Documents\Mold Shells\mold results.json, with a
-         backup beside it, so updates leave them alone.
+         backup beside it, and their photos in the folder mold result photos
+         there, so updates leave them alone. The file as it was before photos
+         is kept too, as mold results (before format 2).json.
        - Size: measure the latex and type the width, depth or height in mm
          (or a scale %), then press Apply or Enter. With Keep proportions on,
          one number sets the other two; turn it off to set each one. The

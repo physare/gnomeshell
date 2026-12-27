@@ -38,6 +38,7 @@ Shared controls are drawn by `web/ui.js` and `web/ui.css`. Write plain HTML and 
 | Buttons | `.btn`; `.primary` for the one main action on a screen; `.slice-go` for the main action inside a panel; `.quiet`; `.danger` for a delete that cannot be undone |
 | Question first | `await askFirst({ title, text, yes, danger })`. Never `confirm()`. |
 | A list that grows | `longList(box, rows, { few, search, noun })`: a search box, the first few rows and "Show all N" |
+| Photos | `readPhoto(file)` makes one upright and small, `viewPhotos(urls, at, title)` shows them large (`web/photos.js`) |
 | Dates | `dayText(time, true)` |
 | Menu | `openMenu(x, y, items)`: one lit row, for the mouse and the arrow keys together |
 | Build files | `fileList(id, files, name)`: a press opens the file |
