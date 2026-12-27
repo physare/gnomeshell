@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 33, 0),
+    "version": (0, 34, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -1253,6 +1253,10 @@ def spout_solid(latex_obj, point, direction, diameter, height, name="ms_tmp_spou
 
 def add_spout(latex_obj, point, direction, diameter, height):
     """The model with a pour spout joined on. Returns (object, spout record)."""
+    co, tris = _world_tris(latex_obj)
+    near = BVHTree.FromPolygons(co.tolist(), tris.tolist()).find_nearest(Vector(point))
+    if near[0] is None or near[3] > max(2.0, float(diameter) / 4):  # placed before the model was moved or trimmed, say
+        raise RuntimeError("The spout doesn't touch the model there. Place it again on the surface.")
     sp_obj, top = spout_solid(latex_obj, point, direction, diameter, height)
     me = latex_obj.data.copy()
     me.transform(latex_obj.matrix_world)
@@ -1803,7 +1807,7 @@ def _add_bumps(pieces, bumps, r, clear, mm):
             if h[0] is None:
                 break
             n += 1
-            o = h[0] + d * 1e-4 * mm
+            o = h[0] + d * 2e-3 * mm  # less is lost to rounding on a tall model
         return n % 2 == 1
 
     TILT = Matrix.Rotation(math.radians(11.3), 4, Vector((0.31, 0.52, 0.79)).normalized())
@@ -3083,6 +3087,7 @@ def write_3mf(path, named_meshes, bed_mm=None, arrange=False, keep=False):
     on the plate apart from the others, ready to slice; keep=True writes them
     exactly where they are (already laid out on a plate)."""
     import zipfile
+    from xml.sax.saxutils import quoteattr
     bed = DEFAULTS["bed_mm"] if bed_mm is None else bed_mm
     if keep:
         off = np.zeros(3)
@@ -3098,7 +3103,7 @@ def write_3mf(path, named_meshes, bed_mm=None, arrange=False, keep=False):
         v = v + off
         vs = "".join(f'<vertex x="{a:.5f}" y="{b:.5f}" z="{c:.5f}"/>' for a, b, c in v)
         ts = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in t)
-        objs.append(f'<object id="{i}" name="{name}" type="model"><mesh><vertices>{vs}</vertices>'
+        objs.append(f'<object id="{i}" name={quoteattr(name)} type="model"><mesh><vertices>{vs}</vertices>'
                     f'<triangles>{ts}</triangles></mesh></object>')
     items = "".join(f'<item objectid="{i}"/>' for i in range(1, len(named_meshes) + 1))
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '

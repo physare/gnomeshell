@@ -65,6 +65,8 @@ def spec_from(d):
         s["d"] = s["w"]
     for k in ("w", "d", "h", "wall", "round", "least", "taper"):
         s[k] = float(s[k])
+    if not all(math.isfinite(s[k]) for k in ("w", "d", "h", "wall", "round")):
+        raise RuntimeError("The insert's sizes need to be numbers.")
     s["taper"] = min(15.0, max(0.0, s["taper"])) if math.isfinite(s["taper"]) else 0.0
     try:
         cw = float(s["cup_wall"])
@@ -620,12 +622,14 @@ def clearances(s, box, R, latex_obj, skin_mm=0.0, outer_obj=None):
 
     def inside(q):  # odd number of surface crossings straight up
         n, o = 0, Vector(q) + Vector((0.00137, 0.00291, 0.0))
+        # near the open face, without the base: a point lying in it is on neither side
+        tree = bvh if o.z < z0w + 5 else whole
         for _ in range(200):
-            hit = whole.ray_cast(o, up)
+            hit = tree.ray_cast(o, up)
             if hit[0] is None:
                 break
             n += 1
-            o = hit[0] + up * 1e-4
+            o = hit[0] + up * 2e-3  # a smaller step is lost to rounding on a model a meter tall, and the same face counts twice
         return n % 2 == 1
     pts = _insert_samples(s, L)
 

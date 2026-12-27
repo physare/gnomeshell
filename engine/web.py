@@ -407,8 +407,8 @@ def _spans(tree, view, j, i):
             break
         z += dist
         hits.append((z, nrm.dot(d) < 0))
-        o = loc + d * 1e-4
-        z += 1e-4
+        o = loc + d * 2e-3  # less is lost to rounding on a tall model
+        z += 2e-3
     spans, start = [], None
     for z, entering in hits:
         if entering and start is None:

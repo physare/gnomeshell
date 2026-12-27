@@ -35,17 +35,25 @@ def _call(base, token, method, path, body=None, headers=None, timeout=30):
     req = urllib.request.Request(base + "/api/gnomeshell" + path, data=body, method=method, headers=h)
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
-            return json.loads(r.read() or b"{}")
+            got = json.loads(r.read() or b"{}")
+            if not isinstance(got, dict):
+                raise ValueError
+            return got
     except urllib.error.HTTPError as e:
+        msg = None
         try:
-            msg = (json.loads(e.read() or b"{}").get("error") or {}).get("message")
-        except ValueError:
-            msg = None
+            said = json.loads(e.read() or b"{}")
+            err = said.get("error")
+            msg = err.get("message") if isinstance(err, dict) else err or said.get("message")
+        except (ValueError, AttributeError, OSError):  # a web page, say, not GnomeWork's own answer
+            pass
         if e.code == 401:
             msg = "GnomeWork didn't accept the token. Make a new one in GnomeWork and paste it under Settings, Printing."
         elif e.code == 403 and not msg:
             msg = "GnomeWork said no. The token's account needs the Print Queue permission."
-        raise GnomeWorkError(msg or f"GnomeWork answered {e.code}.")
+        raise GnomeWorkError(str(msg or f"GnomeWork answered {e.code}."))
+    except ValueError:
+        raise GnomeWorkError(f"{base} answered, but not as GnomeWork does. Check the GnomeWork address under Settings, Printing.")
     except (urllib.error.URLError, OSError) as e:
         raise GnomeWorkError(f"Couldn't reach GnomeWork at {base}. Is the internet on? ({getattr(e, 'reason', e)})")
 

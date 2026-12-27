@@ -347,38 +347,40 @@ def slice_plate(studio, src_3mf, out_path, model, layer_mm=0.28, filament="Bambu
     if bed:
         process["curr_bed_type"] = bed  # otherwise Cool Plate, and the bed heats to only 35 C
     work = tempfile.mkdtemp(prefix="gs_slice_")
-    files = {}
-    for kind, p in (("machine", machine), ("process", process), ("filament", fil)):
-        # "system": Bambu Studio refuses a "User" process for a "User" printer
-        # ("not compatible with the process preset") and slices nothing.
-        p = dict(p, **{"from": "system", "type": kind})
-        p.pop("inherits", None)
-        files[kind] = os.path.join(work, f"{kind}.json")
-        with open(files[kind], "w", encoding="utf-8") as f:
-            json.dump(p, f, indent=1)
-    out_dir = os.path.dirname(os.path.abspath(out_path))
-    os.makedirs(out_dir, exist_ok=True)
-    tmp_out = os.path.join(work, "sliced.3mf")
-    args = [studio, "--slice", "0", "--arrange", "0", "--orient", "0",
-            "--load-settings", f"{files['machine']};{files['process']}",
-            "--load-filaments", files["filament"],
-            "--export-3mf", tmp_out, src_3mf]
-    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
     try:
-        r = subprocess.run(args, cwd=work, capture_output=True, text=True, timeout=timeout, creationflags=flags)
-    except subprocess.TimeoutExpired:
-        raise SliceError(f"Bambu Studio took too long to slice {what}.")
-    except OSError as e:
-        raise SliceError(f"Bambu Studio wouldn't start: {e}")
-    if log is not None:
-        log.append({"args": args, "code": r.returncode, "out": (r.stdout or "")[-4000:], "err": (r.stderr or "")[-4000:]})
-    if not os.path.isfile(tmp_out):
-        why = _studio_error(work) or " ".join(((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-3:])
-        raise SliceError(f"Bambu Studio couldn't slice {what}" + (": " + why if why else "."))
-    _stamp_model(tmp_out, code)
-    got = check_sliced(tmp_out)
-    if "M620" in start and not _gcode_has(tmp_out, "M620"):
-        raise SliceError("Bambu Studio's file doesn't load the filament, so it wasn't sent.")
-    shutil.move(tmp_out, out_path)
-    shutil.rmtree(work, ignore_errors=True)
-    return got
+        files = {}
+        for kind, p in (("machine", machine), ("process", process), ("filament", fil)):
+            # "system": Bambu Studio refuses a "User" process for a "User" printer
+            # ("not compatible with the process preset") and slices nothing.
+            p = dict(p, **{"from": "system", "type": kind})
+            p.pop("inherits", None)
+            files[kind] = os.path.join(work, f"{kind}.json")
+            with open(files[kind], "w", encoding="utf-8") as f:
+                json.dump(p, f, indent=1)
+        out_dir = os.path.dirname(os.path.abspath(out_path))
+        os.makedirs(out_dir, exist_ok=True)
+        tmp_out = os.path.join(work, "sliced.3mf")
+        args = [studio, "--slice", "0", "--arrange", "0", "--orient", "0",
+                "--load-settings", f"{files['machine']};{files['process']}",
+                "--load-filaments", files["filament"],
+                "--export-3mf", tmp_out, src_3mf]
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        try:
+            r = subprocess.run(args, cwd=work, capture_output=True, text=True, timeout=timeout, creationflags=flags)
+        except subprocess.TimeoutExpired:
+            raise SliceError(f"Bambu Studio took too long to slice {what}.")
+        except OSError as e:
+            raise SliceError(f"Bambu Studio wouldn't start: {e}")
+        if log is not None:
+            log.append({"args": args, "code": r.returncode, "out": (r.stdout or "")[-4000:], "err": (r.stderr or "")[-4000:]})
+        if not os.path.isfile(tmp_out):
+            why = _studio_error(work) or " ".join(((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-3:])
+            raise SliceError(f"Bambu Studio couldn't slice {what}" + (": " + why if why else "."))
+        _stamp_model(tmp_out, code)
+        got = check_sliced(tmp_out)
+        if "M620" in start and not _gcode_has(tmp_out, "M620"):
+            raise SliceError("Bambu Studio's file doesn't load the filament, so it wasn't sent.")
+        shutil.move(tmp_out, out_path)
+        return got
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
