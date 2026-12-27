@@ -1491,7 +1491,7 @@ def job_box_build(spec, settings):
     vol = _printer(settings)
     split_pieces = []
     if settings.get("split_big_pieces", True):
-        parts, split_pieces = moldbox.split_big(parts, vol, settings, progress)
+        parts, split_pieces = moldbox.split_big(parts, vol, settings, progress, P["L"]["box_rim_mm"])
     open_pieces = [q["label"] for q in parts if ms.mend_closed(q["obj"])]
     progress("Saving files")
     folder, stamp = STATE["folder"], int(time.time())

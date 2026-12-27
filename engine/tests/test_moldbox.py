@@ -716,6 +716,80 @@ class Printer(Box):
             self.assertIsNotNone(whole.find_nearest(Vector(co[0]))[0])
             self.assertGreater(abs(pull.x) + abs(pull.y), 0.9)
 
+    def bases(self, vol):
+        """Split the bases and check every part and strip. Returns [(the base, its parts, its strips, what was told)]."""
+        import lap
+        import split as sp
+        out = []
+        for name, q in [(n, q) for n, q in self.parts.items() if n.startswith("BOX_BASE")]:
+            got, told = mb.split_big([dict(q, obj=mb._copy(q["obj"], name))], vol, SET, None, L["box_rim_mm"])
+            self.assertEqual(len(told), 1)
+            down, whole = np.array(q["down"]), q["obj"]
+            level = lambda o: ms._world_tris(o)[0] @ down  # noqa: E731
+            strips = [b for b in got if "_STRIP_" in b["name"]]
+            cells = [b for b in got if b not in strips]
+            self.assertEqual((told[0]["parts"], told[0].get("strips")), (len(cells), len(strips)))
+            self.assertEqual(len({b["label"] for b in got}), len(got))
+            for i, b in enumerate(got):
+                co = ms._world_tris(b["obj"])[0] @ b["R"].T
+                self.assertTrue(sp.fits((*sp._footprint(co, vol=vol), float(np.ptp(co[:, 2]))), vol)[0], b["label"])
+                self.assertEqual(ms._welded_open_edges(b["obj"].data), 0, b["label"])
+                self.assertEqual(len(ms._pieces_by_area(self.bm(b["obj"]))), 1, b["label"])
+                self.assertLess(lap._hang(b["obj"], b["down"]), 5, b["label"])  # prints without supports
+                self.assertGreater(shared(whole, b["obj"]) / ms._volume(b["obj"]), 0.999, b["label"])
+                for r in got[i + 1:]:
+                    self.assertLess(shared(b["obj"], r["obj"]), 0.5, (b["label"], r["label"]))
+            for b in cells:  # all of them on the table, in one plane
+                self.assertAlmostEqual(float(level(b["obj"]).max()), float(level(whole).max()), places=3)
+            for b in strips:  # and no strip under it, or proud of the inner face
+                self.assertAlmostEqual(float(level(whole).max() - level(b["obj"]).max()), mb.PLATE, places=3)
+                self.assertGreaterEqual(float(level(b["obj"]).min()), float(level(whole).min()) - 1e-3)
+                self.assertGreater(float(np.ptp(ms._world_tris(b["obj"])[0], axis=0).max()), 20)
+            self.assertGreater(sum(ms._volume(b["obj"]) for b in got) / ms._volume(whole), 0.985)  # only room for glue is gone
+            # tight: whatever is solid right through before has no straight way through after
+            co, _ = ms._world_tris(whole)
+            lo, hi, d = co.min(0), co.max(0), Vector(down)
+            ax = [a for a in range(3) if abs(down[a]) < 0.5]
+            trees, was = [tree(b["obj"]) for b in got], tree(whole)
+            rng = np.random.default_rng(2)
+            for a, o in (ax, ax[::-1]):
+                lines = {round(float(v), 2) for b in got for v in (ms._world_tris(b["obj"])[0][:, a].min(), ms._world_tris(b["obj"])[0][:, a].max()) if lo[a] + 8 < v < hi[a] - 8}
+                self.assertTrue(lines or len(cells) == 2)
+                for v in lines:
+                    for off in (-0.08, 0.0, 0.08):
+                        for w in rng.uniform(lo[o] + 8, hi[o] - 8, 12):
+                            p = Vector((0, 0, 0))
+                            p[a], p[o] = v + off, w
+                            p = p - d * (p.dot(d) - float(co.mean(0) @ down)) - d * 200
+                            if was.ray_cast(p, d)[0] is not None:
+                                self.assertTrue(any(t.ray_cast(p, d)[0] is not None for t in trees), (name, a, v + off, w))
+            out.append((q, cells, strips, told[0]))
+        return out
+
+    def test_a_base_gets_strips_over_its_joints(self):
+        for make, kind, side in ((shapes.relief, "face", 180.0), (shapes.relief, "face", 130.0), (shapes.mushroom, "block", 150.0), (vase, "halves", 60.0 + 60.0)):
+            P = self.make(make, kind, wall_mm=40.0 if make is vase else T)
+            for q, cells, strips, told in self.bases((side,) * 3):
+                self.assertGreaterEqual(told["strip_mm"], 4 * mb.PLATE)
+                self.assertGreaterEqual(len(strips), 1)
+                # where the parts leave a choice, every screw goes down through one part, clear of the strips
+                for s in P["screws"] if kind != "halves" and side > 130 else []:  # nine small parts leave no way round every screw
+                    p = Vector(s)
+                    near = [b["label"] for b in strips if tree(b["obj"]).find_nearest(p)[3] < L["box_screw_mm"] / 2 + 1]
+                    self.assertEqual(near, [], (make.__name__, side))
+
+    def test_a_joint_in_the_base_keeps_clear_of_the_pour_plug(self):
+        self.make(lambda: solid_of("knob", ("o", 0, 0, 60, 60)), "block")
+        (q, cells, strips, told), = self.bases((150.0,) * 3)
+        tip = _bead((0, 0, -T / 2))
+        self.assertEqual([sum(shared(b["obj"], tip) > 1 for b in some) for some in (cells, strips)], [1, 0])
+
+    def test_a_base_too_small_for_strips_is_still_split(self):
+        self.make(egg, "block")
+        got, told = mb.split_big([dict(self.parts["BOX_BASE"], obj=mb._copy(self.obj("BOX_BASE"), "BOX_BASE"))], (80.0,) * 3, SET, None, L["box_rim_mm"])
+        self.assertEqual(told[0]["parts"], len(got))
+        self.assertNotIn("strips", told[0])
+
     def test_a_joint_keeps_clear_of_the_pour_plug(self):
         self.make(egg, "halves")
         was, out, told = self.lapped((100.0, 100.0, 100.0))

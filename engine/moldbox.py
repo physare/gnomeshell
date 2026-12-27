@@ -1153,10 +1153,11 @@ def _lettered(label, tag):
     return label + (tag if label[-1].isdigit() else " " + tag).rstrip()
 
 
-def split_big(parts, vol, settings, progress=None):
+def split_big(parts, vol, settings, progress=None, rim=8.0):
     """Cut the parts that don't fit the printer into ones that do: the flat
-    walls with lap joints (lap.py), the rest as Shell pieces are, each cut
-    square to the way the part lies on the plate."""
+    walls with lap joints and the bases with strips over the joints (lap.py),
+    the rest as Shell pieces are, each cut square to the way the part lies on
+    the plate. rim: how far a base stands up inside the walls."""
     done, told = [], []
     for q in parts:
         q["R"] = lay_down(q)
@@ -1180,6 +1181,20 @@ def split_big(parts, vol, settings, progress=None):
                     done.append(b)
                 told.append({"piece": q["label"], "parts": len(bits), "pegs": 0, "lap_mm": over, "nudged_mm": 0,
                              "supports": [_lettered(q["label"], chr(65 + k)) for k, b in enumerate(bits) if b[2]]})
+                ms._remove(q["obj"])
+                continue
+        if q["name"].startswith("BOX_BASE"):
+            got = lap.split_base(q["obj"], q["R"], PLATE, PLATE + rim, vol, float(settings["peg_clear_mm"]))
+            if got:
+                bits, strips, over = got
+                near = lambda b: tuple(np.round(ms._world_tris(b)[0].mean(0), 0))  # noqa: E731
+                for some, tag, words in ((bits, "", ""), (strips, "_STRIP_", " strip ")):
+                    for k, b in enumerate(sorted(some, key=near)):
+                        b.name = b.data.name = q["name"] + tag + chr(65 + k)
+                        b = dict(q, obj=b, name=b.name, label=q["label"] + words + chr(65 + k) if words else _lettered(q["label"], chr(65 + k)))
+                        b["R"] = lay_down(b)
+                        done.append(b)
+                told.append({"piece": q["label"], "parts": len(bits), "pegs": 0, "strips": len(strips), "strip_mm": over, "nudged_mm": 0})
                 ms._remove(q["obj"])
                 continue
         o, T = q["obj"], Matrix(q["R"].tolist()).to_4x4()

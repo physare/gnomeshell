@@ -534,6 +534,10 @@ class _Sheet:
         laps = [q for q in b.get("split") or [] if q.get("lap_mm")]
         if laps:
             notes.append(f"The parts of a wall overlap by {max(q['lap_mm'] for q in laps):g} mm. Lay the ones with the overlap on the outside down first, spread glue over the whole overlap, and clamp it until it sets.")
+        strips = [q for q in b.get("split") or [] if q.get("strips")]
+        if strips:
+            notes.append(f"A base in parts: glue the parts edge to edge on a flat table, inner face up. Then glue {_and([_n(q['strips'], 'strip') + ' into ' + q['piece'].lower() for q in strips])}, "
+                         "in the channels over the joints, and weigh them down until the glue sets. Fill every gap with glue.")
         air = [t for q in laps for t in q.get("supports") or []]
         if air:
             notes.append(f"Print with supports: {_and(air)}.")
