@@ -42,6 +42,8 @@ Done in 0.33.0: the design of every screen outside the Mold tab: a layout for a 
 
 Done in 0.34.0: a choice of product within each mold material (`products` in `engine/mold_materials.json`), the hardness that suits the piece (`hardness` there, our judgment), and prices for fiberglass mother molds.
 
+Done in 0.34.2: collapsed totals that leave out release agent and sealer say so. U.S. Composites states that its resin prices include the hardener (`polyesters.html` and `prices.html`, read 2026-12-27), so fiberglass totals have it. The two-part rubbers and the troweled plastic are priced by the unit, one price for the weight of both parts.
+
 Done in 0.34.1: the build sheet counts mother mold pieces from the preview or the built shell, never from the cuts (a cut piece that takes the shell in two places makes two). Mother mold pieces pull apart evenly. The advisor's cut search adds a piece when a cut frees 10% of the worst piece's catching surface, down from 15%. A flat back is recognized whichever way it faces.
 
 In order:

@@ -165,7 +165,8 @@ class Cost(unittest.TestCase):
         kg = m["skin_mm2"] * DATA["limits"]["fiberglass_layers"]["value"] * F["layer_mm"]["value"] / 1e6 * F["density_g_cc"]["value"] * 1.15
         self.assertAlmostEqual(mat["kg"] + resin["kg"], kg, places=6)
         self.assertTrue(0.3 <= mat["kg"] / kg <= 0.36)
-        self.assertIn("fiberglass_hardener", [r["key"] for r in c["extras"]])
+        self.assertEqual([r["key"] for r in c["extras"]], ["release_agent", "sealer"])  # the hardener comes with the resin
+        self.assertTrue(all("hardener" in r["size"] for r in E.load_prices()["fiberglass_resin"]))
 
     def test_each_product_has_its_own_price(self):
         real, got = E.load_prices(), advisor.advise(shape(), None, DATA)

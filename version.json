@@ -1,4 +1,4 @@
 {
-  "version": "0.34.1",
-  "notes": "- The build sheet now counts mother mold pieces from the preview, so the two agree. One cut can take the mother mold in two places, which makes one more piece than cuts.\n- Preview the pieces: mother mold pieces pull apart evenly, with none flying far off.\n- The Mold advisor tries one more piece sooner, so a complicated figure can be advised more pieces with less overhang. Press Recommend a mold again on scans measured before.\n- A relief with its flat back standing up or leaning, such as a mask, is now recognized."
+  "version": "0.34.2",
+  "notes": "- Totals that leave out release agent and sealer now say so.\n- Fiberglass resin prices now say the hardener is included, as the seller states."
 }
