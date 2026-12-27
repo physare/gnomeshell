@@ -1464,7 +1464,7 @@ def job_box_preview(spec):
             if not sp.fits((*sp._footprint(co[::max(1, len(co) // 20000)], vol=vol), float(np.ptp(co[:, 2]))), vol)[0]:
                 big.append(q["label"])
         out["too_big"] = big
-        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out}  # what the screen shows, for the build sheet
+        STATE["box_seen"] = {"inputs": _box_inputs(latex, spec, load_settings()), "info": out, "printed": _printed_size([ms._world_tris(q["obj"]) for q in parts])}  # what the screen shows, for the build sheet
     except moldbox.Unsuited as e:
         out = dict(_box_info(e.plan), unsuited=str(e))
     finally:
@@ -2787,6 +2787,13 @@ def _printed_now(latex, s, data):
     b = built.get("box") or {}
     if b.get("printed") and b.get("inputs") and not sheet.changes(b["inputs"], _box_inputs(latex, b["box"]["spec"], s)):
         out[b["box"]["spec"]["method"]] = {"box": b["printed"]}
+    # a plaster mold goes by its own pieces: as built, else as last shown
+    seen, made = STATE.get("box_seen"), out.get(plaster.METHOD)
+    info, size = (b["box"], b["printed"]) if made else (seen["info"], seen["printed"]) if seen and seen["inputs"]["spec"]["method"] == plaster.METHOD and \
+        seen["info"].get("ready") and not sheet.changes(seen["inputs"], _box_inputs(latex, seen["inputs"]["spec"], s)) else (None, None)
+    if info:
+        kg = sum(p["kg"] for p in _box_pours(info["spec"], info["pours_mm3"], data))
+        out.setdefault(plaster.METHOD, {})["plaster"] = {"kg": kg, "mm3": size["mm3"], "mm2": size["mm2"]}
     return out
 
 
