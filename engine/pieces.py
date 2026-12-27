@@ -30,6 +30,7 @@ import pour
 import room
 import seam
 import skin
+import web as gapweb
 
 ROUGH, FINE = 14000, 90000   # triangles of the model the pieces are made from: the first look, and the good one
 SHOW = 160000                # most triangles one piece is drawn with
@@ -286,10 +287,41 @@ def _hand_thickness(key, data):
 
 # ------------------------------------------------------------ each kind of mold
 
+def _planned(J, latex, say):
+    """The printed flange of a two-piece skin. The skin still locks through a
+    closed gap its seam doesn't part, such as between two legs with one on each
+    side of it. Those are shown as they have to be: with a gap web in them.
+    Returns (the model, the flange's plan, the notes)."""
+    say("Looking for closed gaps")
+    s = J["settings"]
+    plan = lambda o, webs: flange.plan(o, J["two"], float(J["thickness_mm"]), float(J["clearance_mm"]), J["data"], s, J.get("spouts") or [], J["printer"], webs, say)  # noqa: E731
+    P = plan(latex, gapweb.find(latex))
+    held, o = [w for w in P["gaps"] if not w["free"]], latex
+    if not held:
+        return latex, P, P["notes"]
+    try:
+        for w in held:
+            more, _ = gapweb.add_web(o, w["point"], float(w["az"]), float(w["tilt"]), max(1.0, float(s.get("web_t_mm") or 1.0)))
+            if o is not latex:
+                ms._remove(o)
+            o = more
+            o.name = o.data.name = "ms_look_webbed"
+        Q = plan(o, None)
+    except RuntimeError:  # a web that doesn't go in, or one the flange can't come out past: the plan's own note says what to do
+        if o is not latex:
+            ms._remove(o)
+        return latex, P, P["notes"]
+    one, sizes = len(held) == 1, ", ".join(f"{w['area']:g} cm²" for w in held)
+    return o, Q, [f"{'A closed gap is' if one else f'{len(held)} closed gaps are'} shown filled with a gap web ({sizes}), because the rubber would lock through {'it' if one else 'them'}. "
+                  f"Add the web{'' if one else 's'} under Gap webs on the Scan tab before brushing."] + Q["notes"]
+
+
 def _brushed(J, latex, say, voxel):
     """A brushed skin in its mother mold."""
     data, s, key, seams = J["data"], J["settings"], J["method"], J["seam"]
     t, c, spouts, notes = float(J["thickness_mm"]), float(J["clearance_mm"]), J.get("spouts") or [], []
+    if seams == "two_piece":
+        latex, P, notes = _planned(J, latex, say)
     co = ms._world_tris(latex)[0]
     size, z0 = float(np.ptp(co, axis=0).max()), float(co[:, 2].min())
     out, opens = [], []
@@ -319,7 +351,6 @@ def _brushed(J, latex, say, voxel):
         q.name = "ms_look_flap"  # not a passing one: the shell build clears those away
     width, thick = float(s.get("seam_w_mm") or 0) + float(s.get("seam_gap_mm") or 0) + 2 * float(s.get("seam_rim_t_mm") or 0), float(s.get("seam_t_mm") or 0)
     if seams == "two_piece":
-        P = flange.plan(latex, J["two"], t, c, data, s, spouts, J["printer"], None, say)
         parts = flange.build(latex, P, say)
         both, _ = flange.halves(latex, P, spouts, say)
         if rubbed:
@@ -335,7 +366,6 @@ def _brushed(J, latex, say, voxel):
             ext = ms.make_pour_extension(outer, float(s["pour_extend_mm"]), float(s.get("pour_flare_deg") or 0))
         say("Making room for both rubber edges in the mother mold")
         two = flange.join(ext or outer, P, "ms_look_flanged")
-        notes += P["notes"]
     else:
         if not done:
             body, _ = skin.make(latex, t, spouts, "ms_tmp_skin", grid=min(voxel, max(0.35, t / 2.0)))

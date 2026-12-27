@@ -456,7 +456,7 @@ function overNote(T) {
   const where = worst >= 0 && badBy[worst] > 0.25 * T.bad && T.pieces.length > 1 ? ` Most of it is on piece ${worst + 1}.` : "";
   const held = (heldNow || []).map((h, i) => h && { n: i + 1, d: h.depth_mm }).filter(Boolean), one = held.length === 1;
   $("#overNote").textContent = pct === null ? "Add a cut to see what would catch." :
-    held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind the model. ` +
+    held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ").replace(/, (\d+)$/, " and $1")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind the model. ` +
       (S.settings.piece_room !== false ? `The build leaves a hollow there to fill, so ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.` : `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.`) :
     pct < 0.5 ? "Every piece pulls straight off." :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
