@@ -14,9 +14,10 @@ import unittest
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE)]
+sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import photoscan as ps  # noqa: E402
+from test_start import until  # noqa: E402
 
 JPEG = b"\xff\xd8" + b"x" * 5000
 
@@ -65,7 +66,7 @@ class Link(unittest.TestCase):
         sid = self.new()
         self.assertEqual(self.photo(sid, length=len(JPEG) * 2)[0], 400)
         self.assertEqual(os.listdir(os.path.join(self.scans.folder(sid), "photos")), [])
-        self.assertEqual(self.scans.sending, 0)
+        until(lambda: self.scans.sending == 0, 10)  # counted off just after the answer
 
     def test_the_same_wrong_code_counts_once(self):
         wrong = "x"
@@ -85,7 +86,7 @@ class Link(unittest.TestCase):
     def test_a_length_that_makes_no_sense(self):
         for n in ("-5", "lots"):
             self.assertEqual(self.ask("POST", "/phone/scans", b"", length=n)[0], 200, n)
-        self.assertEqual(self.scans.sending, 0)
+        until(lambda: self.scans.sending == 0, 10)  # counted off just after the answer
 
     def test_a_phone_that_goes_quiet_is_let_go(self):
         self.assertTrue(ps.make_phone_handler(self.scans, "1").timeout)

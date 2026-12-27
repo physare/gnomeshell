@@ -21,6 +21,7 @@ os.environ["HOME"] = tempfile.mkdtemp()
 
 import mold_shell as ms  # noqa: E402
 import server  # noqa: E402
+from test_start import until  # noqa: E402
 
 server.OUT_ROOT = tempfile.mkdtemp()
 server.SETTINGS_FILE = os.path.join(server.OUT_ROOT, "settings.json")
@@ -150,7 +151,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.say(self.head("POST /api/tabs", Content_Length="lots")), 400)
         self.assertEqual(self.say(self.head("POST /api/settings", Content_Length="50"), b"{}"), 400)
         self.assertEqual(self.say(self.head("POST /api/settings", Content_Length="-1")), 400)
-        self.assertEqual(server.STATE["writing"], 0)
+        until(lambda: server.STATE["writing"] == 0, 10)  # counted off just after the answer
 
     def test_a_get_that_fails_still_answers(self):
         self.assertEqual(self.say(self.head("GET /api/pieces?id=x")), 500)
