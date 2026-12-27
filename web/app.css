@@ -854,8 +854,8 @@ body.no-panel .panel { display: none; }
 /* mold box: a printed box to pour rubber in */
 .box-out { display: grid; gap: 8px; }
 .box-out[hidden] { display: none; }
-#boxPartRow, #boxCutRow, #boxPourRow { display: grid; gap: 8px; }
-#boxPartRow[hidden], #boxCutRow[hidden], #boxPourRow[hidden] { display: none; }
+#boxPartRow, #boxCutRow, #boxPourRow, #boxKindRow, #boxPlasterRow, #boxSpotRow { display: grid; gap: 8px; }
+#boxPartRow[hidden], #boxCutRow[hidden], #boxPourRow[hidden], #boxKindRow[hidden], #boxPlasterRow[hidden], #boxSpotRow[hidden] { display: none; }
 #boxPanel .kv, #twoPanel .kv { font-size: 12.5px; row-gap: 6px; }
 #twoPanel .kv { grid-template-columns: fit-content(58%) minmax(0, 1fr); }
 #boxWhy:empty, #boxNotes:empty { display: none; }

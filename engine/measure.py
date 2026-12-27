@@ -15,7 +15,7 @@ import web as gapweb
 
 # The way the numbers are worked out. Add one whenever a change here gives the same model other numbers: scans are then
 # measured afresh, and recorded mold results say which way they were measured (results.py). 1 is 0.34.1's.
-# 2 (0.37.0): overhang also counts surface hidden behind another part along the pull, the best pull is the Cuts tab's, and
+# 2 (0.38.0): overhang also counts surface hidden behind another part along the pull, the best pull is the Cuts tab's, and
 # a relief's thin parts leave out its backing.
 VERSION = 2
 THIN_RAYS = 4000
