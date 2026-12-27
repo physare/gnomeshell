@@ -1,4 +1,4 @@
 {
-  "version": "0.30.0",
-  "notes": "- Compare, in the preview of the mold pieces, shows a second method beside the first at the same scale. One slider pulls both apart and one cutaway opens both.\n- Each mold has its own list of pieces and its own choices, so the same method with two mother molds can be compared too.\n- Save picture saves both molds with their names and one color key.\n- The preview shows the seam cards you placed on the Scan tab, with the rubber flap at each one and the room the mother mold leaves for it, as in a build.\n- If a piece of the mother mold would catch on a flap, the preview says so. A finished skin gets no flap, as in a build."
+  "version": "0.30.1",
+  "notes": "- Suggest a spot now looks for a side where the shell pieces come off past the card's flap, along a cut when it can. It works for a model set to Original that has cuts, and takes up to about half a minute when it has to look further.\n- If no side works, the card goes where it always did and says a piece would catch. Your cuts and the cards already placed are never moved."
 }

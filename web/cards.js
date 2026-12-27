@@ -69,3 +69,36 @@ export function cardCatches(info, pieces, tol, side) {
   for (const [p, w, mm] of info.rim || []) see(p, w, mm * 2 * side, RIM_TOL);
   return bad.map((a, k) => [a, k]).filter(([a]) => a > LEAST_MM2).map(([, k]) => k);
 }
+
+// The places for a card that pass the check above, the best first: the
+// plainest and least on show.
+export function goodSpots(spots, catches) {
+  return (spots || []).filter((s) => !catches(s.look, s.card).length).sort((a, b) => a.score - b.score);
+}
+// Cards for an opening on the body and one on each part that needs its own, moved
+// off the places where the mother mold would catch. first: {main, own: [card]} as
+// suggested. more(): the engine's other places. trouble(cards): the made cards
+// checked for real, as [true for one that catches or can't be made]. A card with
+// no better place stays where it was suggested.
+export async function clearSpots(first, more, catches, trouble, most = 6) {
+  const list = (s) => [...(s.main ? [s.main] : []), ...s.own];
+  let now = first, bad = list(first).length ? await trouble(list(first)) : [];
+  if (!bad.some(Boolean)) return first;
+  const all = await more(), only = (o) => (o || []).filter((q) => q.card);
+  if (first.main && bad[0]) {
+    for (const s of goodSpots(all.spots, catches).slice(0, most)) {
+      const next = { main: s.card, own: only(s.openings).map((q) => q.card), from: only(s.openings) }, b = await trouble(list(next));
+      if (!b[0]) { now = next; bad = b; break; }
+    }
+  }
+  const same = (a, b) => JSON.stringify([a.out, a.top]) === JSON.stringify([b.out, b.top]);
+  const from = now.from || only(all.openings || all.spots.find((s) => first.main && same(s.card, first.main))?.openings), k0 = now.main ? 1 : 0;
+  for (let k = 0; k < now.own.length; k++) {
+    if (!bad[k + k0]) continue;
+    for (const s of goodSpots(from[k]?.spots, catches).slice(0, most)) {
+      const next = { ...now, own: now.own.map((c, i) => (i === k ? s.card : c)) }, b = await trouble(list(next));
+      if (!b[k + k0]) { now = next; bad = b; break; }
+    }
+  }
+  return now;
+}
