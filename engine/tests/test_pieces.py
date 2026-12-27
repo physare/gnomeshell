@@ -92,7 +92,9 @@ class Shown(unittest.TestCase):
                     for q in by(got, "shell"):  # what the app can't build says so, and what it can doesn't
                         self.assertEqual(bool(q["approx"]), mother != "printed")
                 elif method == "plaster_piece":
-                    self.assertTrue(all(q["approx"] for q in by(got, "shell", "block")))
+                    self.assertTrue(by(got, "shell", "block"))
+                    self.assertFalse(any(q["approx"] for q in out))
+                    self.assertEqual(bool(got["stop"]), any(q["material"] == "catch" for q in out), got["stop"])
                 else:
                     self.assertTrue(by(got, "rubber") and by(got, "wall") and by(got, "base"))
                 self.assertLess(np.abs(ms._world_tris(o)[0] - before).max(), 1e-9)  # the model itself is left alone
@@ -142,9 +144,9 @@ class Relief(Shown):
         o.data.update()
         J = pj.job(o, "plaster_piece", pj.measured(o), seam="one_piece", back=[0.0, 1.0, 0.0])
         q = by(pieces.make(o, J, pieces.ROUGH), "block")[0]
-        self.assertEqual(q["pull"], [0.0, -1.0, 0.0])
+        self.assertLess(np.abs(np.array(q["pull"]) - (0, -1, 0)).max(), 1e-5)
         co, model_co = ms._world_tris(q["obj"])[0], ms._world_tris(o)[0]
-        self.assertAlmostEqual(co[:, 1].max(), model_co[:, 1].max(), delta=0.1)
+        self.assertAlmostEqual(co[:, 1].max(), model_co[:, 1].max() - 1, delta=0.1)  # its back sits 1 mm in the box's base
         self.assertAlmostEqual(co[:, 1].min(), model_co[:, 1].min() - 40, delta=0.5)
 
     def test_a_leaning_relief_opens_at_its_back_too(self):
@@ -160,7 +162,7 @@ class Relief(Shown):
         self.assertEqual(ms._open_edges(q["obj"].data), 0)
         self.assertLess(float(Vector(q["pull"]).dot(out)), -0.999)
         n = np.array(out)
-        self.assertAlmostEqual(float((ms._world_tris(q["obj"])[0] @ n).max()), float((before @ n).max()), delta=0.3)
+        self.assertAlmostEqual(float((ms._world_tris(q["obj"])[0] @ n).max()), float((before @ n).max()) - 1, delta=0.3)
         self.assertLess(np.abs(ms._world_tris(o)[0] - before).max(), 1e-9)
 
 

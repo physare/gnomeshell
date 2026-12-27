@@ -1,4 +1,4 @@
 {
-  "version": "0.36.0",
+  "version": "0.37.0",
   "notes": "- Overhang now also counts surface hidden behind another part of the model, such as a chest behind an arm. The Mold advisor, its marks on the model and the Cuts tab give the same number for the same pieces.\n- Slice automatically and Suggest cuts take hidden surface into account.\n- On a flat relief, thin parts are those of the figure. A thin slab behind it no longer counts as a thin part.\n- Press Recommend a mold again on scans measured before. Mold results recorded earlier are marked, and Measure again compares the old and new numbers."
 }

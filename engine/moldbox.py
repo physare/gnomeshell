@@ -298,6 +298,64 @@ def _spots(co, tris, z, most=4):
     return got
 
 
+def _ways(P, latex, co, tris, tree, spouts, settings, line=None):
+    """The rods the rubber goes round (the pour opening and the vents, all down
+    through the base), how high the box's floor is, and the screws that hold the
+    original. line: the parting plane (point, normal) a pour plug has to stand on."""
+    kind, spec, L, t = P["kind"], P["spec"], P["L"], P["spec"]["wall_mm"]
+    pour_d, vent_d = float(settings.get("pour_d_mm", 20)), float(settings.get("vent_d_mm", 6))
+    vmin = float(settings.get("vent_min_mm3", 100))
+    rods, face = [], L["box_seat_mm"]
+    if spouts:
+        face = 0.0  # the spouts' own ends sit on the box
+        for s in spouts:
+            rods.append({"kind": s.get("kind", "pour"), "at": [float(s["top"][0]), float(s["top"][1])], "z": float(s["top"][2]) + float(s["h"]),
+                         "d": float(s["d"]), "own": True})
+    elif kind != "face":
+        info = pour.air_traps(co, tris, (), "base")
+        P["open_mm2"] = info["open_area"]
+        if info["open_area"] < math.pi * (pour_d / 2) ** 2:
+            face = -t
+            if line:  # on the parting plane, so each half lets go of it
+                nn, u, v = sp._basis(tuple(line[1]))
+                segs = sp._section_segs(co, tris, np.array(line[0]), nn, u, v)
+                q = segs.reshape(-1, 2)
+                w = np.array(line[0]) + q[:, :1] * np.array(u) + q[:, 1:] * np.array(v)
+                at = w[int(np.argmin(w[:, 2]))]
+            else:
+                sug, _ = pour.suggest(co, tris, (), "base", vent_d, 20.0, 1e12, pour_d, t)
+                at = np.array(next(s for s in sug if s["kind"] == "pour")["point"])
+            rods.append({"kind": "pour", "at": [float(at[0]), float(at[1])], "z": float(at[2]), "d": pour_d})
+    P["face"] = face
+    if kind != "face" and spec["vents"]:
+        have = [{"kind": r["kind"], "top": [*r["at"], face], "dir": (0, 0, -1), "d": r["d"], "h": r["z"] - face} for r in rods]
+        info = pour.air_traps(co, tris, have, "base")
+        stuck = 0
+        for p in info["pockets"]:
+            if p["volume"] < vmin:
+                continue
+            q = np.array(p["top"], float)
+            if any(np.hypot(*(q[:2] - r["at"])) < 1.5 * vent_d + r["d"] / 2 for r in rods if r["kind"] == "vent" or not r.get("own")):
+                continue
+            ring = [(0, 0)] + [(math.cos(a) * vent_d / 2, math.sin(a) * vent_d / 2) for a in np.linspace(0, 2 * math.pi, 9)[:-1]]
+            clear = q[2] > face + 1 and tree.ray_cast(Vector((q[0], q[1], q[2] - 0.6)), Vector((0, 0, -1)), q[2] - face)[0] is None and all(
+                (h := tree.ray_cast(Vector((q[0] + a, q[1] + b, q[2] - vent_d)), Vector((0, 0, -1)), max(0.1, q[2] - vent_d - face)))[0] is None for a, b in ring)
+            if clear:
+                rods.append({"kind": "vent", "at": [float(q[0]), float(q[1])], "z": float(q[2]), "d": vent_d})
+            else:
+                stuck += 1
+        if stuck:
+            P["notes"].append(f"{_count(stuck, 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
+    P["rods"] = rods
+    # --- screws up into the original
+    P["screws"] = []
+    if spec["hold"] == "screws":
+        mine = [r for r in rods if r["kind"] == "pour"]
+        P["screws"] = [[*r["at"], face] for r in mine] if mine else [[float(p[0]), float(p[1]), face] for p in _spots(co, tris, max(0.3, face + 0.3))]
+        if not P["screws"]:
+            P["notes"].append("The original's base is too small for a screw. Glue it down.")
+
+
 def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     """Everything about the box but its solids. measured: the advisor's own
     measurements, if this model has them."""
@@ -342,57 +400,8 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
             raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
     # --- the way in, and the way out for the air: all through the base
     say("Finding where air gets stuck")
-    pour_d, vent_d = float(settings.get("pour_d_mm", 20)), float(settings.get("vent_d_mm", 6))
-    vmin = float(settings.get("vent_min_mm3", 100))
-    rods, face = [], L["box_seat_mm"]
-    if spouts:
-        face = 0.0  # the spouts' own ends sit on the box
-        for s in spouts:
-            rods.append({"kind": s.get("kind", "pour"), "at": [float(s["top"][0]), float(s["top"][1])], "z": float(s["top"][2]) + float(s["h"]),
-                         "d": float(s["d"]), "own": True})
-    elif kind != "face":
-        info = pour.air_traps(co, tris, (), "base")
-        P["open_mm2"] = info["open_area"]
-        if info["open_area"] < math.pi * (pour_d / 2) ** 2:
-            face = -t
-            if kind == "halves":  # on the parting plane, so each half lets go of it
-                nn, u, v = sp._basis(tuple(P["normal"]))
-                segs = sp._section_segs(co, tris, np.array(P["point"]), nn, u, v)
-                q = segs.reshape(-1, 2)
-                w = np.array(P["point"]) + q[:, :1] * np.array(u) + q[:, 1:] * np.array(v)
-                at = w[int(np.argmin(w[:, 2]))]
-            else:
-                sug, _ = pour.suggest(co, tris, (), "base", vent_d, 20.0, 1e12, pour_d, t)
-                at = np.array(next(s for s in sug if s["kind"] == "pour")["point"])
-            rods.append({"kind": "pour", "at": [float(at[0]), float(at[1])], "z": float(at[2]), "d": pour_d})
-    P["face"] = face
-    if kind != "face" and spec["vents"]:
-        have = [{"kind": r["kind"], "top": [*r["at"], face], "dir": (0, 0, -1), "d": r["d"], "h": r["z"] - face} for r in rods]
-        info = pour.air_traps(co, tris, have, "base")
-        stuck = 0
-        for p in info["pockets"]:
-            if p["volume"] < vmin:
-                continue
-            q = np.array(p["top"], float)
-            if any(np.hypot(*(q[:2] - r["at"])) < 1.5 * vent_d + r["d"] / 2 for r in rods if r["kind"] == "vent" or not r.get("own")):
-                continue
-            ring = [(0, 0)] + [(math.cos(a) * vent_d / 2, math.sin(a) * vent_d / 2) for a in np.linspace(0, 2 * math.pi, 9)[:-1]]
-            clear = q[2] > face + 1 and tree.ray_cast(Vector((q[0], q[1], q[2] - 0.6)), Vector((0, 0, -1)), q[2] - face)[0] is None and all(
-                (h := tree.ray_cast(Vector((q[0] + a, q[1] + b, q[2] - vent_d)), Vector((0, 0, -1)), max(0.1, q[2] - vent_d - face)))[0] is None for a, b in ring)
-            if clear:
-                rods.append({"kind": "vent", "at": [float(q[0]), float(q[1])], "z": float(q[2]), "d": vent_d})
-            else:
-                stuck += 1
-        if stuck:
-            P["notes"].append(f"{_count(stuck, 'air pocket')} cannot be reached by a straight vent. Tip and tap the mold while pouring the cast.")
-    P["rods"] = rods
-    # --- screws up into the original
-    P["screws"] = []
-    if spec["hold"] == "screws":
-        mine = [r for r in rods if r["kind"] == "pour"]
-        P["screws"] = [[*r["at"], face] for r in mine] if mine else [[float(p[0]), float(p[1]), face] for p in _spots(co, tris, max(0.3, face + 0.3))]
-        if not P["screws"]:
-            P["notes"].append("The original's base is too small for a screw. Glue it down.")
+    _ways(P, latex, co, tris, tree, spouts, settings, (P["point"], P["normal"]) if kind == "halves" else None)
+    face = P["face"]
     # --- the box, in its own frame
     ez = Vector((0, 0, 1))
     if kind == "halves":
@@ -665,6 +674,12 @@ def _key(p, r, sink=0.0, grow=0.0):
     return _cone((p[0], p[1], -sink), (0, 0, 1), r + sink * s + grow, 0.6 * r + grow, h + sink + grow, 40)
 
 
+def _sink(tree, tip, up, rad):
+    """How far a printed plug or vent goes on into the original, so the two are one."""
+    thick = tree.ray_cast(tip + up * 0.3, up)
+    return min(rad * 1.5 + 1.0, 0.5 * thick[3] if thick[0] is not None else 1.0)
+
+
 def build(latex, P, preview=False, progress=None):
     """The solids of the box, in the scan's own coordinates. Returns
     (parts, looks, report): parts to print, and the rubber and the original
@@ -690,8 +705,7 @@ def build(latex, P, preview=False, progress=None):
         tip = at(r, r["z"])
         long = r["z"] - face
         rad = r["d"] / 2
-        thick = mtree.ray_cast(tip - down * 0.3, -down)
-        sink = 0.0 if r.get("own") else min(rad * 1.5 + 1.0, 0.5 * thick[3] if thick[0] is not None else 1.0)
+        sink = 0.0 if r.get("own") else _sink(mtree, tip, -down, rad)
         solo = r["kind"] == "vent" and not r.get("own") and (halves or long > STUB)
         r["late"] = bool(solo and halves and tip.z < -(rad + 0.5))  # under the parting plane: goes in for the second pour
         more = 0.0 if r.get("own") or r["kind"] == "vent" else long * math.tan(math.radians(PLUG_DEG))
