@@ -511,7 +511,7 @@ def _rigid(m, data, L, inp, amt):
         elif left > L["rigid_ok"]:
             sc.add("rigid_risky", f"The best {n}-piece split still leaves {_pct(left)} of the surface catching, and plaster cannot flex.", show=hang)
         else:
-            sc.add("rigid_clean", f"{n} pieces leave only {_pct(left)} overhang, so they pull off clean.", show=seam_[3])
+            sc.add("rigid_clean", f"{n} pieces leave only {_pct(left)} overhang, so they can pull off clean.", show=seam_[3])
         if n > L["rigid_pieces"]:
             sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
         if m["gaps_cm2"]:
@@ -536,7 +536,7 @@ def _support(key, seam_id, mother):
         two = " It does build the flange to brush a two-piece skin against." if seam_id == "two_piece" else ""
         return {"builds": "no", "text": "GnomeShell cannot design this mother mold yet. Its cuts still show where to part the shell." + two}
     if key == "plaster_piece":
-        return {"builds": "no", "text": "GnomeShell cannot build plaster piece molds yet. Its cuts still show where the pieces part."}
+        return {"builds": "yes", "text": "GnomeShell builds the printed box and the dams to pour each plaster piece against, with keys. It follows every piece along its pull first, and does not build a mold that would lock."}
     if seam_id == "two_piece":
         return {"builds": "yes", "text": "GnomeShell builds the mold box for both halves, with keys and a printed bed for the first pour."}
     return {"builds": "yes", "text": "GnomeShell builds the mold box and works out the rubber to mix."}
@@ -546,7 +546,7 @@ def _links(key, seam_id, m, supp):
     out = []
     if key in BRUSHED and supp["builds"] != "no":
         out.append("skin")
-    if key.endswith("_pour"):
+    if key.endswith("_pour") or key == "plaster_piece":
         out.append("box")
     if key in BRUSHED or key == "plaster_piece" or seam_id == "two_piece":
         out.append("cuts")
