@@ -1,4 +1,4 @@
 {
- "version": "0.31.0",
- "notes": "- The Mold tab now shows an estimated cost on the mold methods, from built-in US prices read on December 27, 2026, without shipping or tax. You can still replace any price with your own.\n- A plaster bandage or fiberglass mother mold has no total yet, because no published thickness for them is known."
+ "version": "0.31.1",
+ "notes": "- A plaster with fiber mother mold now lists the glass fiber, and its cost is marked incomplete. With a silicone insert, the insert's silicone is listed and marked the same way.\n- GnomeShell no longer keeps offering the update you already installed."
 }
