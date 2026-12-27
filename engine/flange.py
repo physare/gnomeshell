@@ -150,14 +150,20 @@ class _Map:
             side = np.sqrt(np.maximum((X - s["top"].x) ** 2 + (Y - s["top"].y) ** 2 + s["top"].z ** 2 - past ** 2, 0))
             self.off |= (past > -0.01) & (side < s["d"] / 2 + width + 3 * c)
         self.X, self.Y = X, Y
+        # a gap the original closes in all round (between the legs, say) is filled right across,
+        # so the rubber doesn't leave a hole there for the mother mold to lock through
+        lab, k = sp._label(~inside)
+        edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+        self.hole = ~inside & ~np.isin(lab, edge)
 
     def at(self, g, x, y, out):
         i, j = int(round((x - self.xs[0]) / self.cell)), int(round((y - self.ys[0]) / self.cell))
         return g[i, j] if 0 <= i < len(self.xs) and 0 <= j < len(self.ys) else out
 
     def field(self, width, drop=None):
-        """Below zero where the flange goes: out to width from the outline, and in under the original."""
+        """Below zero where the flange goes: out to width from the outline, right across a closed gap, and in under the original."""
         f = self.d - width
+        f = np.where(self.hole, np.minimum(f, -0.5 * self.cell), f)
         f = np.where(self.off, np.maximum(f, 0.5 * self.cell), f)
         if drop is not None:
             f = np.where(drop, np.maximum(f, 0.5 * self.cell), f)
@@ -165,11 +171,7 @@ class _Map:
 
     def closed(self, x, y):
         """Whether a spot beside the original is closed in all round in the parting plane."""
-        if not hasattr(self, "_lab"):
-            self._lab = sp._label(~self.inside)[0]
-        k = self.at(self._lab, x, y, 0)
-        edge = np.concatenate([self._lab[0], self._lab[-1], self._lab[:, 0], self._lab[:, -1]])
-        return bool(k) and k not in edge
+        return bool(self.at(self.hole, x, y, False))
 
 
 def _grow(g, n):

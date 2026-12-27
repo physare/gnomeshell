@@ -45,6 +45,7 @@ import pour  # noqa: E402
 import web as gapweb  # noqa: E402
 import seam  # noqa: E402
 import flap  # noqa: E402
+import room  # noqa: E402
 import skin  # noqa: E402
 import flange  # noqa: E402
 import photoscan  # noqa: E402
@@ -111,6 +112,7 @@ DEFAULT_SETTINGS = {
     "pour_d_mm": 20.0,
     "pour_h_mm": 30.0,
     "split_big_pieces": True,
+    "piece_room": True,          # room behind an arm or a leg that would hook a rigid shell piece (room.py)
     "seam_t_mm": 0.56,
     "seam_w_mm": 50.0,
     "seam_gap_mm": 0.0,
@@ -844,6 +846,35 @@ def _with_flaps(latex, outer, cards, settings, collar=False):
     return o, collar or ext > 0
 
 
+def _with_room(outer, specs, settings, collar=False, finest=room.CELL):
+    """What the shell is built round with room behind whatever would hold a
+    rigid piece (room.py): (object, whether the pour collar is on it already,
+    what was done). Every piece comes off as it is, or the setting is off:
+    outer itself, untouched. Kept until something it depends on changes."""
+    specs = [q for q in specs or []]
+    if not specs or not settings.get("piece_room", True):
+        return outer, collar, []
+    ext, flare = float(settings.get("pour_extend_mm") or 0), float(settings.get("pour_flare_deg") or 0)
+    co, tris = ms._world_tris(outer)
+    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), [[q.get("hs"), q.get("cells"), q.get("pull")] for q in specs], finest, collar or [ext, flare]])
+    kept = STATE.get("roomy") or {}
+    had = bpy.data.objects.get(room.NAME)
+    if kept.get("key") == key and (not kept["made"] or had is not None):
+        return (had, collar or ext > 0, kept["info"]) if kept["made"] else (outer, collar, kept["info"])
+    if had is not None:
+        ms._remove(had)
+    progress("Checking that every mother mold piece can pull off")
+    base = outer
+    if ext > 0 and not collar and any(ms.held_pieces(outer, specs)):
+        base = ms.make_pour_extension(outer, ext, flare)  # the collar follows the skin's own opening
+    o, info = room.join(base, specs, progress=progress, finest=finest)
+    made = o is not base
+    if base is not outer:
+        ms._remove(base)
+    STATE["roomy"] = {"key": key, "made": made, "info": info}
+    return (o, collar or ext > 0, info) if made else (outer, collar, info)
+
+
 EDGE_CATCH_MM2 = 60.0  # judgment: less of the rubber edge than this in a piece's way isn't worth a word
 
 
@@ -1104,6 +1135,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     plain = outer
     outer, collar = _with_flaps(latex, outer, seam_cards, settings, bool(two))
     flaps = outer is not plain
+    # the shell itself goes round what a rigid piece would hook behind; a test slice still tries the skin's own fit
+    round_, round_collar, roomy = (outer, collar, []) if slices_only else _with_room(outer, piece_specs, settings, collar)
 
     # report progress from inside the build
     steps = {"n": 0}
@@ -1146,8 +1179,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             if not pieces:
                 raise RuntimeError("None of the slices reached the shell. Check the cuts and try again.")
         else:
-            pieces, report = ms.build_shell(outer, auto_cut=False, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame,
-                                            test_slices=False, **kw)
+            pieces, report = ms.build_shell(round_, auto_cut=False, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame,
+                                            test_slices=False, **dict(kw, pour_extend_mm=0.0 if round_collar else kw["pour_extend_mm"]))
             # test slices are a contour skin round the latex whatever the shell style, as with Test slices only
             if pieces and (piece_specs or kw["test_slice_whole"]):
                 progress("Cutting the test slices")
@@ -1345,7 +1378,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         "slices": [{"name": o.name, "through": o.get("slice_through", "")} for o in ms._pieces(tests=True)],
         "open_pieces": open_pieces + two_bad,
         "insert": insert_info, "two_piece": two_info,
-        "seam_cards": len(seam_files), "flap_room": flap_info,
+        "seam_cards": len(seam_files), "flap_room": flap_info, "room": roomy, "room_words": room.words(roomy),
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "scan_dims": [round(x, 1) for x in latex.dimensions],
         "skin": skin_plan if outer is not latex else None,
@@ -2906,7 +2939,7 @@ def results_op(data, busy):
 BUILT_FILE = "built.json"
 SHEETS = {}  # the sheets made since GnomeShell started, for their windows: {id: sheet}
 SHELL_KEYS = ("wall_mm", "bottom_trim_mm", "pour_extend_mm", "pour_flare_deg", "shell_style", "test_slice_mm", "test_slice_style", "test_slice_at",
-              "test_slice_band", "test_slice_whole", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")
+              "test_slice_band", "test_slice_whole", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "piece_room", "peg_d_mm", "peg_len_mm", "peg_clear_mm")
 BOX_KEYS = ("hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm")
 CONTOUR_KEYS = ("contour_mm", "strip_w_mm", "strip_t_mm", "notch_gap_mm", "foot_mm", "bump_r_mm", "stand_h_mm", "stand_wall_mm", "stand_lift_mm")
 TWO_LIMITS = "flange_"  # and the limits by these names, for a two-piece skin
@@ -3683,6 +3716,7 @@ def _pieces_tools(J):
     return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
                 cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
                 with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
+                with_room=lambda outer, collar, voxel: _with_room(outer, J.get("pieces"), s, collar, voxel),
                 catches=lambda plain, outer: _edge_catches(plain, outer, J.get("pieces") or [], s.get("draft_deg", 2.0)))
 
 

@@ -25,6 +25,7 @@ import flap
 import insert as ins
 import mold_shell as ms
 import moldbox
+import room
 import seam
 import skin
 
@@ -357,6 +358,10 @@ def _brushed(J, latex, say, voxel):
         held = J["catches"](plain, round_) if round_ is not plain else []
         if held:
             notes.append(f"Mother mold {' and '.join(map(str, held))} would catch on a seam card's flap coming off. Move the card, the cut or the piece's arrow.")
+    round_, collar, roomy = J["with_room"](round_, kw["pour_extend_mm"] == 0.0, voxel)
+    if collar:
+        kw["pour_extend_mm"] = 0.0
+    notes += room.words(roomy)
     say("Building the mother mold" if mother == "printed" else "Shaping the mother mold")
     shells, rep = _shell(round_, J, kw)
     for o in shells:

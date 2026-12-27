@@ -4940,7 +4940,7 @@ async function showBuild(res) {
   $("#doneOrder").innerHTML = ord.length && steps.length > 1 ? `<h2>Take them off in this order</h2><div class="order">${steps.map((s) =>
     `<div><span class="chip">${ordinal(s)}</span><span>${ord.filter((o) => o.order === s).map((o) => o.name.replace("SHELL_", "Piece ")).join(", ")}</span></div>`).join("")}</div>` :
     ord.length ? '<p class="muted small">The pieces can come off in any order.</p>' : "";
-  const held = res.flap_room?.caught || [], watch = [...(res.two_piece?.notes || []), ...(held.length ? [`Shell piece${held.length > 1 ? "s" : ""} ${held.join(" and ")} would catch on a seam card's flap coming off. Move the card, the cut or the piece's arrow and build again.`] : [])];
+  const held = res.flap_room?.caught || [], watch = [...(res.room_words || []), ...(res.two_piece?.notes || []), ...(held.length ? [`Shell piece${held.length > 1 ? "s" : ""} ${held.join(" and ")} would catch on a seam card's flap coming off. Move the card, the cut or the piece's arrow and build again.`] : [])];
   if (watch.length) $("#doneOrder").innerHTML += `<h2>Watch for</h2><ul class="adv-list">${watch.map((t) => `<li class="less"><span>${advText(t)}</span></li>`).join("")}</ul>`;
   showFolder(res.folder);
   renderOutliner();

@@ -299,6 +299,15 @@ def canonical_normal(n):
     return n
 
 
+FLEX_MM = 2.0            # judgment: how far a rigid piece can be eased sideways past something, the rubber giving way
+HOLD_MM2 = 40.0          # judgment: less of the surface than this held isn't worth a word
+HOLD_POINTS = 1500       # spots looked at on a piece for the answer, and while many cuts are tried
+HOLD_QUICK = 220
+HOLD_EACH = 3            # places tried as rigid pieces for each direction of cut
+HOLD_STEPS = (4.0, 7.0, 11.0, 16.0, 24.0, 36.0, 54.0, 80.0)  # how deep, mm
+HELD = 4.0  # judgment: surface that holds a piece for good counts this many times surface that only faces the wrong way
+
+
 class _PullSearch:
     """Best pull direction for a set of latex faces, fast: face normals are
     binned on a 4-degree grid and tested against a few hundred directions."""
@@ -343,15 +352,130 @@ class _PullSearch:
                 score = score + 0.03 * tot * (1 - self.dirs @ (g / np.linalg.norm(g)))
         for sv in seams:
             score[self.dirs @ np.asarray(sv, float) > 0.05] = np.inf
+        self._last = score, over
         k = int(np.argmin(score))
         if not np.isfinite(score[k]):
             return float("inf"), self.dirs[k]
         return float(over[k]), self.dirs[k]
 
+    def free(self, hold, mask, natural=None, seams=(), tries=6, most=HOLD_QUICK):
+        """The same, for a rigid piece: of the best directions, well apart, the
+        one that leaves the least held. Returns (overhang area, direction, held area)."""
+        over, d = self.best(mask, natural, seams)
+        if not np.isfinite(over):
+            return over, d, float("inf")
+        score, overs = self._last
+        score, best, tot = score.copy(), None, float(self.area[mask].sum())
+        for _ in range(tries):
+            k = int(np.argmin(score))
+            if not np.isfinite(score[k]):
+                break
+            h = hold.area_of(mask, self.dirs[k], most)
+            sc = HELD * h + float(score[k])
+            if best is None or sc < best[0]:
+                best = (sc, float(overs[k]), self.dirs[k], h)
+            if h <= 0.002 * tot:
+                break
+            score[self.dirs @ self.dirs[k] > math.cos(math.radians(14))] = np.inf
+        return best[1:]
+
+
+class Hold:
+    """Whether a rigid mold piece can really come off. The overhang score says
+    how much of the surface faces the wrong way; a hook round an arm is a small
+    share of a figure, yet it holds the piece for good. Here a spot of the piece
+    travels along the pull: if the model is in its way, and still is when the
+    piece is eased FLEX_MM to any side, the spot is held. How far it would have
+    to be eased to get by is how deep the hook is. It is the whole model that can
+    be in the way, not just the part this piece covers."""
+
+    def __init__(self, co, tris, cen, nrm, area, flex=FLEX_MM):
+        self.tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
+        self.cen, self.nrm, self.area, self.flex = cen, nrm, area, flex
+        z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
+        self.on = ~((nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2))  # the open base touches no shell
+        self.eps = max(0.02, float(np.ptp(co, axis=0).max()) * 2e-4)
+
+    def _stuck(self, at, pull, ring, r):
+        """Of these spots, the ones that still can't get by when eased r to any side."""
+        ray = self.tree.ray_cast
+        return np.array([all(ray(p + d * r, pull)[0] is not None for d in ring) for p in at], bool)
+
+    def spots(self, mask, pull, most=HOLD_POINTS):
+        """(the spots, as rows of cen; which are held; how much surface each stands for)"""
+        idx = np.flatnonzero(mask & self.on)
+        if not len(idx):
+            return idx, np.zeros(0, bool), 0.0
+        w = self.area[idx]
+        n, whole = min(most, len(idx)), float(w.sum())
+        # evenly by surface, always the same ones
+        pick = np.unique(idx[np.minimum(np.searchsorted(np.cumsum(w), (np.arange(n) + 0.5) / n * whole), len(idx) - 1)])
+        d = Vector([float(x) for x in pull]).normalized()
+        u = d.orthogonal().normalized()
+        v = d.cross(u)
+        self._ring = [u * math.cos(a) + v * math.sin(a) for a in np.arange(8) * math.pi / 4]
+        self._at = [Vector(c) + Vector(m) * self.eps for c, m in zip(self.cen[pick].tolist(), self.nrm[pick].tolist())]
+        ray = self.tree.ray_cast
+        held = np.array([ray(p, d)[0] is not None for p in self._at], bool)
+        for r in (0.5 * self.flex, self.flex):
+            k = np.flatnonzero(held)
+            if len(k):
+                held[k] = self._stuck([self._at[i] for i in k], d, self._ring, r)
+        return pick, held, whole / len(pick)
+
+    def area_of(self, mask, pull, most=HOLD_QUICK):
+        """How much of the piece's surface is held, mm²."""
+        _, held, each = self.spots(mask, pull, most)
+        return float(held.sum()) * each
+
+    def check(self, mask, pull):
+        """What holds a piece, for the screen: None, or its area, how deep it
+        hooks, and where."""
+        pick, held, each = self.spots(mask, pull)
+        got = float(held.sum()) * each
+        if got < max(HOLD_MM2, 2.5 * each):
+            return None
+        k, d, deep = np.flatnonzero(held), Vector([float(x) for x in pull]).normalized(), np.full(int(held.sum()), self.flex)
+        left = np.arange(len(k))
+        for r in HOLD_STEPS:
+            left = left[self._stuck([self._at[k[i]] for i in left], d, self._ring, r)]
+            if not len(left):
+                break
+            deep[left] = r
+        most = float(np.percentile(deep, 90))
+        P = self.cen[pick[k[deep >= most]]]
+        mid = P[np.argmin(np.linalg.norm(P - np.median(P, axis=0), axis=1))]
+        return {"area_mm2": round(got), "depth_mm": round(most), "at": [round(float(x), 1) for x in mid]}
+
+
+def cells_mask(cen, cells):
+    """Which of these points lie in a piece made of these blocks."""
+    out = np.zeros(len(cen), bool)
+    for hs in cells:
+        m = np.ones(len(cen), bool)
+        for pt, n in hs:
+            m &= (cen - np.array(pt, float)) @ np.array(n, float) >= 0
+        out |= m
+    return out
+
+
+def held_pieces(obj, specs):
+    """For each piece ({"hs" or "cells", "pull"}): what holds it, or None."""
+    co, tris = _world_tris(obj)
+    cen, nrm, area = _tri_data(co, tris)
+    H = Hold(co, tris, cen, nrm, area)
+    out_ = cen + nrm * 0.1  # just off the surface, where the shell is: a face that lies on a cut belongs to the piece it looks at
+    out = []
+    for q in specs or []:
+        pull = np.array(q.get("pull") or (0, 0, 0), float)
+        out.append(None if np.linalg.norm(pull) < 1e-6 else H.check(cells_mask(out_, q.get("cells") or [q.get("hs") or []]), pull))
+    return out
+
 
 def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, frame=None,
                       target_pct=1.0, sample=60000, gain=0.15):
-    """Keep splitting the piece with the most overhang.
+    """Keep splitting: first the piece that is held the most (see Hold), as a
+    rigid shell would never come off it, then the one with the most overhang.
 
     pieces: list of {"id": str, "hs": [(point, normal), ...]} as they stand now,
     or {"id": str, "cells": [[(point, normal), ...], ...]} for a piece made of
@@ -359,7 +483,8 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
     Each new cut splits one piece, upright (any turn) or level. The kept side
     of a cut (normal side) becomes "<piece id>.<cut id>p", the other side
     "<piece id>.<cut id>n". Returns dict(cuts=[{id, parent, point, normal}],
-    before_pct, after_pct, pulls={piece id: the way it comes off})."""
+    before_pct, after_pct, pulls={piece id: the way it comes off},
+    held={piece id: what still holds it})."""
     co, tris = _world_tris(latex_obj)
     cen, nrm, area = _tri_data(co, tris)
     total = float(area.sum())
@@ -370,6 +495,8 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
     ex = np.array(frame[0], float) if frame else np.array([1.0, 0, 0])
     ey = np.array(frame[1], float) if frame else np.array([0, 1.0, 0])
     search = _PullSearch(nrm, area, tol, extra_dirs=[ex, -ex, ey, -ey, ex + ey, ex - ey, -ex + ey, -ex - ey])
+
+    hold = Hold(co, tris, cen, nrm, area)
 
     leaves = []
     for pc in pieces:
@@ -384,8 +511,8 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
             m |= mc
         hs = [h for c in cells for h in c]
         nat = sum((b for _, b in hs), np.zeros(3)) / len(cells)
-        over, d = search.best(m, nat)
-        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "nat": nat, "over": over, "pull": d, "stuck": False})
+        over, d, h = search.free(hold, m, nat)
+        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "nat": nat, "over": over, "held": h, "pull": d, "stuck": False})
     before = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
 
     # upright cuts every 15 degrees plus the box's own axes, and level cuts
@@ -397,49 +524,71 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
     normals.append(np.array([0.0, 0.0, 1.0]))
 
     cuts = []
+    enough = max(HOLD_MM2, 0.001 * total)
     cid = int(next_id)
     while len(leaves) < max_pieces:
         live = [l for l in leaves if not l["stuck"] and np.isfinite(l["over"])]
-        if not live or 100 * sum(l["over"] for l in leaves) / total < target_pct:
+        fast = [l for l in live if l["held"] > enough]
+        if not live or (not fast and 100 * sum(l["over"] for l in leaves) / total < target_pct):
             break
-        L = max(live, key=lambda l: l["over"])
+        L = max(fast, key=lambda l: l["held"]) if fast else max(live, key=lambda l: l["over"])
         m = L["mask"]
         la = float(area[m].sum())
-        best = None
+        tried, hooks = [], None
+        if L["held"] > enough:  # cuts through what holds it are worth a look too, wherever the rest of the surface is
+            pick, on, _ = hold.spots(m, L["pull"], 600)
+            hooks = cen[pick[on]]
         for n in normals:
             proj = cen[m] @ n
             if len(proj) < 50:
                 break
-            for dval in np.percentile(proj, np.linspace(12.5, 87.5, 7)):
+            at = np.percentile(proj, np.linspace(12.5, 87.5, 7))
+            if hooks is not None and len(hooks):
+                at = np.concatenate([at, np.percentile(hooks @ n, (5, 25, 50, 75, 95))])
+            for dval in at:
                 side = (cen @ n - dval) >= 0
                 mp, mn = m & side, m & ~side
                 ap, an = float(area[mp].sum()), float(area[mn].sum())
                 if min(ap, an) < 0.06 * la:
                     continue
-                op, dp = search.best(mp, L["nat"] + n, seams=[-n])
-                on, dn = search.best(mn, L["nat"] - n, seams=[n])
-                sc = op + on
+                sc = search.best(mp, L["nat"] + n, seams=[-n])[0] + search.best(mn, L["nat"] - n, seams=[n])[0]
                 # prefer cuts square to the box, and not stacking layers inside a piece
                 if not (abs(n @ normals[0]) > 0.999 or abs(n @ normals[1]) > 0.999 or n[2] > 0.999):
                     sc += 0.004 * total
                 if any(abs(n @ hn) > 0.95 for _, hn in L["hs"]):
                     sc += 0.004 * total
-                if best is None or sc < best[0]:
-                    best = (sc, n, float(dval), mp, mn, op, on, dp, dn)
-        if best is None or L["over"] - best[0] < max(0.003 * total, gain * L["over"]):
+                if np.isfinite(sc):
+                    tried.append((sc, n, float(dval), mp, mn))
+        # the few best of those, and the best of each direction, tried as rigid pieces
+        tried.sort(key=lambda q: q[0])
+        some, ways = [], {}
+        for k, q in enumerate(tried):
+            seen = ways[id(q[1])] = ways.get(id(q[1]), 0) + 1
+            if k < 4 or (L["held"] > enough and seen <= HOLD_EACH):
+                some.append(q)
+        best = None
+        for sc, n, dval, mp, mn in some:
+            p, q = search.free(hold, mp, L["nat"] + n, [-n]), search.free(hold, mn, L["nat"] - n, [n])
+            sc += p[0] + q[0] - search.best(mp, L["nat"] + n, seams=[-n])[0] - search.best(mn, L["nat"] - n, seams=[n])[0]
+            all_ = sc + HELD * (p[2] + q[2])
+            if best is None or all_ < best[0]:
+                best = (all_, sc, n, dval, mp, mn, p, q)
+        frees = best is not None and L["held"] > enough and L["held"] - best[6][2] - best[7][2] > max(enough / 2, 0.15 * L["held"])
+        if best is None or not (frees or L["over"] - best[1] >= max(0.003 * total, gain * L["over"])):
             L["stuck"] = True
             continue
-        sc, n, dval, mp, mn, op, on, dp, dn = best
+        _, _, n, dval, mp, mn, (op, dp, hp), (on, dn, hn_) = best
         c = cen[m].mean(0)
         point = c - n * (c @ n - dval)
         cuts.append({"id": cid, "parent": L["id"], "point": point.tolist(), "normal": n.tolist()})
         leaves.remove(L)
-        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "nat": L["nat"] + n, "over": op, "pull": dp, "stuck": False})
-        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "nat": L["nat"] - n, "over": on, "pull": dn, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "nat": L["nat"] + n, "over": op, "held": hp, "pull": dp, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "nat": L["nat"] - n, "over": on, "held": hn_, "pull": dn, "stuck": False})
         cid += 1
     after = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
     return {"cuts": cuts, "before_pct": round(100 * before / total, 2), "after_pct": round(100 * after / total, 2),
-            "pulls": {l["id"]: [float(x) for x in l["pull"]] for l in leaves}}
+            "pulls": {l["id"]: [float(x) for x in l["pull"]] for l in leaves},
+            "held": {l["id"]: h for l in leaves for h in [hold.check(l["mask"], l["pull"])] if h}}
 
 
 def _place_cut_plane(name, point, normal, latex_obj):
