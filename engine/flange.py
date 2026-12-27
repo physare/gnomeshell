@@ -271,13 +271,17 @@ def _thin(P, tol):
 
 # ------------------------------------------------------------ how it comes off
 
-def _ways(key_h, thick):
-    """The ways a part may leave: first off the keys, then away. Straight back is tried first."""
+def _ways(key_h, thick, lean=(0.0, 0.0), down=False):
+    """The ways a part may leave: first off the keys, then away. Straight back is
+    tried first. lean: how far the keys lean sideways for each mm they stand up
+    (handlaid.py). down: it may leave downward too, off the bench as it is."""
     out = max(key_h + 1.0, thick + 0.5)
     k = 0.9 * draft()
     first = [(0, 0)] + [(k * x, k * y) for x, y in ((1, 0), (-1, 0), (0.7, 0.7), (-0.7, 0.7), (0, 1))]
     then = [(0, 0, -1), (1, 0, 0), (-1, 0, 0), (0.7, 0.7, 0), (-0.7, 0.7, 0), (0, 1, 0), (0.7, 0, -0.7), (-0.7, 0, -0.7), (0, 0.7, -0.7)]
-    return [((x * out, y * out, -out), d) for x, y in first for d in then]
+    if down:
+        then += [(0, -1, 0), (0.7, -0.7, 0), (-0.7, -0.7, 0), (0, -0.7, -0.7)]
+    return [(((x + lean[0]) * out, (y + lean[1]) * out, -out), d) for x, y in first for d in then]
 
 
 def _caught(tree, pts, thick, way, far, zs=None):
@@ -319,7 +323,7 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
     some = np.arange(0, len(pts), max(1, len(pts) // 400))
     best = None
-    for way in _ways(key_h, thick):
+    for way in _ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False)):
         side = np.array(way[0][:2])
         if side.any() and _bumps(M, part, others, side):
             continue

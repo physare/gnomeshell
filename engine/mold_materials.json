@@ -2147,6 +2147,70 @@
    "max": 20,
    "basis": "judgment"
   },
+  "bandage_shell_mm": {
+   "value": 6,
+   "unit": "mm",
+   "label": "Plaster bandage shell: wall",
+   "min": 2,
+   "max": 50,
+   "basis": "judgment"
+  },
+  "hand_flange_mm": {
+   "value": 50,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: flange, from the skin out",
+   "min": 20,
+   "max": 150,
+   "basis": "judgment"
+  },
+  "hand_shim_mm": {
+   "value": 4,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: printed shim",
+   "min": 2,
+   "max": 15,
+   "basis": "judgment"
+  },
+  "hand_gap_mm": {
+   "value": 0.5,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: gap between shim and skin, filled with clay",
+   "min": 0.1,
+   "max": 5,
+   "basis": "judgment"
+  },
+  "hand_key_mm": {
+   "value": 14,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: keys, across",
+   "min": 8,
+   "max": 40,
+   "basis": "judgment"
+  },
+  "hand_hole_mm": {
+   "value": 7,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: bolt holes",
+   "min": 3,
+   "max": 20,
+   "basis": "judgment"
+  },
+  "hand_bolt_gap_mm": {
+   "value": 100,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: between bolts, least",
+   "min": 30,
+   "max": 400,
+   "basis": "judgment"
+  },
+  "hand_catch_mm": {
+   "value": 0.5,
+   "unit": "mm",
+   "label": "Hand-laid mother mold: deepest catch that still counts as free",
+   "min": 0.1,
+   "max": 5,
+   "basis": "judgment"
+  },
   "waste_pct": {
    "value": 15,
    "unit": "%",
