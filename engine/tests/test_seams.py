@@ -320,6 +320,7 @@ class Advice(unittest.TestCase):
             self.assertEqual(S["held"], 0, name)
             text = " ".join(r["text"] for r in x["reasons"])
             self.assertNotIn("thin web first", text)
+            self.assertIn("no web, but the flange", text)
             if want == "multi_piece":
                 self.assertIn("two halves leave 1 of them locked, because it faces another way", x["seam"]["why"])
                 self.assertEqual(x["seam"]["name"], "Three-piece skin")

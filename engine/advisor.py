@@ -553,16 +553,19 @@ def _flexible(key, m, data, L, inp, amt):
         elif hooks == []:
             sc.note(f"{_pct(catches)} of the surface still catches after the best cuts, but no piece of the mother mold hooks: each comes off when it is eased {_num(m['mother']['ease_mm'])} mm to the side.", show=hang)
     S = (m.get("mother") or {}).get("seams") if brushed and seam_[0] in KINDS else None
-    if S and gaps:  # the seams part in them: only what they leave locked needs a web
-        gaps = S["held"] if seam_[0] == "multi_piece" else S["held_two"]
-        if not gaps:
-            sc.note(("The closed gap parts" if S["gaps"] == 1 else f"All {S['gaps']} closed gaps part") + f" along the seam{'s' if seam_[0] == 'multi_piece' else ''}, so no web is needed.", show={"what": "gaps"})
-    if gaps:
-        other = ""
-        if S and S["more"] and seam_[0] == "two_piece":  # more pieces would do it too, but a web or two is less work
-            what = "it" if gaps == 1 else "them" if not S["held"] else "some of them"
+    if gaps and S:  # the seams part in them, which costs a flange fitted across each instead of a web: as much work, so it weighs the same
+        left, several = S["held"] if seam_[0] == "multi_piece" else S["held_two"], seam_[0] == "multi_piece"
+        free, other, seam_s = gaps - left, "", "seams part" if several else "seam parts"
+        if left and S["more"] and not several:  # more pieces would do it too, but a web or two is less work
+            what = "it" if left == 1 else "them" if not S["held"] else "some of them"
             other = f" Or brush the skin in {'three' if len(S['more']) == 1 else 'four'} pieces: {'a second seam frees' if len(S['more']) == 1 else 'two more seams free'} {what}."
-        sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.{other}", times=min(gaps, 3), show={"what": "gaps"})
+        need = "needs no web, but the flange has to be fitted right across it" if free == 1 else "need no web, but the flange has to be fitted right across each"
+        said = f"The {seam_s} in {'the closed gap' if gaps == 1 else 'both closed gaps' if gaps == 2 else f'all {gaps} closed gaps'}. {'It' if gaps == 1 else 'They'} {need}." if not left else \
+            f"{gaps} closed gap{'s' if gaps > 1 else ''}, and the {seam_s} in {free} of them. Fill the other{'s' if left > 1 else ''} with a thin web first, or the rubber locks through.{other}" if free else \
+            f"{gaps} closed gap{'s' if gaps > 1 else ''} that the {seam_s.split()[0]} {'do' if several else 'does'} not free: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.{other}"
+        sc.add("gap", said, times=min(gaps, 3), show={"what": "gaps"})
+    elif gaps:
+        sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.", times=min(gaps, 3), show={"what": "gaps"})
     if brushed:
         if relief:
             sc.add("relief_brushed", "The model is a flat relief, and pouring over it is quicker than building coats.", "pourbrush")
