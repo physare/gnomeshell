@@ -24,6 +24,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+import keepoff
 import mold_shell as ms
 
 # All judgment, until a skin is brushed against one.
@@ -34,6 +35,7 @@ NEAR = 4.0              # mm to either side of the seam where detail counts as c
 SKIM = 1.5              # and a thin part's flat side: less, or the middle of the part, which is where the seam should run, would count
 DETAIL_W, THIN_W = 3.0, 3.0  # how much worse than plain surface that catches: a mm2 of detail, or of a thin part's side, at the seam
 BENDS_W = 0.35          # and a mm of rise between two spots, so it stays flat where nothing is gained
+KEEP_W = 30.0           # a mm2 of a place marked by hand for the seam to keep off: ten times fine detail
 OFF_W = 0.02            # and a mm away from the flat cut at one spot
 GAP_W = 25.0            # and a mm that the seam misses a closed gap by, at one spot
 ROUNDS = 70
@@ -314,6 +316,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     whether it is clearly better than the flat cut, which else stays. co, tris: the original. webs: its closed gaps.
     width: how far the flange stands out. foot: how far out and how high the
     feet reach that hold it, where it stays flat, as it does round the spouts. The
+    places marked for seams to keep off (keepoff.now) weigh more than all else. The
     report also has "why", what it is good for, and the figures for both."""
     B = Bend(point, normal, 0, 0, 1, np.zeros((2, 2)))
     co, tris = np.asarray(co, float), np.asarray(tris)
@@ -330,6 +333,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     cen = lc[tris].mean(1)
     base = (ln_[:, 1] < -0.98) & (cen[:, 1] < y0 + 0.01 * H + 0.2) | inside
     detail &= ~base
+    off = keepoff.now()
     thin = _thin_sides(lc, tris, cen, ln_, np.array([0, 0, 1.0]), float(L["thin_mm"])) & ~base
 
     g = max(SPACING, float(max(np.ptp(lc[:, 0]), H)) / 90.0)
@@ -360,7 +364,8 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     # taken along +z what faces down and lies above the seam catches; along -z what faces up and lies below it
     E = (down.sum(-1, keepdims=True) - np.cumsum(down, -1)) + (np.cumsum(up, -1) - up)
     at = np.arange(nz)
-    for near, r_ in ((grid(detail[k], each * DETAIL_W, True), NEAR), (grid(thin[k], each * THIN_W * NEAR / SKIM, True), SKIM)):
+    marks = [(grid(off.on((p + np.array([0, 0, B.d])) @ B.R, nrm[k]), each * KEEP_W, True), keepoff.CLEAR + 1.05 * g)] if off else []  # smoothing (_even) takes about a step off the top of a narrow rise
+    for near, r_ in (*marks, (grid(detail[k], each * DETAIL_W, True), NEAR), (grid(thin[k], each * THIN_W * NEAR / SKIM, True), SKIM)):
         c, w = np.cumsum(np.pad(near, ((0, 0), (0, 0), (1, 0))), -1), max(1, int(round(r_ / dz)))
         E += c[..., np.minimum(at + w + 1, nz)] - c[..., np.maximum(at - w, 0)]
     E += OFF_W * np.abs(zs)
@@ -402,6 +407,13 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     c0, c1 = catch(C), catch(C - bent)
     R = B.report = {"detail_mm": [round(d0), round(d1)], "thin_mm": [round(t0), round(t1)], "catch_pct": [round(c0, 1), round(c1, 1)],
                     "gaps": [int(sum(g0)), int(sum(g1))], "length_mm": [round(len0), round(len1)], "off_mm": round(B.most(), 1), "why": []}
+    around = False
+    if off:
+        (k0, over0), (k1, over1) = off.share(lambda q: q @ B.R[2] - B.d), off.share(B.side)
+        around = k1 < 0.5 * k0
+        R["kept_off"] = {"places": len(off), "flat": over0, "bent": over1}
+        if around:
+            R["why"].append("kept")
     if sum(g1) > sum(g0):
         R["why"].append("gap")
     if d0 - d1 >= WORTH_MM:
@@ -412,6 +424,6 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
         R["why"].append("catch")
     # all of it on one scale, as it was looked for
     gain = (c0 - c1) / 100 * total + 2 * NEAR * (DETAIL_W * (d0 - d1) + THIN_W * (t0 - t1))
-    worse = sum(g1) < sum(g0) or c1 > c0 + MORE_PCT or (gain <= 0 and sum(g1) == sum(g0))
+    worse = sum(g1) < sum(g0) or (not around and (c1 > c0 + MORE_PCT or (gain <= 0 and sum(g1) == sum(g0)))) or bool(off and k1 > k0 + 1e-9)
     R["worth"] = bool(R["why"] and not worse and B.most() > 1.0)
     return B

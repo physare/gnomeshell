@@ -13,6 +13,8 @@ import json
 import math
 import os
 
+import keepoff
+
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mold_materials.json")
 DEFAULTS = {"casting": "concrete", "casts": 10, "original": "unknown"}
 RUBBERS = ("latex", "urethane_brush", "silicone_brush", "urethane_pour", "silicone_pour")
@@ -300,11 +302,33 @@ def _seam_skin(m, L, rub):
         {"what": "upright", "limbs": own, "bent": True}
 
 
+def _keeps_off(sc, m, seam_):
+    """Whether this method's seam keeps off the places marked by hand, among the reasons. It takes no points: a crossed place is a choice, not a fault of the material."""
+    k = m.get("kept_off")
+    if not k or seam_ in ("glove", "one_piece"):
+        return
+    one = "the marked place" if k["places"] == 1 else "every marked place"
+    ids = k["slit"] and [0] if seam_ == "slit" else sorted({*k["upright"], *(k["more"] if seam_ == "multi_piece" else [])}) if seam_ in KINDS else []
+    if ids:
+        what = "the marked place" if k["places"] == 1 else "a marked place" if ids == [0] else keepoff.said(ids, k["places"])
+        sc.note(f"No {'side for the slit' if seam_ == 'slit' else 'seam that was tried'} keeps off {one}, so the seam crosses {what}.", False)
+    else:
+        sc.note(f"The {'cuts keep' if seam_ == 'plaster' else 'seam keeps'} off {one}.")
+    if k["blocked"] and seam_ != "plaster":
+        sc.note(f"One more mother mold cut would catch less, but it would cross {'the' if k['places'] == 1 else 'a'} marked place, so it is left out.", False)
+
+
 def line_words(R):
     """What the parting line does, for the screen. R: the report of a bend.Bend."""
+    kept = R.get("kept_off") or {}
+    still = kept.get("bent" if R["worth"] else "flat")
+    less = R["worth"] and "kept" in R["why"] and still
+    over = f" {'It crosses less of' if less else 'It still crosses'} {keepoff.said(still, kept['places'])}{', but does not get past it' if less else ''}. Another parting cut may keep off." if still else ""
     if not R["worth"]:
-        return "The flat cut stays: no line that follows the shape is clearly better."
+        return "The flat cut stays: no line that follows the shape is clearly better." + over
     out = []
+    if "kept" in R["why"] and not still:
+        out.append(f"goes around {keepoff.said([i for i in kept['flat'] if i not in kept['bent']], kept['places'])}")
     if "gap" in R["why"]:
         n = R["gaps"][1] - R["gaps"][0]
         out.append(f"runs through {n} closed gap{'s' if n > 1 else ''} the flat cut misses")
@@ -314,8 +338,8 @@ def line_words(R):
         out.append(f"crosses {R['thin_mm'][1]} mm of the flat side of thin parts instead of {R['thin_mm'][0]} mm")
     if "catch" in R["why"]:
         out.append(f"leaves {R['catch_pct'][1]:g}% of the surface catching instead of {R['catch_pct'][0]:g}%")
-    said = out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1]
-    return f"The parting line leaves the flat cut by up to {R['off_mm']:.0f} mm. It {said}."
+    said = " It " + (out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1]) + "." if out else ""
+    return f"The parting line leaves the flat cut by up to {R['off_mm']:.0f} mm.{said}" + over
 
 
 def _seam_block(m, L):
@@ -721,6 +745,7 @@ def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
     for key, mat in data["materials"].items():
         amt = _amount(key, m, data, L, mat)
         sc, seam_ = _rigid(m, data, L, inp, amt) if key == "plaster_piece" else _flexible(key, m, data, L, inp, amt)
+        _keeps_off(sc, m, "plaster" if key == "plaster_piece" and seam_[0] != "one_piece" else seam_[0])
         mo = mothers[KINDS.get(seam_[0])] if key in BRUSHED else []
         supp = _support(key, seam_[0], mo[0]["id"] if mo else None)
         methods.append({

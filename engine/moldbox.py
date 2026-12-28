@@ -29,6 +29,7 @@ from mathutils.bvhtree import BVHTree
 
 import advisor
 import insert as ins
+import keepoff
 import lap
 import measure
 import mold_shell as ms
@@ -505,7 +506,10 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
     if kind == "halves":
         say("Finding the parting plane")
         P["point"], P["normal"] = _parting(latex, spec)
-        n = P["normal"]
+        n, K = P["normal"], keepoff.now()
+        over = K.crossed(P["point"], n) if K else []
+        if over:
+            P["notes"].append(f"The halves part across {keepoff.said(over, len(K))}." + ("" if spec.get("parting") else " No upright cut that was tried keeps off."))
         cen, nrm, area = ms._tri_data(co, tris)
         d = P["point"].dot(n)
         # The bed opens straight up from the lowest point of whatever is under the
