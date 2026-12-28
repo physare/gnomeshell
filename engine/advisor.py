@@ -95,7 +95,7 @@ def pick_product(key, m, data, L, inp):
     if not given:
         return [], []
     if key == "latex":  # no maker publishes a hardness, so there is nothing to rank them by
-        return given, [{"good": True, "text": "HX-974 makes the thinnest skin of these, which weighs least and comes off most easily. The others make a thicker skin for a mold that is used often.", "source": None}]
+        return given, [{"good": True, "text": "HX-974 makes the thinnest skin of these, which weighs the least and is the easiest to remove. The others make a thicker skin for a mold that is used often.", "source": None}]
     H = data["hardness"]
     aim, why = _aim(mat["rubber"], m, inp, L, H)
 
@@ -272,7 +272,7 @@ def _seam_skin(m, L, rub):
     if gaps >= L["gaps_many"]:
         S = (m.get("mother") or {}).get("seams")
         if not S:
-            return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it has to come off in several pieces.", dict(_shell(m, L)[3], what="cuts")
+            return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it must come off in several pieces.", dict(_shell(m, L)[3], what="cuts")
         two, held, left = {"what": "upright", "limbs": [], "bent": True}, S["held_two"], S["held"]
         if not held:
             return "two_piece", "Two-piece skin", f"{gaps} closed gaps hold a single skin in place. One seam runs through all of them, so two halves do.", two
@@ -284,9 +284,9 @@ def _seam_skin(m, L, rub):
         return "multi_piece", f"{'Three' if n == 3 else 'Four'}-piece skin", f"{locked} {'A second seam on one side of the parting cut' if n == 3 else 'One more seam on each side of the parting cut'} {got}.", {"what": "seams"}
     if r <= reach:
         if gaps:
-            return "slit", "Slit skin", "The closed gap goes right through the skin, so it needs an opening seam and a web across the gap.", {"what": "slit", "main": True, "limbs": []}
+            return "slit", "Slit skin", "The closed gap goes through the skin, so it needs an opening seam and a web across the gap.", {"what": "slit", "main": True, "limbs": []}
         return "glove", "One-piece glove", ("It lifts straight off, so the skin peels off whole." if r <= 1.01 else
-                                            f"The skin stretches {_x(r)} to clear the widest part, within reach for a glove."), None
+                                            f"The skin stretches {_x(r)} to clear the widest part, which a glove allows."), None
     if r <= L["slit_" + rub]:
         body = m.get("body_stretch", r)
         main = body > reach or bool(gaps)
@@ -294,16 +294,16 @@ def _seam_skin(m, L, rub):
         show = {"what": "slit", "main": main, "limbs": own}
         if body > reach:
             return "slit", "Slit skin", f"The skin would have to stretch {_x(body)} to come off whole, so it opens along one seam.{_own_words(m, own)}", show
-        return "slit", "Slit skin", ("The closed gap needs an opening seam and a web across it." if gaps else "The body's own skin peels off whole.") + _own_words(m, own), show
+        return "slit", "Slit skin", ("The closed gap needs an opening seam and a web across it." if gaps else "The skin over the body peels off whole.") + _own_words(m, own), show
     own = _own_openings(m, reach, "upright")
-    return "two_piece", "Two-piece skin", f"The skin would have to stretch {_x(r)}, too far even with one slit. Two halves come away sideways.{_own_words(m, own)}", \
+    return "two_piece", "Two-piece skin", f"The skin would have to stretch {_x(r)}, too far even with one slit. Two halves pull off to the sides.{_own_words(m, own)}", \
         {"what": "upright", "limbs": own, "bent": True}
 
 
 def line_words(R):
     """What the parting line does, for the screen. R: the report of a bend.Bend."""
     if not R["worth"]:
-        return "The flat cut stays: nothing found that follows the shape is clearly better."
+        return "The flat cut stays: no line that follows the shape is clearly better."
     out = []
     if "gap" in R["why"]:
         n = R["gaps"][1] - R["gaps"][0]
@@ -367,12 +367,12 @@ def _casts(sc, key, inp, L):
     if n <= L["few_casts"] and key in ("latex", "plaster_piece"):
         sc.add("few_cheap", f"For {n} cast{'s' if n > 1 else ''}, an inexpensive mold is enough.")
     elif n <= L["few_casts"]:
-        sc.add("few_costly", f"A thick rubber mold is a lot of material for {n} cast{'s' if n > 1 else ''}.")
+        sc.add("few_costly", f"A thick rubber mold uses a large amount of material for {n} cast{'s' if n > 1 else ''}.")
     if n >= L["many_casts"]:
         if key.startswith("urethane"):
-            sc.add("many_urethane", f"For {n} casts, urethane lasts: Polytek quotes 250 to over 1,000 concrete casts.", "pt_life")
+            sc.add("many_urethane", f"For {n} casts, urethane is durable: Polytek quotes 250 to over 1,000 concrete casts.", "pt_life")
         elif key.startswith("silicone") and inp["casting"] == "concrete":
-            sc.add("many_silicone_concrete", f"Over {n} concrete casts, the abrasion wears detail out of silicone.", "reboundtb")
+            sc.add("many_silicone_concrete", f"Over {n} concrete casts, abrasion wears the detail from silicone.", "reboundtb")
         elif key == "latex":
             sc.add("many_latex", f"No maker's figure was found for how many casts latex takes, and you plan {n}.")
         elif key == "plaster_piece":
@@ -473,14 +473,14 @@ def _mothers(m, data, L, inp, kind=None):
         if key == "printed":
             if size > L["print_mm"]:
                 pts -= 25
-                why.append(f"At {_num(m['size'])} mm it prints as many parts that have to be joined.")
+                why.append(f"At {_num(m['size'])} mm it prints as many parts that must be joined.")
             else:
                 pts += 8
                 why.append(f"GnomeShell builds it, and the best cuts found leave {_pct(left)} overhang.")
             if caught:
                 pts -= 12
             if caught and not hooks:
-                why.append(f"Flat cuts still leave {_pct(left)} overhang, so some pieces may hang up.")
+                why.append(f"Flat cuts still leave {_pct(left)} overhang, so some pieces may catch.")
             elif left > L["print_overhang"] and not hooks:
                 why.append("Every piece still comes off.")
         elif key == "bandage":
@@ -492,7 +492,7 @@ def _mothers(m, data, L, inp, kind=None):
                 why.append(f"A {{kg:{kg:.1f}}} cast can push it out of shape.")
             else:
                 pts -= 2
-                why.append("Quick and cheap at this size.")
+                why.append("Fast and inexpensive at this size.")
         elif key == "plaster":
             thick = f"{_num(L['plaster_shell_mm'])} mm"
             w = m["skin_mm2"] * L["plaster_shell_mm"] / 1e6 * _mid(mm["facts"]["density_g_cc"]["value"])
@@ -501,7 +501,7 @@ def _mothers(m, data, L, inp, kind=None):
                 why.append(f"A {_num(L['plaster_shell_mm'])} mm shell would weigh about {{kg:{w:.0f}}}.")
             else:
                 pts -= 4
-                why.append(f"Stiff and cheap. A {_num(L['plaster_shell_mm'])} mm shell weighs about {{kg:{w:.1f}}}.")
+                why.append(f"Stiff and inexpensive. A {_num(L['plaster_shell_mm'])} mm shell weighs about {{kg:{w:.1f}}}.")
         elif key == "paste":
             w = m["skin_mm2"] * mm["facts"]["thickness_mm"]["value"][0] / 1e6 * mm["facts"]["density_g_cc"]["value"]
             pts += 2 if L["large_mm"] <= size < L["fiberglass_mm"] else -3
@@ -516,7 +516,7 @@ def _mothers(m, data, L, inp, kind=None):
                 why.append("Light and stiff on a piece this big.")
             else:
                 pts -= 14
-                why.append(f"More work than it is worth under {_num(L['fiberglass_mm'])} mm.")
+                why.append(f"Not worth the work under {_num(L['fiberglass_mm'])} mm.")
         if hooks:
             why.append(f"{_named(hooks, n)} would hook {_deep(hooks)} behind {_behind(hooks)}.")
         if caught and key in ("plaster", "paste", "fiberglass"):
@@ -575,7 +575,7 @@ def _flexible(key, m, data, L, inp, amt):
             if m["size"] >= L["large_mm"]:
                 sc.add("large_latex", f"At {_num(m['size'])} mm, a thin latex skin stays light: about {{kg:{amt['skin_kg']:.1f}}}.")
             if hooks != [] and catches > thin:
-                sc.add("overhang_thin_skin", f"{_pct(catches)} of the surface still catches after the best cuts, and a thin skin cannot fill it out for the mother mold.", show=hang)
+                sc.add("overhang_thin_skin", f"{_pct(catches)} of the surface still catches after the best cuts, and a thin skin cannot fill those spots for the mother mold.", show=hang)
         else:
             w = amt["skin_kg"]
             if w > L["skin_kg_max"]:
@@ -597,12 +597,12 @@ def _flexible(key, m, data, L, inp, amt):
         elif r > L["block_slit"]:
             sc.add("block_undercut", f"Parts {_x(r)} wider than what is below them sit deep in a stiff block.")
     if rub == "silicone" and (left > L["thin_skin_overhang"] or m["detail_pct"] >= L["detail_share"]):
-        sc.add("release_reach", "Silicone lets go without release agent, which brushes poorly into undercuts and fine detail.", "pt_tin")
+        sc.add("release_reach", "Silicone needs no release agent, which is hard to brush into undercuts and fine detail.", "pt_tin")
     if m["detail_pct"] >= L["detail_share"]:
         if brushed and key == "latex":
             sc.add("detail_latex", f"{_pct(m['detail_pct'])} of the surface is fine detail, and latex shrinks as it dries.", mat["facts"]["shrinkage_pct"]["source"])
         elif not brushed:
-            sc.add("detail_poured", f"{_pct(m['detail_pct'])} of the surface is fine detail, which a poured rubber copies in one go.")
+            sc.add("detail_poured", f"{_pct(m['detail_pct'])} of the surface is fine detail, which a poured rubber copies in a single pour.")
     if key == "latex":
         s = mat["facts"]["shrinkage_pct"]
         sc.add("shrink", (f"Its data sheet lists {s['value'][0]:g} to {s['value'][1]:g}% shrinkage while drying" if s["value"] else "Latex shrinks as it dries, and its maker gives no figure") +
@@ -611,7 +611,7 @@ def _flexible(key, m, data, L, inp, amt):
         if (mat["facts"]["hardness_shore_a"]["value"] or 0) >= 40:
             sc.add("thin_stiff", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and firm rubber can snap thin parts coming off.", show={"what": "thin"})
         else:
-            sc.add("thin_soft", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and soft rubber peels off gently.", show={"what": "thin"})
+            sc.add("thin_soft", f"{_pct(m['thin_pct'])} of the model is under {_num(L['thin_mm'])} mm thick, and soft rubber comes off them gently.", show={"what": "thin"})
     _casts(sc, key, inp, L)
     return sc, seam_
 
@@ -639,7 +639,7 @@ def _rigid(m, data, L, inp, amt):
             if m["gaps_cm2"]:
                 sc.add("rigid_gap", f"{len(m['gaps_cm2'])} closed gap{'s' if len(m['gaps_cm2']) > 1 else ''} may need a loose core.", show={"what": "gaps"})
         if n > L["rigid_pieces"]:
-            sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
+            sc.add("rigid_piece", f"{n} fitted pieces take much work to cast and align.", times=int(n - L["rigid_pieces"]))
     elif cut or lift <= L["rigid_ok"] and not m["gaps_cm2"]:
         n, left = 1, lift
         sc.add("one_piece_rigid", "Nothing catches, so even a rigid mold lifts off in one piece.")
@@ -656,7 +656,7 @@ def _rigid(m, data, L, inp, amt):
         elif not hooks:
             sc.add("rigid_clean", f"{n} pieces leave only {_pct(left)} overhang, so they can pull off clean.", show=seam_[3])
         if n > L["rigid_pieces"]:
-            sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
+            sc.add("rigid_piece", f"{n} fitted pieces take much work to cast and align.", times=int(n - L["rigid_pieces"]))
         if hooks and not sc.out:
             sc.hold_back(f"With the suggested cuts, {_named(hooks, n).lower()} would hook {_deep(hooks)} behind the model, and plaster cannot flex. Cut nearer that place on the Cuts tab.", show={"what": "hooks", "n": n})
         if m["gaps_cm2"]:

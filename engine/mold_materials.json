@@ -386,7 +386,7 @@
      "source": "hx974"
     },
     {
-     "text": "Each coat has to dry before the next: the maker's booklet counts ten days or more for a mold.",
+     "text": "Each coat must dry before the next: the maker's booklet counts ten days or more for a mold.",
      "source": "howto"
     },
     {
@@ -705,7 +705,7 @@
     },
     "resin": {
      "rating": "avoid",
-     "text": "Resin grips urethane rubber hard, so every cast depends on a spray release agent.",
+     "text": "Resin bonds strongly to urethane rubber, so every cast needs a spray release agent.",
      "source": "howto"
     },
     "slip": {
@@ -753,7 +753,7 @@
    },
    "risks": [
     {
-     "text": "Urethane sticks to almost anything. Release agent on the original is not optional: brush on Universal Mold Release and let it dry 30 minutes.",
+     "text": "Urethane bonds to most surfaces. Release agent on the original is not optional: brush on Universal Mold Release and let it dry 30 minutes.",
      "source": "brushtb"
     },
     {
@@ -954,12 +954,12 @@
     },
     "clay_free": {
      "rating": "neutral",
-     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may need a coat of PVA.",
      "source": "pt_clay"
     },
     "clay_water": {
      "rating": "neutral",
-     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may need a coat of PVA.",
      "source": "pt_clay"
     }
    },
@@ -1082,7 +1082,7 @@
     },
     "resin": {
      "rating": "avoid",
-     "text": "Resin grips urethane rubber hard, so every cast depends on a spray release agent.",
+     "text": "Resin bonds strongly to urethane rubber, so every cast needs a spray release agent.",
      "source": "howto"
     },
     "slip": {
@@ -1130,7 +1130,7 @@
    },
    "risks": [
     {
-     "text": "Urethane sticks to almost anything. Release agent on the original is not optional: brush on Universal Mold Release and let it dry 30 minutes.",
+     "text": "Urethane bonds to most surfaces. Release agent on the original is not optional: brush on Universal Mold Release and let it dry 30 minutes.",
      "source": "vytatb"
     },
     {
@@ -1378,12 +1378,12 @@
     },
     "clay_free": {
      "rating": "neutral",
-     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may need a coat of PVA.",
      "source": "pt_clay"
     },
     "clay_water": {
      "rating": "neutral",
-     "text": "No sealer or release agent is needed on clay. A very dry clay may want a coat of PVA.",
+     "text": "No sealer or release agent is needed on clay. A very dry clay may need a coat of PVA.",
      "source": "pt_clay"
     }
    },
@@ -1534,7 +1534,7 @@
    "casting": {
     "concrete": {
      "rating": "avoid",
-     "text": "Bare plaster drinks the water out of concrete and bonds to it. It has to be sealed and released every pour.",
+     "text": "Bare plaster draws the water out of concrete and bonds to it. Seal it and apply release agent for every pour.",
      "source": null
     },
     "plaster": {
@@ -1571,7 +1571,7 @@
     },
     "wood": {
      "rating": "care",
-     "text": "Seal the original, or it swells and grips.",
+     "text": "Seal the original, or it swells and binds.",
      "source": null
     }
    },

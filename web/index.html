@@ -238,7 +238,7 @@
           </div>
           <section class="cast-card" id="castCard" data-in="cast" aria-labelledby="castHead" hidden>
             <div class="cast-top">
-              <h2 id="castHead">Finished cast</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="What the piece weighs once it is out of the mold. Only what is cast counts: not the rubber, the mother mold, the pour spouts and vents, or a silicone insert. Concrete is normal concrete, about 145 lb per cubic foot. A mix with light aggregate weighs less.">?</span>
+              <h2 id="castHead">Finished cast</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The weight of the piece out of the mold. It excludes the rubber, the mother mold, the pour spouts and vents, and a silicone insert. Concrete means normal concrete, about 145 lb per cubic foot. A mix with lightweight aggregate weighs less.">?</span>
               <output id="castKg" aria-live="polite"></output>
             </div>
             <div class="pills cast-mats" id="castMats" role="group" aria-label="Casting material"></div>
@@ -458,7 +458,7 @@
           </details>
 
           <div class="mold-pane" data-in="mold">
-            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Measures this model (size, overhang, stretch, closed gaps, thin parts, detail) and ranks the ways to mold it, with the reasons. A reason with an eye can be pressed to show the place on the model. Seams and cuts shown there are suggestions. The rules are guidance: test on something small first.">?</span></div>
+            <div class="head-row h2help"><h2>Mold advisor</h2><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Measures the model's size, overhang, stretch, closed gaps, thin parts and detail, then ranks the ways to mold it and gives the reasons. Select a reason with an eye to see the place on the model. Seams and cuts shown there are suggestions. The rules are guidance. Test on a small piece first.">?</span></div>
             <div class="fields">
               <label for="advCasting">Casting material<select id="advCasting"></select></label>
               <label for="advCasts">Casts planned<input id="advCasts" type="number" step="1" min="1" max="10000" value="10"></label>
@@ -466,8 +466,9 @@
             </div>
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
+            <h2>Mold design</h2>
             <details class="group" id="twoPanel">
-              <summary><span>Skin in pieces</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A brushed skin in two or more pieces. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Where two halves leave a closed gap locked, a second seam parts one side again, square on the first, with a flange of its own; a third can part the other side. Keys on the flanges make the pieces line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
+              <summary><span>Skin in pieces</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A brushed skin in two or more pieces. A printed flange stands against the original along an upright cut. Brush the first half over the original and onto the flange, remove the flange, then brush the second half against the edge of the first. If two halves leave a closed gap locked, a second seam divides one side again, at a right angle to the first, with its own flange. A third seam can divide the other side. Keys on the flanges align the pieces. The mother mold has room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Set key size and spacing under Limits.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
               <div class="group-body">
                 <div class="row-label">Skin</div>
                 <div class="pills" role="group" aria-label="Skin" id="twoOn"><button type="button" data-v="1">One piece</button><button type="button" data-v="2">Two halves</button><button type="button" data-v="3">Three pieces</button><button type="button" data-v="4">Four pieces</button></div>
@@ -485,7 +486,7 @@
                     <button type="button" class="btn" id="twoMoreSuggest">Suggest a second seam</button>
                     <p class="adv-note" id="twoMoreWhy" role="status" hidden></p>
                   </div>
-                  <div class="row-label help-row">Parting line <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Follows the shape: the parting line leaves the flat cut where that takes it round fine detail or the flat side of a thin part, through a closed gap, or leaves less that catches. The flange, both halves and the mother mold follow it, and all of them still come off along one straight pull. Where nothing better is found, the flat cut stays. Flat cut: straight along the parting cut.">?</span></div>
+                  <div class="row-label help-row">Parting line <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Follows the shape: the parting line leaves the flat cut to go around fine detail or the flat side of a thin part, to pass through a closed gap, or to reduce what catches. The flange, both halves and the mother mold follow it, and all still come off with one straight pull. If nothing better is found, the flat cut is used. Flat cut: straight along the parting cut.">?</span></div>
                   <div class="pills" role="group" aria-label="Parting line" id="twoLine"><button type="button" data-v="shape">Follows the shape</button><button type="button" data-v="flat">Flat cut</button></div>
                   <p class="adv-note" id="twoLineWhy" role="status" hidden></p>
                   <div class="fields">
@@ -511,7 +512,7 @@
               </div>
             </details>
             <details class="group" id="handPanel">
-              <summary><span>Hand-laid mother mold</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A rigid mother mold laid up by hand over the rubber skin, in the pieces of the cuts on the Cuts tab. Printed shims stand on the skin along each parting line, so a piece can be laid up against them. They form its flange, with keys and a point at each bolt hole, and come off before the next piece is laid. Every piece is followed along its arrow first: the shims of a mother mold with a piece that catches are not saved. It goes over the skin planned on the Scan tab, or over a finished skin as scanned. Flange, shim, key and bolt sizes are with Limits below.">?</span><span class="sum-meta mono" id="handSum"></span></summary>
+              <summary><span>Hand-laid mother mold</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A rigid mother mold laid up by hand over the rubber skin, in pieces that follow the cuts on the Cuts tab. Printed shims stand on the skin along each parting line. Each piece is laid up against them, which forms its flange, keys and bolt hole marks. Remove the shims before laying the next piece. Each piece is first checked along its arrow. If a piece catches, the shims are not saved. The mother mold goes over the skin planned on the Scan tab, or over a finished skin as scanned. Set flange, shim, key and bolt sizes under Limits.">?</span><span class="sum-meta mono" id="handSum"></span></summary>
               <div class="group-body">
                 <div class="row-label">Laid up in</div>
                 <div class="pills" role="group" aria-label="Laid up in" id="handMother"><button type="button" data-v="bandage">Plaster bandage</button><button type="button" data-v="plaster">Plaster with fiber</button><button type="button" data-v="paste">Troweled plastic</button><button type="button" data-v="fiberglass">Fiberglass</button></div>
@@ -534,7 +535,7 @@
               </div>
             </details>
             <details class="group" id="boxPanel">
-              <summary><span>Mold box</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A printed box to pour rubber or plaster in, round the original as loaded (a planned skin is not used). Open face: a relief lies on the base and the rubber goes over it. One block: rubber all round, and casts are poured in through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then comes off for the second. Plaster: rigid pieces along the cuts on the Cuts tab, poured one after another against printed dams that form the keys. Plaster does not give, so every piece is followed along its arrow first, and a mold with a piece that catches is not built. The sizes of the box itself (wall, rim, joints, screws, keys) are with Limits below.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
+              <summary><span>Mold box</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A printed box around the original as loaded, for pouring rubber or plaster. A planned skin is not used. Open face: a relief lies on the base and the rubber covers it. One block: rubber on all sides, with casts poured through the base. Two halves: a printed bed holds the original up to an upright cut while the first half is poured, then is removed for the second. Plaster: rigid pieces that follow the cuts on the Cuts tab, poured one at a time against printed dams that form the keys. Plaster does not flex, so each piece is first checked along its arrow, and a mold with a piece that catches is not built. Set the box wall, rim, joint, screw and key sizes under Limits.">?</span><span class="sum-meta mono" id="boxSum"></span></summary>
               <div class="group-body">
                 <div class="row-label">Mold material</div>
                 <div class="pills" role="group" aria-label="Mold material" id="boxMethod"><button type="button" data-v="urethane_pour">Urethane</button><button type="button" data-v="silicone_pour">Silicone</button><button type="button" data-v="plaster_piece">Plaster</button></div>
@@ -542,7 +543,7 @@
                 <div class="pills" role="group" aria-label="Kind of box" id="boxKind"><button type="button" data-v="face">Open face</button><button type="button" data-v="block">One block</button><button type="button" data-v="halves">Two halves</button></div></div>
                 <div id="boxPlasterRow" hidden><div class="row-label">Cuts</div>
                 <div class="pills" role="group" aria-label="Cuts" id="boxPlasterCuts"><button type="button" data-v="yours">Yours</button><button type="button" data-v="suggested">Suggested</button></div></div>
-                <div id="boxOutsideRow" hidden><div class="row-label">Outside<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Plain block: flat all round, the least to print. Follows the shape: printed fillers inside the box take up the room the plaster does not need, so the mold is lighter. Every piece keeps its wall, and a flat band stays at both ends to stand on and to strap. It takes more filament and printing time. Neither has been poured yet; the block is the simpler one to start with.">?</span></div>
+                <div id="boxOutsideRow" hidden><div class="row-label">Outside<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Plain block: flat on all sides, with the least printing. Follows the shape: printed fillers inside the box replace plaster that is not needed, so the mold is lighter. Every piece keeps its wall thickness, with a flat band at both ends for standing and strapping. It uses more filament and printing time. Neither has been poured yet. The block is the simpler one to start with.">?</span></div>
                 <div class="pills" role="group" aria-label="Outside" id="boxOutside"><button type="button" data-v="block">Plain block</button><button type="button" data-v="shape">Follows the shape</button></div></div>
                 <ul class="adv-list" id="boxWhy" role="status"></ul>
                 <div class="fields">
@@ -553,12 +554,12 @@
                 <div class="pills" role="group" aria-label="Parting cut" id="boxPart"></div></div>
                 <div id="boxCutRow"><div class="row-label">Cut line</div>
                 <div class="pills" role="group" aria-label="Cut line" id="boxCut"><button type="button" data-v="none">None</button><button type="button" data-v="side">Down one side</button></div></div>
-                <div id="boxSpotRow"><div class="row-label with-help">Pour opening<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Where casts are poured in. Suggested: through the base where it is wide enough, or a printed plug at the lowest point. Place on model: click a spot that faces the base. The base is then closed around the opening, so it takes more rubber. The place stays on the model when the model is turned or sized. Its diameter is the Pour spout one under Air vents on the Scan tab.">?</span></div>
+                <div id="boxSpotRow"><div class="row-label with-help">Pour opening<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Where casts are poured in. Suggested place: through the base if it is wide enough, or a printed plug at the lowest point. Place on model: click a spot that faces the base. The base then closes around the opening, which takes more rubber. The place stays on the model when you turn or resize it. The diameter is the Pour spout diameter under Air vents on the Scan tab.">?</span></div>
                 <div class="pills" role="group" aria-label="Pour opening" id="boxSpot"><button type="button" data-v="auto">Suggested place</button><button type="button" data-v="hand">Place on model</button></div>
                 <ul class="adv-list" id="boxSpotWhy" role="status"></ul></div>
                 <div class="row-label">Original held by</div>
                 <div class="pills" role="group" aria-label="Original held by" id="boxHold"><button type="button" data-v="screws">Screws</button><button type="button" data-v="glue">Glue</button></div>
-                <div id="boxVentRow"><label class="check" for="boxVents"><input id="boxVents" type="checkbox" checked> Air vents for the cast<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A vent goes straight from each spot where air would stay in the cast to the pour opening. Vent and pour spout diameters are the ones under Air vents on the Scan tab.">?</span></label></div>
+                <div id="boxVentRow"><label class="check" for="boxVents"><input id="boxVents" type="checkbox" checked> Air vents for the cast<span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A straight vent runs from each spot where air would be trapped in the cast to the pour opening. Vent and pour spout diameters are set under Air vents on the Scan tab.">?</span></label></div>
                 <button type="button" class="btn slice-go" id="boxShow">Show the box</button>
                 <div id="boxOut" class="box-out" hidden>
                   <div id="boxPourRow"><div class="row-label">Show</div>
@@ -580,7 +581,7 @@
             <div class="res-list" id="resList"></div>
             <button type="button" class="btn sm" id="resMore" hidden>Show all</button>
             <details class="group" id="priceBox">
-              <summary><span>Prices</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="What the cost estimates use, in US dollars. A built-in price shows its seller and the day it was read. Your own price replaces it for that material, is kept for every scan and stays through updates. Reset goes back to the built-in one.">?</span></summary>
+              <summary><span>Prices</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The prices behind the cost estimates, in US dollars. A built-in price shows its seller and the date it was checked. Your own price replaces it for that material. It applies to every scan and is kept through updates. Reset restores the built-in price.">?</span></summary>
               <div class="group-body">
                 <div id="priceList" class="box-out"></div>
                 <button type="button" class="btn sm" id="priceReset" disabled>Reset all prices</button>

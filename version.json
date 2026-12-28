@@ -1,4 +1,4 @@
 {
-  "version": "0.46.0",
-  "notes": "- Skins in three and four pieces: a second seam parts one side of a two-piece skin again, square on the first, and a third can part the other side. Each seam has its own printed flange with keys, feet and clips, and the mother mold leaves room for every rubber edge.\n- Under Skin in pieces, pick Three pieces or Four pieces. GnomeShell suggests where the second seam frees the most, and puts it on the Cuts tab, where you can move it.\n- Show walks through the work: first flange, piece 1, second flange, and so on. The preview, the build and the build sheet use the same pieces, printed parts and order of work.\n- The Mold advisor recommends more than two pieces only where two halves leave a closed gap locked, and says why. It no longer asks for a web in gaps the seams part in.\n- No skin in three or four pieces has been brushed yet, so try one on something small first."
+  "version": "0.46.1",
+  "notes": "- The Mold tab, the build sheet and the advice use plainer wording.\n- Choices on the Mold tab line up in even rows.\n- Long lists on the Mold tab (products, prices and limits) show their first rows and Show all. Prices and limits can be searched.\n- Skin in pieces, Hand-laid mother mold and Mold box now stand under their own heading, Mold design."
 }
