@@ -1,6 +1,7 @@
 """Rigid mother molds that really come off: what holds a piece, the room made
 behind it, the flange across a closed gap, and the air that has no way out.
 Run: python engine/tests/test_room.py (needs bpy)."""
+import math
 import os
 import sys
 import unittest
@@ -30,11 +31,29 @@ def halves(n):
     return [{"hs": [(p, n)], "pull": n}, {"hs": [(p, back)], "pull": back}]
 
 
-def hook():
-    """A block with an arm out to +x whose end stands up: 25 mm of room between the two, 20 wide, 30 high."""
+def made(*boxes):
     bm = bmesh.new()
-    for lo, hi in (((-15, -20, 0), (15, 20, 80)), ((14, -10, 30), (50, 10, 40)), ((40, -10, 39), (50, 10, 70))):
+    for lo, hi in boxes:
         slab(bm, lo, hi)
+    return shapes._finish("known", bm, 0)
+
+
+ASIDE = {"hs": [([15.0, 0, 0], [1.0, 0, 0])], "pull": [1.0, 0.0, 0.0]}  # what lies past the wall of the shapes below, taken straight off it
+
+
+def plate(gap):
+    """A plate of 30 by 30 held off the wall of a block by a stem of 10 by 10: what lies behind it is 800 mm2 times the gap."""
+    return made(((-15, -20, 0), (15, 20, 80)), ((14, -5, 35), (16 + gap, 5, 45)), ((15 + gap, -15, 25), (20 + gap, 15, 55)))
+
+
+def fin():
+    """A fin across the whole wall of a block that rises at 45 degrees: a piece round it comes off along the fin, and no other way."""
+    bm = bmesh.new()
+    slab(bm, (-15, -20, 0), (15, 20, 80))
+    n = len(bm.verts)
+    slab(bm, (0, -20, -2.5), (50, 20, 2.5))
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.transform(bm, matrix=Matrix.Translation((8, 0, 25)) @ Matrix.Rotation(math.radians(-45), 4, "Y"), verts=bm.verts[n:])
     return shapes._finish("known", bm, 0)
 
 
@@ -102,42 +121,34 @@ class Room(Case):
         self.assertIn("cm³", said)
 
     def test_filled_until_every_piece_comes_off(self):
-        o, specs = shapes.POSED["player"](), halves([1.0, 0.0, 0.0])
-        once, _ = room.join(o, specs)
-        self.assertTrue(any(ms.held_pieces(once, specs)))  # one filling leaves nooks narrower than its grid
-        done, info = room.clear(o, specs)
-        self.assertEqual(ms.held_pieces(done, specs), [None, None])
-        self.assertEqual([q["left"] for q in info], [None, None])
+        o = plate(2.0)
+        once, _ = room.join(o, [ASIDE], finest=4)
+        self.assertIsNotNone(ms.held_pieces(once, [ASIDE])[0])  # one filling leaves what is narrower than its grid
+        done, info = room.clear(o, [ASIDE], finest=4)
+        self.assertEqual(ms.held_pieces(done, [ASIDE]), [None])
+        self.assertIsNone(info[0]["left"])
         self.assertEqual(ms._open_edges(done.data), 0)
-        self.assertAlmostEqual(sum(q["fill_mm3"] for q in info), ms._volume(done) - ms._volume(o), delta=0.02 * ms._volume(done) - 0.02 * ms._volume(o) + 5)
-        self.assertLess(ms._volume(done), 1.1 * ms._volume(once))  # and it does not go on piling up rubber
-        self.assertIn("pull straight off", " ".join(room.words(info)))
+        self.assertAlmostEqual(info[0]["fill_mm3"] / 1600, 1, delta=0.05)  # all turns together: the hollow as it is, and no more
+        self.assertIn("pulls straight off", " ".join(room.words(info)))
 
-    def test_the_hollow_behind_a_hook_is_as_large_as_it_is(self):
-        o, specs = hook(), [{"hs": [([15.0, 0, 0], [1.0, 0, 0])], "pull": [1.0, 0.0, 0.0]}]
-        self.assertGreater(ms.held_pieces(o, specs)[0]["depth_mm"], 20)
-        done, info = room.clear(o, specs)
-        self.assertEqual(ms.held_pieces(done, specs), [None])
-        self.assertAlmostEqual(info[0]["fill_mm3"] / (25 * 20 * 30), 1, delta=0.15)  # 25 long, 20 wide and 30 high, over the arm and behind the finger
+    def test_a_hollow_the_grid_does_not_see_is_still_counted(self):
+        _, info = room.clear(plate(0.6), [ASIDE])
+        self.assertAlmostEqual(info[0]["fill_mm3"] / 480, 1, delta=0.05)
 
     def test_never_said_to_come_off_when_it_does_not(self):
-        o, specs, turns = shapes.POSED["player"](), halves([1.0, 0.0, 0.0]), room.TURNS
+        o, turns = plate(2.0), room.TURNS
         room.TURNS = 1
         try:
-            done, info = room.clear(o, specs)
+            done, info = room.clear(o, [ASIDE], finest=4)
         finally:
             room.TURNS = turns
-        still = ms.held_pieces(done, specs)
-        self.assertTrue(any(still))
+        still = ms.held_pieces(done, [ASIDE])
+        self.assertIsNotNone(still[0])
         self.assertEqual([q["left"] for q in info], still)
         said = " ".join(room.words(info))
-        for q in info:
-            if q["left"]:
-                self.assertIn(f"{q['left']['depth_mm']} mm", said)
-        self.assertRegex(said, r"(does|do) not pull straight off, even with about \d+ cm³")
-        if all(still):
-            self.assertNotIn("leaves a hollow", said)
-            self.assertNotIn("leave a hollow", said)
+        self.assertIn(f"still hooks up to {still[0]['depth_mm']} mm", said)
+        self.assertIn("does not pull straight off, even with about 1 cm³", said)
+        self.assertNotIn("leaves a hollow", said)
 
     def test_a_stopped_filling_leaves_nothing_behind(self):
         o, specs = shapes.POSED["player"](), halves([1.0, 0.0, 0.0])
@@ -159,26 +170,19 @@ class Room(Case):
 
 
 class Turned(Case):
-    """A hook like a J: it holds a piece pulled sideways, and lets it go upward or along the arm's width."""
-
     def look(self, *seams):
-        o, spec = hook(), {"hs": [([15.0, 0, 0], [1.0, 0, 0])], "pull": [1.0, 0.0, 0.0]}
-        H, C = hold(o), ms.Catching(*ms._world_tris(o))
-        return o, spec, H, ms.turned(C, H, spec, seams)
+        o = fin()
+        return o, ms.turned(ms.Catching(*ms._world_tris(o)), hold(o), ASIDE, [np.array(x, float) for x in seams])
 
     def test_the_arrow_that_frees_it_is_found(self):
-        o, spec, _, d = self.look([-1.0, 0, 0])
-        self.assertIsNotNone(ms.held_pieces(o, [spec])[0])
-        self.assertEqual(ms.held_pieces(o, [dict(spec, pull=d.tolist())]), [None])
-        self.assertGreaterEqual(d[0], -0.05)  # not into its neighbor
-
-    def test_only_up_with_neighbors_beside_it(self):
-        o, spec, _, d = self.look([-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0])
-        self.assertGreater(d[2], 0.7)
-        self.assertEqual(ms.held_pieces(o, [dict(spec, pull=d.tolist())]), [None])
+        o, d = self.look([-1, 0, 0])
+        self.assertGreater(ms.held_pieces(o, [ASIDE])[0]["depth_mm"], 5)
+        self.assertLess(abs(d @ [-0.7071, 0, 0.7071]), 0.05)  # in the plane of the fin
+        self.assertGreaterEqual(d[0], -0.05)  # and not into its neighbor
+        self.assertEqual(ms.held_pieces(o, [dict(ASIDE, pull=d.tolist())]), [None])
 
     def test_none_where_none_is_free(self):
-        self.assertIsNone(self.look([-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0])[3])
+        self.assertIsNone(self.look([-1, 0, 0], [0, 1, 0], [0, -1, 0], [0.7071, 0, 0.7071])[1])
 
     def test_the_quick_answer_is_the_full_one(self):
         o = shapes.POSED["player"]()

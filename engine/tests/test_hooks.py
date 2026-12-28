@@ -99,11 +99,10 @@ class Measured(unittest.TestCase):
         self.assertEqual([bool(h) for h in ms.held_pieces(made, parts)], [any(q["piece"] == i and q["left"] for q in info) for i in range(1, len(parts) + 1)])
 
     def test_an_arrow_is_turned_before_anything_else(self):
-        o = test_room.hook()
+        o = test_room.fin()
         s = {"draft_deg": 2.0}
         C, kept = ms.Catching(*ms._world_tris(o)), {}
-        spec = {"hs": [([15.0, 0.0, 0.0], [1.0, 0.0, 0.0])], "pull": [1.0, 0.0, 0.0]}
-        held, parts, _ = measure._held(o, C, [spec], 5.0, s, kept)
+        held, parts, _ = measure._held(o, C, [test_room.ASIDE], 5.0, s, kept)
         self.assertEqual(held, [None])
         self.assertTrue(parts[0]["turned"])
         self.assertEqual(ms.held_pieces(o, parts), [None])
