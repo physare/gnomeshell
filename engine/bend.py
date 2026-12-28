@@ -42,6 +42,7 @@ ROUNDS = 70
 WORTH_MM = 20.0         # mm less of the seam over detail or a thin side
 WORTH_PCT = 0.5         # or this much less of the surface that catches, in % of it
 MORE_PCT = 1.5          # but never more than this much more of it, whatever the seam goes round
+KEPT_PCT = 8.0          # to get past a place marked by hand it may be this much more
 SAMPLES = 300_000
 FOOT_LEAST = 25.0       # mm: to get past a marked place the feet may be this low instead of up to 80 mm
 HAIR = 0.5              # mm: a cut this close beside the parting cut is that cut, grown or shrunk a little by whoever asks
@@ -291,10 +292,12 @@ def _soft(h):
     return h
 
 
-def _past(h, off, R, d, x0, y0, g, most, pin):
+def _past(h, off, R, d, x0, y0, g, most, pin, cost):
     """h moved just past every marked place it still runs over, to the side most
     of the place lies on already, no steeper than allowed. A place it cannot get
-    past without moving what is pinned stays as it was."""
+    past without moving what is pinned, or only with KEPT_PCT more that catches
+    (cost(h), in %), stays as it was."""
+    dear = cost(np.zeros_like(h)) + KEPT_PCT
     for p in off.pts:
         q = p @ R.T - np.array([0, 0, d])
         B = Bend((0, 0, 0), (0, 1, 0), x0, y0, g, h)
@@ -319,7 +322,7 @@ def _past(h, off, R, d, x0, y0, g, most, pin):
                         break
                 if smooth:
                     up = np.where(pin, up, _soft(up))
-            if np.abs(way * up - h)[pin].max(initial=0.0) < 0.05 and np.abs(up).max() <= MOST_OFF:
+            if np.abs(way * up - h)[pin].max(initial=0.0) < 0.05 and np.abs(up).max() <= MOST_OFF and cost(way * up) <= dear:
                 h = way * up
                 break
     return h
@@ -434,15 +437,15 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     E[pin] += 1e6 * (np.abs(zs) > 1e-9)
 
     h = _even(zs[_settle(E, r, BENDS_W * dz)], MOST_SLOPE * g)
+    total = float(area.sum())
+    catch = lambda s: 100 * float(area[~base & (((s > 0) & (ln_[:, 2] < -tol)) | ((s <= 0) & (ln_[:, 2] > tol)))].sum()) / total  # noqa: E731
     if off:
-        h = _past(h, off, B.R, B.d, xs[0], ys[0], g, MOST_SLOPE * g, pinned(min(foot[1], FOOT_LEAST)))
+        h = _past(h, off, B.R, B.d, xs[0], ys[0], g, MOST_SLOPE * g, pinned(min(foot[1], FOOT_LEAST)), lambda h: catch(cen[:, 2] - Bend(point, normal, xs[0], ys[0], g, h).at(cen[:, 0], cen[:, 1])))
     B = Bend(point, normal, xs[0], ys[0], g, h)
 
     # against the flat cut
     C = cen[:, 2]
     bent, hv = B.at(cen[:, 0], cen[:, 1]), B.at(lc[:, 0], lc[:, 1])
-    total = float(area.sum())
-    catch = lambda s: 100 * float(area[~base & (((s > 0) & (ln_[:, 2] < -tol)) | ((s <= 0) & (ln_[:, 2] > tol)))].sum()) / total  # noqa: E731
     (d0, t0), len0 = _crossed(lc, tris, np.zeros(len(lc)), (detail, thin))
     (d1, t1), len1 = _crossed(lc, tris, hv, (detail, thin))
     through = lambda f: [a + 1.0 < f(q) < b - 1.0 for q, (a, b) in gaps]  # noqa: E731
@@ -467,6 +470,6 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
         R["why"].append("catch")
     # all of it on one scale, as it was looked for
     gain = (c0 - c1) / 100 * total + 2 * NEAR * (DETAIL_W * (d0 - d1) + THIN_W * (t0 - t1))
-    worse = sum(g1) < sum(g0) or (not around and (c1 > c0 + MORE_PCT or (gain <= 0 and sum(g1) == sum(g0)))) or bool(off and k1 > k0 + 1e-9)
+    worse = sum(g1) < sum(g0) or c1 > c0 + (KEPT_PCT if around else MORE_PCT) or (not around and gain <= 0 and sum(g1) == sum(g0)) or bool(off and k1 > k0 + 1e-9)
     R["worth"] = bool(R["why"] and not worse and B.most() > 1.0)
     return B

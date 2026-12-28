@@ -782,7 +782,8 @@ def _keep_now():
     if not STATE.get("keep_off") or not STATE.get("latex") or STATE["latex"] not in bpy.data.objects:
         return None
     latex = bpy.data.objects[STATE["latex"]]
-    key, had = [_shape_key(latex), _keep_key()], STATE.get("keep_made") or {}
+    key = [latex.data.as_pointer(), len(latex.data.vertices), [tuple(c) for c in latex.bound_box], [tuple(r) for r in latex.matrix_world], _keep_key()]  # cheap: it is asked often
+    had = STATE.get("keep_made") or {}
     if had.get("key") != key:
         STATE["keep_made"] = had = {"key": key, "K": keepoff.KeepOff(*ms._world_tris(latex), _keep_places())}
     return had["K"]
