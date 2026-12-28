@@ -94,7 +94,7 @@ def _in(cells, pts, slack=0.0):
     for c in cells:
         m = np.ones(len(pts), bool)
         for p, n in c:
-            m &= (pts - p) @ n >= -slack
+            m &= ms.past_cut(pts, p, n) >= -slack  # a mother mold laid up by hand may part along a line that follows the shape
         got |= m
     return got
 

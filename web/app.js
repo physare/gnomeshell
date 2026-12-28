@@ -3781,7 +3781,7 @@ function piecesArgs(id, pick) {
   const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
   const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
   const several = !ownTwo && !cardsOn && brushed && x.seam.id === "multi_piece" && M.multi ? ADV.r.measures.mother.seams.more : null; // more pieces, as the advisor found them
-  const seam = ownTwo || several ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: mother === "printed" && !contourStyle() && !several ? "shape" : "flat", ...(several ? { more: several } : {}) } : null;
+  const seam = ownTwo || several ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: several ? "flat" : "shape", ...(several ? { more: several } : {}) } : null;
   const cards = seam !== "slit" || !brushed ? [] : cardsOn ? seamSpecs() :
     [...(show.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...(show.limbs || []).map((i) => P.limbs[i]).filter((o) => o?.card).map(limbCard).map(cardSpec)];
   // the cuts: the person's own once there are any, unless they don't part the shell where the skin parts
@@ -4531,7 +4531,7 @@ const twoCount = () => (S.two?.on ? 2 + twoMore().length : 1);
 const seamSpec = (x) => ({ point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), side: x.side });
 function twoSpec() { // what a build gets, or null
   const x = S.two?.on && S.scan && skinIs() ? twoPick() : null;
-  return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" || contourStyle() ? "flat" : "shape", ...(twoMore().length ? { more: twoMore().map(seamSpec) } : {}) } : null; // the strips of a contour shell run along flat cuts
+  return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" ? "flat" : "shape", ...(twoMore().length ? { more: twoMore().map(seamSpec) } : {}) } : null;
 }
 const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
   ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k]), spec?.line === "shape" && !spec.more ? S.spare : 0]);
@@ -4715,7 +4715,7 @@ function twoRender() {
   $("#twoShow").hidden = !orig || fresh; $("#twoShow").disabled = !!twoTrouble();
   $("#twoShow").textContent = r ? "Show the flange again" : "Show the flange";
   $("#twoOut").hidden = !fresh;
-  const said = n > 2 ? "With more than two pieces the parting line stays on the flat cut, so the other seams stand square on it." : S.two.line !== "flat" && contourStyle() ? "The strips of a contour shell run along flat cuts, so the flat cut is used." : (fresh && r.line?.text) || "";
+  const said = n > 2 ? "With more than two pieces the parting line stays on the flat cut, so the other seams stand square on it." : (fresh && r.line?.text) || "";
   $("#twoLineWhy").textContent = said; $("#twoLineWhy").hidden = !said;
   if (!fresh) return;
   $("#twoKv").innerHTML = twoNumbers(r);

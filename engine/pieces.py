@@ -658,7 +658,8 @@ def make(latex, J, most=FINE, progress=None):
         if hand is None:  # on the model itself, once for the rough look and the good one
             R = J["hand_round"](_fill(J, latex, J["webs"]) if J.get("webs") else latex)
             try:
-                hand = J["hand_made"] = {"P": J["hand_plan"](R), "plan": R["plan"]}
+                with ms.bending(J.get("bend")):
+                    hand = J["hand_made"] = {"P": J["hand_plan"](R), "plan": R["plan"]}
             except handlaid.Trouble as e:
                 raise Trouble(str(e))
     with quick(size / (150.0 if most <= ROUGH else 330.0)), ms.bending(J.get("bend")):
