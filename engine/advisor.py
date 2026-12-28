@@ -150,7 +150,7 @@ class _Score:
         self.P = data["points"]
         self.total = float(self.P["start"])
         self.reasons = []
-        self.out = False
+        self.out = self.held = False
 
     def add(self, key, text, source=None, times=1, show=None):
         """show: what of measure.py's places the reason is about, for the screen to mark on the model."""
@@ -165,10 +165,15 @@ class _Score:
         self.out = True
         self.reasons.append({"good": False, "points": -100, "text": text, "source": source, "show": show})
 
+    def hold_back(self, text, show=None):
+        """Something has to be done about the shape first, so it is Possible at best, whatever its points."""
+        self.held = True
+        self.reasons.append({"good": False, "points": 0, "text": text, "source": None, "show": show, "first": True})
+
     def verdict(self):
         if self.out or self.total < self.P["possible_from"]:
             return "unsuitable"
-        return "suited" if self.total >= self.P["suited_from"] else "possible"
+        return "suited" if self.total >= self.P["suited_from"] and not self.held else "possible"
 
 
 def _is_relief(m, L):
@@ -183,6 +188,55 @@ def _best_cut(m, enough):
         if o <= enough:
             return k, o
     return min(m["cuts"], key=lambda c: (c[1], c[0]))
+
+
+def _shell(m, L, two=False):
+    """The pieces the mother mold is judged by: how many, what still catches on
+    them, which of them hook ([], or None when that was never looked at), and
+    what of measure.py's places they are. It is measured on what the shell lies
+    against (measure.mother). two: parted where a two-piece skin parts."""
+    M = m.get("mother") or {"cuts": m["cuts"]}
+    if two and M.get("two"):
+        n, left = M["two"]["cuts"]
+        return n, left, M["two"]["hooks"], {"of": "mother", "two": True, "n": n}
+    n, left = _best_cut(M, L["rigid_ok"])
+    hooks = M.get("hooks")
+    if hooks is None:
+        return n, left, None, {"n": n}
+    free = [c for c in M["cuts"] if not hooks[str(c[0])]]
+    if hooks[str(n)] and free:  # rather pieces that all come off than a little less that catches
+        n, left = free[-1]
+    return n, left, hooks[str(n)], {"of": "mother", "n": n}
+
+
+def _named(hooks):
+    """ "Piece 2", "Pieces 2 and 3": numbered as on the Cuts tab."""
+    k = [str(h["piece"]) for h in hooks]
+    return f"Piece {k[0]}" if len(k) == 1 else f"Pieces {', '.join(k[:-1])} and {k[-1]}"
+
+
+def _deep(hooks):
+    d = max(h["depth_mm"] for h in hooks)
+    return f"{'up to ' if len(hooks) > 1 else ''}{_num(d)} mm"
+
+
+def _hook_words(hooks, thickens):
+    """Which pieces of the mother mold hook, how deep, and what frees them.
+    thickens: whether the skin's own rubber can fill the hollow."""
+    freed, cm3, one = [h for h in hooks if h.get("freed")], sum(h.get("fill_mm3") or 0 for h in hooks) / 1000, len(hooks) == 1
+    fill = f"illing the {'hollow' if one else 'hollows'} there over the skin"
+    much = f"{'less than 1' if cm3 < 1 else 'about ' + _num(_rough(cm3))} cm³ of {'thickened rubber' if thickens else 'soft clay'}."
+    said = f"{_named(hooks)} of the mother mold would hook {_deep(hooks)} behind the model, and a rigid shell cannot come past that. "
+    if not freed:
+        return said + f"No single further cut that was tried frees {'it' if one else 'any of the deepest' if len(hooks) > 3 else 'any of them'}. F{fill} does: {much}"
+    if len(freed) == len(hooks):
+        return said + f"One more cut through {'it' if one else 'each'} frees {'it' if one else 'them'}, and so does f{fill}: {much}"
+    return said + f"One more cut through {'it' if len(freed) == 1 else 'each'} frees {_named(freed).lower()}. F{fill} frees {'both' if len(hooks) == 2 else 'all of them'}: {much}"
+
+
+def _rough(x):
+    """An estimate without more figures than it has: 42.7 is about 45."""
+    return round(x) if x < 10 else 5 * round(x / 5) if x < 100 else 10 * round(x / 10)
 
 
 def _own_openings(m, reach, where):
@@ -204,7 +258,7 @@ def _seam_skin(m, L, rub):
     """How a brushed skin comes off: (seam, its name, why, where it goes)."""
     r, gaps, reach = m["stretch"], len(m["gaps_cm2"]), L["glove_" + rub]
     if gaps >= L["gaps_many"]:
-        return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it has to come off in several pieces.", {"what": "cuts", "n": m["cuts"][-1][0]}
+        return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it has to come off in several pieces.", dict(_shell(m, L)[3], what="cuts")
     if r <= reach:
         if gaps:
             return "slit", "Slit skin", "The closed gap goes right through the skin, so it needs an opening seam and a web across the gap.", {"what": "slit", "main": True, "limbs": []}
@@ -366,10 +420,14 @@ def _span(v, unit=" mm"):
     return " to ".join(dict.fromkeys(_num(x) for x in v)) + unit
 
 
-def _mothers(m, data, L, inp):
-    """The rigid shells a thin skin can go in, best first."""
-    kg, size, left = _weights(m, data, inp), m["size"], m["cuts"][-1][1]
-    n = _best_cut(m, L["rigid_ok"])[0]
+def _mothers(m, data, L, inp, two=False):
+    """The rigid shells a thin skin can go in, best first. two: round a two-piece skin."""
+    kg, size = _weights(m, data, inp), m["size"]
+    n, left, hooks, _ = _shell(m, L, two)
+    # what hooks decides; how much catches only where that was not looked at
+    caught = left > L["print_overhang"] if hooks is None else bool(hooks)
+    hang = "" if not caught else f"Flat cuts still leave {_pct(left)} overhang, so some pieces may hang up." if hooks is None else \
+        f"{_named(hooks)} would hook {_deep(hooks)} behind the model."
     out = []
     for key, mm in data["mothers"].items():
         pts, why, w, thick = 70.0, [], None, _span(mm["facts"]["thickness_mm"]["value"])
@@ -380,9 +438,11 @@ def _mothers(m, data, L, inp):
             else:
                 pts += 8
                 why.append(f"GnomeShell builds it, and the best cuts found leave {_pct(left)} overhang.")
-            if left > L["print_overhang"]:
+            if caught:
                 pts -= 12
-                why.append(f"Flat cuts still leave {_pct(left)} overhang, so some pieces may hang up.")
+                why.append(hang)
+            elif left > L["print_overhang"]:
+                why.append("Every piece still comes off.")
         elif key == "bandage":
             if size > L["bandage_mm"]:
                 pts -= 40
@@ -417,11 +477,13 @@ def _mothers(m, data, L, inp):
             else:
                 pts -= 14
                 why.append(f"More work than it is worth under {_num(L['fiberglass_mm'])} mm.")
-        if left > L["print_overhang"] and key in ("plaster", "paste", "fiberglass"):
+        if hooks and key != "printed":
+            why.append(hang)
+        if caught and key in ("plaster", "paste", "fiberglass"):
             pts += 4
             why.append("Hand-laid parting lines can follow the undercuts.")
         out.append({"id": key, "name": mm["name"], "example": mm["example"], "points": pts, "why": " ".join(why),
-                    "verdict": "suited" if pts >= 65 else "possible" if pts >= 45 else "unsuitable",
+                    "verdict": "suited" if pts >= 65 and not hooks else "possible" if pts >= 45 else "unsuitable",
                     "pieces": n, "risks": mm["risks"], "facts": mm["facts"] if key != "fiberglass" else dict(mm["facts"], thickness_mm={"value": round(t, 1), "source": None, "note": "the layers set under Limits"}), "thickness": thick, "weight_kg": w})
     return sorted(out, key=lambda o: -o["points"])
 
@@ -433,10 +495,18 @@ def _flexible(key, m, data, L, inp, amt):
     brushed = key in BRUSHED
     _common(sc, mat, inp, data)
     relief, left, r = _is_relief(m, L), m["cuts"][-1][1], m["stretch"]
-    hang = {"what": "overhang", "n": m["cuts"][-1][0]}
     seam_ = _seam_skin(m, L, rub) if brushed else _seam_block(m, L)
     sc.add(seam_[0], seam_[2], show=seam_[3])
-    gaps = len(m["gaps_cm2"])
+    gaps, hooks = len(m["gaps_cm2"]), None
+    if brushed:  # the mother mold, on what it lies against
+        n, catches, hooks, at = _shell(m, L, seam_[0] == "two_piece")
+        hang, thin = dict(at, what="overhang"), L["thin_skin_overhang"]
+        if hooks:
+            sc.hold_back(_hook_words(hooks, key != "latex"), show=dict(at, what="hooks"))
+        elif catches <= thin:
+            sc.note(f"The best cuts leave {_pct(catches)} overhang, so a rigid shell comes off the skin cleanly.")
+        elif hooks == []:
+            sc.note(f"{_pct(catches)} of the surface still catches after the best cuts, but no piece of the mother mold hooks: each comes off when it is eased {_num(m['mother']['ease_mm'])} mm to the side.", show=hang)
     if gaps:
         sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.", times=min(gaps, 3), show={"what": "gaps"})
     if brushed:
@@ -447,18 +517,20 @@ def _flexible(key, m, data, L, inp, amt):
         if key == "latex":
             if m["size"] >= L["large_mm"]:
                 sc.add("large_latex", f"At {_num(m['size'])} mm, a thin latex skin stays light: about {{kg:{amt['skin_kg']:.1f}}}.")
-            if left > L["thin_skin_overhang"]:
-                sc.add("overhang_thin_skin", f"{_pct(left)} of the surface still catches after the best cuts, and a thin skin cannot fill it out for the mother mold.", show=hang)
+            if hooks:
+                sc.add("overhang_thin_skin", "A thin latex skin cannot fill a hollow out for the mother mold, so that takes clay between the two.", show=hang)
+            elif hooks is None and catches > thin:
+                sc.add("overhang_thin_skin", f"{_pct(catches)} of the surface still catches after the best cuts, and a thin skin cannot fill it out for the mother mold.", show=hang)
         else:
             w = amt["skin_kg"]
             if w > L["skin_kg_max"]:
                 sc.add("too_heavy_skin", f"The skin alone weighs about {{kg:{w:.0f}}}, hard to peel and hold.")
             elif w > L["skin_kg"]:
                 sc.add("heavy_skin", f"The skin weighs about {{kg:{w:.0f}}}.")
-            if left > L["thin_skin_overhang"]:
-                sc.add("overhang_fill", f"{_pct(left)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "urefil", show=hang)
-        if left <= L["thin_skin_overhang"]:
-            sc.note(f"The best cuts leave {_pct(left)} overhang, so a rigid shell comes off the skin cleanly.")
+            if hooks:
+                sc.add("overhang_fill", "This rubber can be thickened to fill the hollow for the mother mold.", "urefil", show=hang)
+            elif hooks is None and catches > thin:
+                sc.add("overhang_fill", f"{_pct(catches)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "urefil", show=hang)
     else:
         v = amt["l"]
         if v > L["block_l_max"]:
@@ -505,15 +577,17 @@ def _rigid(m, data, L, inp, amt):
         n, left = _best_cut(m, L["rigid_ok"])
         seam_ = ("two_piece" if n == 2 else "multi_piece", "Two-piece mold" if n == 2 else f"{n}-piece mold",
                  f"The best {n}-piece split leaves {_pct(left)} overhang.", {"what": "cuts", "n": n})
-        hang = {"what": "overhang", "n": n}
+        hang, hooks = {"what": "overhang", "n": n}, (m.get("hooks") or {}).get(str(n))
         if left > L["rigid_max"]:
             sc.rule_out(f"The best {n}-piece split still leaves {_pct(left)} of the surface catching, and plaster cannot flex.", show=hang)
         elif left > L["rigid_ok"]:
             sc.add("rigid_risky", f"The best {n}-piece split still leaves {_pct(left)} of the surface catching, and plaster cannot flex.", show=hang)
-        else:
+        elif not hooks:
             sc.add("rigid_clean", f"{n} pieces leave only {_pct(left)} overhang, so they can pull off clean.", show=seam_[3])
         if n > L["rigid_pieces"]:
             sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
+        if hooks and not sc.out:
+            sc.hold_back(f"{_named(hooks)} would hook {_deep(hooks)} behind the model, and plaster cannot flex. Cut nearer that place on the Cuts tab.", show={"what": "hooks", "n": n})
         if m["gaps_cm2"]:
             sc.add("rigid_gap", f"{len(m['gaps_cm2'])} closed gap{'s' if len(m['gaps_cm2']) > 1 else ''} would need a loose core.", show={"what": "gaps"})
     if m["thin_pct"] >= L["thin_share"]:
@@ -569,21 +643,21 @@ def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
     data = data or load_data()
     inp = check_inputs(data, inputs)
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
-    methods, mothers = [], _mothers(m, data, L, inp)
+    methods, mothers = [], {two: _mothers(m, data, L, inp, two) for two in (False, True)}
     ranked = {k: pick_product(k, m, data, L, inp) for k in data["materials"]}
     picks = {k: inp["products"].get(k) or ps[0]["id"] for k, (ps, _) in ranked.items() if ps}
     data = with_products(data, picks)
     for key, mat in data["materials"].items():
         amt = _amount(key, m, data, L, mat)
         sc, seam_ = _rigid(m, data, L, inp, amt) if key == "plaster_piece" else _flexible(key, m, data, L, inp, amt)
-        mo = mothers if key in BRUSHED else []
+        mo = mothers[seam_[0] == "two_piece"] if key in BRUSHED else []
         supp = _support(key, seam_[0], mo[0]["id"] if mo else None)
         methods.append({
             "id": key, "name": mat["name"], "example": mat["example"], "product": picks.get(key), "product_why": ranked[key][1],
             "products": [{"id": p["id"], "name": p["name"], "use": p["use"], "best": i == 0} for i, p in enumerate(ranked[key][0])], "verdict": sc.verdict(), "score": round(sc.total, 1), "out": sc.out,
             "seam": {"id": seam_[0], "name": seam_[1], "why": seam_[2]}, "seam_show": seam_[3],
             "mother": mo[0]["name"] + " mother mold" if mo else "No mother mold", "mothers": mo,
-            "reasons": sorted(sc.reasons, key=lambda r: (r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
+            "reasons": sorted(sc.reasons, key=lambda r: (not r.get("first"), r["good"] == (sc.verdict() == "unsuitable"), -abs(r["points"]))),  # what decided it first
             "amount": _rounded(amt),
             "risks": mat["risks"] + (mo[0]["risks"] if mo else []), "facts": {k: f for k, f in mat["facts"].items() if k not in SHEET_FACTS}, "support": supp, "links": _links(key, seam_[0], m, supp)})
     rank = {"suited": 0, "possible": 1, "unsuitable": 2}

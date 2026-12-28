@@ -525,10 +525,10 @@ class Hold:
                 held[k] = self._stuck([self._at[i] for i in k], d, self._ring, r)
         return pick, held, whole / len(pick)
 
-    def check(self, mask, pull):
+    def check(self, mask, pull, most=HOLD_POINTS):
         """What holds a piece, for the screen: None, or its area, how deep it
-        hooks, and where."""
-        pick, held, each = self.spots(mask, pull)
+        hooks, and where. most: spots to look at, fewer for a first glance."""
+        pick, held, each = self.spots(mask, pull, most)
         got = float(held.sum()) * each
         if got < max(HOLD_MM2, 2.5 * each):
             return None
