@@ -60,11 +60,13 @@ function openingItems(places, show, size) {
 function piecesOf(places, show) {
   const M = show.of ? places[show.of] || {} : places, n = show.n; // of: "mother" or "plaster"
   const k = show.kind || "two"; // a skin in two halves, or in more pieces ("multi")
-  return show.two ? { cuts: M[k], overhang: M[`${k}_overhang`], freed: M[`${k}_freed`], hooks: M[`${k}_hooks`] } :
-    { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], hooks: M.hooks?.[n] };
+  return show.two ? { cuts: M[k], overhang: M[`${k}_overhang`], freed: M[`${k}_freed`], freedParts: M[`${k}_freed_parts`], hooks: M[`${k}_hooks`] } :
+    { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], freedParts: M.freed_parts?.[n], hooks: M.hooks?.[n] };
 }
 // the cuts a reason goes on to the Cuts tab with: those that free what hooks too, where there are any
 export const cutsOf = (places, show) => { const p = piecesOf(places, show); return (show.what === "hooks" && p.freed) || p.cuts; };
+// their pieces, where one of them only comes off with its arrow turned (else null)
+export const turnedOf = (places, show) => { const p = piecesOf(places, show), parts = show.what === "hooks" && p.freed ? p.freedParts : p.overhang; return parts?.some((q) => q.turned) ? parts : null; };
 function seamItems(places, show, size) {
   if (show.what === "slit") {
     const s = places.slit, out = [];

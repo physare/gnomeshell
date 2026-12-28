@@ -74,6 +74,20 @@ def quick(voxel):
         ms._apply_booleans, ms._offset_solid = slow, grow
 
 
+_EXACT = ms._apply_booleans, ms._offset_solid
+
+
+@contextlib.contextmanager
+def exact():
+    """Within quick: the build's own grids and solver, for what is said in numbers."""
+    was = ms._apply_booleans, ms._offset_solid
+    ms._apply_booleans, ms._offset_solid = _EXACT
+    try:
+        yield
+    finally:
+        ms._apply_booleans, ms._offset_solid = was
+
+
 def lighter(obj, most, name="ms_look"):
     """A copy of the model with about `most` triangles, closed like the model is."""
     me = obj.data.copy()
@@ -143,7 +157,7 @@ def _air(original, J, spouts):
     """Where air stays when the cast is poured, with no vent there yet: how
     many places, how much, and the surface under it (3 corners a triangle)."""
     s = J["settings"]
-    co, tris = ms._world_tris(original)
+    co, tris = ms.outside(original)
     least = float(s.get("vent_min_mm3") or 100)
     _, info = pour.suggest(co, tris, spouts, str(s.get("pour_from", "base")), float(s.get("vent_d_mm") or 6), float(s.get("vent_h_mm") or 20), least,
                            float(s.get("pour_d_mm") or 20), float(s.get("pour_h_mm") or 30))
@@ -400,12 +414,17 @@ def _brushed(J, latex, say, voxel):
     round_, collar, roomy = J["with_room"](round_, kw["pour_extend_mm"] == 0.0, voxel, outer if two else None)
     if collar:
         kw["pour_extend_mm"] = 0.0
-    notes += room.words(roomy)
     say("Building the mother mold")
     shells, rep = _shell(round_, J, kw)
     for o in shells:
         n = o.name[len(ms.PIECE_PREFIX):]
         out.append(_piece(o, o.name, f"Mother mold {n}", mother, "shell", list(o.get("pull_direction", (0, 0, 1))), int(o.get("order", 0))))
+    if roomy and not J.get("room_done"):
+        notes.append("Behind some mother mold pieces a hollow has to be filled before they pull off. How much follows with the detail.")
+    elif J.get("room_done"):  # said of the model itself: a light copy hooks a little more or less
+        say("Working out what the hollows take")
+        with exact():
+            notes += room.words(J["room_done"]())
     _cards_shown(out, made, rubbed)
     for q in made + rubbed:
         ms._remove(q)
@@ -694,7 +713,8 @@ def make(latex, J, most=FINE, progress=None):
     clearance_mm, seam (its id), cards, placed (the seam cards on the model),
     two, skin_pieces, cuts, pieces, frame, box, insert, back, settings, data,
     spouts, printer, measured, and the build's own: shell_kw, cards_made,
-    with_flaps, catches, hand_round and hand_plan. Returns {"pieces", "air", "notes",
+    with_flaps, with_room, room_done (what the build does about pieces that hook;
+    None for a rough look), catches, hand_round and hand_plan. Returns {"pieces", "air", "notes",
     "stop", "hand"}; stop: why this mold can't be used as it is, hand: a mother
     mold laid up by hand in numbers (handlaid.info)."""
     say = progress or (lambda t: None)

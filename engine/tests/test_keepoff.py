@@ -9,6 +9,7 @@ import functools
 import json
 import math
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -281,11 +282,11 @@ class Screen(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "in.json"), "w") as f:
                 json.dump({"pos": co[tris].reshape(-1).tolist(), "kept": kept, "M": [list(r) for r in M], "cuts": cuts, "bend": B.as_dict()}, f)
-            url = "file://" + os.path.join(os.path.dirname(os.path.dirname(HERE)), "web") + "/"
+            url = pathlib.Path(HERE).parents[1].joinpath("web").as_uri() + "/"
             js = f"""import {{ readFileSync }} from "node:fs"; import {{ register }} from "node:module";
 register("data:text/javascript," + encodeURIComponent(`export const resolve = (s, c, next) => (s === "three" ? {{ url: "{url}vendor/three.module.min.js", shortCircuit: true }} : next(s, c));`));
 const {{ discPart, placesAt, crossing }} = await import("{url}keepoff.js"), {{ prepTriangles, bendSide }} = await import("{url}tree.js"), {{ Vector3 }} = await import("three");
-const q = JSON.parse(readFileSync("{d}/in.json")), tri = prepTriangles(Float32Array.from(q.pos)), places = placesAt(q.kept, q.M);
+const q = JSON.parse(readFileSync({json.dumps(os.path.join(d, "in.json"))})), tri = prepTriangles(Float32Array.from(q.pos)), places = placesAt(q.kept, q.M);
 const marked = places.map((p) => ({{ id: p.id, pts: p.discs.flatMap((c) => [...discPart(tri, c).pts]) }})), area = places.map((p) => discPart(tri, p.discs[0]).area);
 const b = bendSide(q.bend), flat = {{ n: new Vector3(...q.bend.normal), d: 0, scopeHs: [] }};
 console.log(JSON.stringify({{ area, places, crossed: q.cuts.map(([n, d]) => crossing(marked, {{ n: new Vector3(...n), d, scopeHs: [] }}, null)[1]), bent: crossing(marked, flat, b)[1], flat: crossing(marked, flat, null)[1] }}));"""

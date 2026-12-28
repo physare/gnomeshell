@@ -132,8 +132,11 @@ class _Pull:
         self.each = float(ar.sum()) / 2 / SAMPLES
         self.pts, self.nrm = pts[on], (cr[k] / ar[k][:, None])[on]
 
-    def deep(self, p, d):
-        """How deep in the model a point gets on its way from p along d, and where that is."""
+    def deep(self, p, d, most=0.0):
+        """How deep in the model a point gets on its way from p along d, and where that is.
+        most: how deep the piece is known to catch already. Of what is no deeper than
+        that only whether it catches at all is right, which is all check() needs."""
+        need = min(most, self.tol)
         ray, near, D = self.tree.ray_cast, self.tree.find_nearest, Vector(d)
         q, worst, at, left = Vector(p), 0.0, None, 3 * self.size
         for _ in range(12):
@@ -145,10 +148,14 @@ class _Pull:
                 continue
             out = ray(h[0] + D * 1e-3, D, left)
             far = out[3] if out[0] is not None else 0.0
-            for s in (0.15, 0.3, 0.5, 0.7, 0.85):
+            for s, end in ((0.5, 0.5), (0.3, 0.3), (0.7, 0.3), (0.15, 0.15), (0.85, 0.15)):
+                past = max(worst, most if worst > self.tol else need)
+                if far * end + 2e-3 < past:
+                    continue  # no farther from the surface than from where it went in or comes out
                 x = h[0] + D * (far * s)
-                g = near(x)[3]
-                if g > worst:
+                g = near(x, past) if past else near(x)  # quicker than looking for the nearest wherever it is
+                g = (near(x) if g[0] is None else g)[3]
+                if g > past:
                     worst, at = g, h[0]
             q = h[0] + D * (far + 2e-3)
         return worst, at
@@ -168,26 +175,29 @@ class _Pull:
             far = out[3] if out[0] is not None else 0.0
             if far > 2 * self.tol:  # no spot on the way is deeper than half of it
                 for s in (0.5, 0.3, 0.7, 0.15, 0.85):
-                    if near(h[0] + D * (far * s))[3] > self.tol:
+                    if near(h[0] + D * (far * s), self.tol)[0] is None:  # nothing of the surface that near
                         return True
             q = h[0] + D * (far + 2e-3)
         return False
 
-    def check(self, mine, d, more=(), full=True):
+    def check(self, mine, d, more=(), full=True, stop=math.inf):
         """A piece touching the model at the samples `mine`, pulled along d: how
         deep it catches at most, how much of it does, and where. more: other
-        points of the piece, where the cuts and not the model bound it."""
+        points of the piece, where the cuts and not the model bound it. stop: done
+        as soon as it catches deeper than this, for a way that is then no use."""
         P, N = self.pts[mine], self.nrm[mine]
         go = np.arange(len(P)) if full else np.nonzero(N @ d < -1e-3)[0]
         worst, at, bad = 0.0, None, []
         for i in go:
-            w, _ = self.deep(P[i] + N[i] * 0.01, d)
+            w, _ = self.deep(P[i] + N[i] * 0.01, d, worst)
             if w > self.tol:
                 bad.append(i)
             if w > worst:
                 worst, at = w, P[i]
+                if w > stop:
+                    break
         for p in more if full else ():
-            w, q = self.deep(p, d)
+            w, q = self.deep(p, d, worst)
             if w > worst:
                 worst, at = w, np.array(q)
         return {"mm": worst, "at": None if at is None else [float(x) for x in at], "cm2": len(bad) * self.each / 100, "bad": np.nonzero(mine)[0][bad] if bad else np.zeros(0, int)}
@@ -234,7 +244,7 @@ def _best_pull(pull, mine, given, walls):
     N = pull.nrm[mine]
     against = np.clip(-(N @ np.array(dirs).T) - 0.01, 0, None).sum(0)
     for j in np.argsort(against + 1e-4 * np.arange(len(dirs)), kind="stable")[:10]:
-        quick = pull.check(mine, dirs[j], full=False)
+        quick = pull.check(mine, dirs[j], full=False, stop=max(pull.tol, min((t[0] for t in tried), default=math.inf)))
         tried.append((quick["mm"], dirs[j], None))
     tried.sort(key=lambda t: (max(t[0], pull.tol), -float(t[1] @ given)))
     d, got = tried[0][1], tried[0][2] or pull.check(mine, tried[0][1])
@@ -552,7 +562,7 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     P = {"spec": spec, "kind": "block", "L": L, "notes": [], "turn": turn, "guide": None}
     if turn is not None:
         latex = moldbox._copy(latex, "ms_look_laid", turn @ latex.matrix_world)
-    co, tris = ms._world_tris(latex)
+    co, tris = ms.outside(latex)
     co, tris = np.asarray(co, float), np.asarray(tris)
     tree = moldbox._tree(co, tris)
     t = spec["wall_mm"]
@@ -632,7 +642,7 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     S, how = plasterair.Space(P, pull.tree), {}
     for k in pour:
         mine = _in(cells[k], pull.pts, 0.02)
-        how[k] = _poured_from(P, S, k, _open_at(P, cells, k), pieces[k]["pull"], lambda d: pull.check(mine, d, full=False)["mm"] <= pull.tol)
+        how[k] = _poured_from(P, S, k, _open_at(P, cells, k), pieces[k]["pull"], lambda d: pull.check(mine, d, full=False, stop=pull.tol)["mm"] <= pull.tol)
     # --- what the plaster is spared where the outside follows the shape
     P["fillers"] = []
     if spec["outside"] == "shape":

@@ -70,22 +70,21 @@ def _raster(segs, cell):
 
 def _label(g):
     """Connected parts of the grid (4-neighbour): labels (0 = outside), count."""
-    lab = np.zeros(g.shape, int)
-    n = 0
-    H, W = g.shape
-    for j0, i0 in zip(*np.nonzero(g)):
-        if lab[j0, i0]:
+    edged = np.pad(np.asarray(g, bool), 1)  # an empty rim, so no neighbor is past the end
+    lab, w, n = np.zeros(edged.size, int), edged.shape[1], 0
+    free = bytearray(edged.tobytes())
+    for first in np.flatnonzero(edged).tolist():
+        if not free[first]:
             continue
         n += 1
-        stack = [(j0, i0)]
-        lab[j0, i0] = n
-        while stack:
-            j, i = stack.pop()
-            for jj, ii in ((j + 1, i), (j - 1, i), (j, i + 1), (j, i - 1)):
-                if 0 <= jj < H and 0 <= ii < W and g[jj, ii] and not lab[jj, ii]:
-                    lab[jj, ii] = n
-                    stack.append((jj, ii))
-    return lab, n
+        free[first], part = 0, [first]
+        for k in part:  # grows while it is gone through
+            for q in (k + 1, k - 1, k + w, k - w):
+                if free[q]:
+                    free[q] = 0
+                    part.append(q)
+        lab[part] = n
+    return lab.reshape(edged.shape)[1:-1, 1:-1], n
 
 
 def _depth(g, cell):
@@ -440,7 +439,7 @@ def suggest(obj, vol, peg_d=8.0, margin=4.0, peg_out=0.0):
     within what still fits, where the cut is one solid island with room for a
     peg), then upright cuts if a part is still too wide."""
     W, D, H = [float(x) for x in vol]
-    co, tris = ms._world_tris(obj)
+    co, tris = ms.outside(obj)
     tris = np.asarray(tris)
     z0, z1 = float(co[:, 2].min()), float(co[:, 2].max())
     tall = z1 - z0
@@ -691,7 +690,7 @@ def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=N
             if d.min() >= -1e-6 or d.max() <= 1e-6 or not _applies(c, co, levels, cuts):
                 nxt.append(part)  # this cut misses this part
                 continue
-            spots = peg_spots(section_info(co, tris, p, n), peg_d, most=peg_count) if pegs_on else []
+            spots = peg_spots(section_info(*ms.outside(part), p, n), peg_d, most=peg_count) if pegs_on else []
             hs = ms._halfspace(p, n, size)
             up = part.copy()
             up.data = part.data.copy()
@@ -743,7 +742,7 @@ def split_regrouped(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=N
     no loose scraps. Pegs go where two parts still meet, if the wall has room."""
     report = report if report is not None else {}
     W, D, H = [float(x) for x in vol]
-    orig_co, orig_tris = ms._world_tris(obj)
+    orig_co, orig_tris = ms.outside(obj)
     orig_tris = np.asarray(orig_tris)
     if os.environ.get("GS_DEBUG_SPLIT"):
         ms._write_stl(os.path.join(os.environ["GS_DEBUG_SPLIT"], obj.name + ".stl"), orig_co, orig_tris)

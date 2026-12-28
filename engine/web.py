@@ -62,7 +62,9 @@ class View:
         near = np.full(n, np.inf)
         far = np.full(n, -np.inf)
         tp, td = P[tris], D[tris]
-        ext = (tp.max(1) - tp.min(1)).max(1)
+        p0, p1, p2 = tp[:, 0], tp[:, 1], tp[:, 2]
+        ext = np.maximum(np.maximum(p0, p1), p2) - np.minimum(np.minimum(p0, p1), p2)  # max and min along so short an axis take five times as long
+        ext = np.maximum(ext[:, 0], ext[:, 1])
         # sample every triangle finely enough that no cell it covers is missed
         k = np.maximum(1, np.ceil(ext / (0.5 * cell))).astype(int)
         for kk in np.unique(k):
@@ -176,7 +178,7 @@ def _gap_at(co, tris, d, cell, point, reach_mm=12.0):
 def best_for_point(latex_obj, point, look, progress=None):
     """Click a gap: the direction near `look` that sees most squarely through
     the gap at `point`. Returns a web record, or None if there's no closed gap there."""
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     cell = _coarse(co)
     az0, t0 = angles(look)
     looks = []
@@ -246,7 +248,7 @@ def _record(co, tris, point, az, tilt, cell):
 
 def find(latex_obj, progress=None):
     """Every closed gap you can see through, each looked at from its best direction."""
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     cell = _coarse(co)
     span = float(np.ptp(co, axis=0).max())
     min_area = max(30.0, (span * 0.04) ** 2)
@@ -255,7 +257,9 @@ def find(latex_obj, progress=None):
     for k, (az, tl) in enumerate(dirs):
         if progress:
             progress(f"Looking for gaps ({k + 1} of {len(dirs)})")
-        view = View(co, tris, direction(az, tl), cell)
+        if k % ms.WORKERS == 0:
+            views = ms.side_by_side(lambda q: View(co, tris, direction(*q), cell), dirs[k:k + ms.WORKERS])
+        view = views[k % ms.WORKERS]
         lab, count, s = _holes(view)
         for L in range(1, count + 1):
             hole = lab == L
@@ -291,7 +295,7 @@ def find(latex_obj, progress=None):
 def outline(latex_obj, webs):
     """Where each gap (a record from find) is on the model: its edge as loops of
     points, the outside one first, on the plane its web goes across."""
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     cell = _fine(co)
     out = []
     for w in webs:
@@ -510,7 +514,7 @@ def _clean(mask):
 
 def web_solid(latex_obj, point, az, tilt, thick=1.0, name="ms_tmp_web"):
     """The web as a closed solid in place. Returns (object, info) or raises."""
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     cell = _fine(co)
     a, view, hole, s = _gap_at(co, tris, direction(az, tilt), cell, point, reach_mm=15.0)
     if hole is None:

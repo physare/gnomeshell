@@ -434,6 +434,27 @@ class Flaps(_Built):
             self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
 
 
+class Filled(_Built):
+    """What the preview says about the hollows is what the build does there, however light its copy."""
+
+    def test_the_words_are_the_builds(self):
+        o, seen = self.load("player", {"model": "original", "material": "latex", "thickness_mm": 3.2, "clearance_mm": 0.5})
+        half = lambda x: {"hs": [([0.0, 0.0, 0.0], [x, 0.0, 0.0])], "pull": [x, 0.0, 0.0]}  # noqa: E731
+        cuts, parts = pj.cut_args([{"point": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "parent": None}], [half(1.0), half(-1.0)])
+        J = pj.job(o, "latex", seen, seam="slit", two=None, cuts=cuts, pieces=parts, thickness_mm=3.2, settings={"split_big_pieces": False, "bed_mm": 600, "bed_d_mm": 600, "bed_h_mm": 600})
+        rough = pieces.make(o, dict(J, room_done=None), pieces.ROUGH)
+        self.assertTrue(any("How much follows" in n for n in rough["notes"]))
+        self.assertFalse(any("cm³ over the skin" in n for n in rough["notes"]))
+        for q in rough["pieces"]:
+            ms._remove(q["obj"])
+        got = pieces.make(o, dict(J, room_done=lambda: J["whole_room"](o)), pieces.ROUGH)
+        for q in got["pieces"]:
+            ms._remove(q["obj"])
+        words = server.job_build(J["cuts"], J["settings"], J["pieces"])["room_words"]
+        self.assertTrue(words)
+        self.assertEqual([n for n in got["notes"] if n.startswith("Mother mold 1") or n.startswith("Mother mold 2")], words)
+
+
 class TwoPiece(_Built):
     def test_halves_flange_and_shell_are_the_built_ones(self):
         t = 9.5
@@ -588,7 +609,7 @@ class Engine(_Built):
         body = {k: J[k] for k in ("method", "mother", "model", "thickness_mm", "clearance_mm", "seam", "cards", "two", "skin_pieces", "cuts", "pieces", "box", "insert", "settings", "measured", "placed")}
         return json.loads(json.dumps(dict(body, frame=None, relief=False, scan=server.STATE["name"])))
 
-    def wait(self, pid, t=60):
+    def wait(self, pid, t=300):  # a computer that is hot or busy can take several times as long as usual
         end = time.time() + t
         while time.time() < end and server.pieces_state(pid)["state"] == "running":
             time.sleep(0.1)

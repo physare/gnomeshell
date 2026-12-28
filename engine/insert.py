@@ -607,7 +607,7 @@ def clearances(s, box, R, latex_obj, skin_mm=0.0, outer_obj=None):
     (the edges of a two-piece skin)."""
     from mathutils.bvhtree import BVHTree
     import mold_shell as ms
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     L = layout(s, box)
     # the scan's flat base is the opening, not latex the concrete meets: leave it out
     z0w = (R @ Vector((0, 0, L["z0"]))).z

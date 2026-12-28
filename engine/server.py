@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.52.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.53.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -812,7 +812,7 @@ def _bend(latex, two, settings, gaps=None):
         gaps = _gaps_of(latex) if gaps is None else gaps
         progress("Finding a parting line that follows the shape")
         H = float(latex.dimensions.z) + W
-        B = bends.find(*ms._world_tris(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex), ends)
+        B = bends.find(*ms.outside(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex), ends)
     else:
         kept[:] = [q for q in kept if q[0] != key]  # the last one asked for goes last (_line)
     kept.append((key, B))
@@ -983,13 +983,13 @@ def _with_flaps(latex, outer, cards, settings, collar=False):
     return o, collar or ext > 0
 
 
-def _with_room(outer, specs, settings, collar=False, finest=room.CELL, bare=None):
+def _with_room(outer, specs, settings, collar=False, finest=room.CELL, bare=None, say=None):
     """What the shell is built round with room behind whatever would hold a
     rigid piece (room.py): (object, whether the pour collar is on it already,
     what was done). Every piece comes off as it is, or the setting is off:
     outer itself, untouched. bare: the skin without its rubber edges, when outer
-    has them on. Kept until something it depends on changes."""
-    specs = [q for q in specs or []]
+    has them on. say: where its progress goes. Kept until something it depends on changes."""
+    specs, say = [q for q in specs or []], say or progress
     if not specs or not settings.get("piece_room", True):
         return outer, collar, []
     ext, flare = float(settings.get("pour_extend_mm") or 0), float(settings.get("pour_flare_deg") or 0)
@@ -1001,16 +1001,25 @@ def _with_room(outer, specs, settings, collar=False, finest=room.CELL, bare=None
         return (had, collar or ext > 0, kept["info"]) if kept["made"] else (outer, collar, kept["info"])
     if had is not None:
         ms._remove(had)
-    progress("Checking that every mother mold piece can pull off")
+    say("Checking that every mother mold piece can pull off")
     base = outer
-    if ext > 0 and not collar and any(ms.held_pieces(outer, specs)):
+    if ext > 0 and not collar and any(ms.held_pieces(outer, specs, None, bare)):
         base = ms.make_pour_extension(outer, ext, flare)  # the collar follows the skin's own opening
-    o, info = room.join(base, specs, progress=progress, finest=finest, bare=bare)
-    made = o is not base
-    if base is not outer:
-        ms._remove(base)
+    try:
+        o, info = room.clear(base, specs, progress=say, finest=finest, bare=bare)
+        made = o is not base
+    finally:
+        if base is not outer:
+            ms._remove(base)
     STATE["roomy"] = {"key": key, "made": made, "info": info}
     return (o, collar or ext > 0, info) if made else (outer, collar, info)
+
+
+def _room_done(outer, specs, bare=None, say=None):
+    """What the build does about these pieces when one hooks (room.clear), for
+    the advice and the Cuts tab. It is the build's own step, kept for it."""
+    s = load_settings()
+    return _with_room(outer, specs, dict(s, piece_room=True), bare=bare, say=say)[2]
 
 
 EDGE_CATCH_MM2 = 60.0  # judgment: less of the rubber edge than this in a piece's way isn't worth a word
@@ -2880,9 +2889,38 @@ def job_suggest(max_tilt):
 
 def job_held(pieces, two=None):
     """What would hold each piece of a rigid shell, for the Cuts tab."""
-    around, bare = _round_two(_latex(), two, load_settings())
-    with ms.bending(_bend(_latex(), two, load_settings()) if bare else None):
-        return {"held": ms.held_pieces(around, pieces, STATE.setdefault("hold", {}), bare)}
+    s, latex = load_settings(), _latex()
+    around, bare = _round_two(latex, two, s)
+    with ms.bending(_bend(latex, two, s) if bare else None):
+        held = ms.held_pieces(around, pieces, STATE.setdefault("hold", {}), bare)
+        if not any(held):
+            return {"held": held}
+        kept, C = STATE["hold"], STATE.get("hold_catching")
+        key = (next(iter(kept)), s.get("draft_deg"), bare is not None)
+        if not C or C[0] != key:
+            C = STATE["hold_catching"] = (key, ms.Catching(*ms._world_tris(around), float(s.get("draft_deg") or 2.0), None if bare is None else ms._world_tris(bare)))
+        # another arrow comes before a cut or a filling
+        turn = [ms.turned(C[1], next(iter(kept.values())), q, q.get("near") or []) if h else None for q, h in zip(pieces, held)]
+    return {"held": held, "turn": [None if d is None else [round(float(x), 5) for x in d] for d in turn]}
+
+
+def job_held_filled(pieces, two=None):
+    """What filling the hollows behind these pieces does: how much it takes, and
+    what still hooks, as the build does it. It takes a while on a big scan, so
+    it gives way to whatever else is asked meanwhile: {"later": True}."""
+    class Later(Exception):
+        pass
+
+    def say(_):
+        if not JOBS.empty():
+            raise Later
+    s, latex = load_settings(), _latex()
+    try:
+        around, bare = _round_two(latex, two, s)
+        with ms.bending(_bend(latex, two, s) if bare else None):
+            return {"filled": [{k: r[k] for k in ("piece", "fill_mm3", "left")} for r in _room_done(around, pieces, bare, say)]}
+    except Later:
+        return {"later": True}
 
 
 def job_autosplit(pieces, next_id, frame, settings, two=None):
@@ -3310,12 +3348,12 @@ def job_advise(inputs=None, peek=False, insert=None):
         m, places = kept["measures"], kept.get("places") or {}
         if kept.get("skin") != round_:
             outer = _advice_outer(latex)
-            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress, edged=_advice_edged(latex, s) if outer else None,
+            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress, edged=_advice_edged(latex, s) if outer else None, fill=_room_done,
                                                              original=latex, gaps=_gaps_of(latex))
             m["mother"]["on_skin"] = outer is not None
     else:
         outer = _advice_outer(latex)
-        m = measure.measure(latex, s, lim, progress, _gaps_of(latex), outer, _advice_edged(latex, s) if outer else None)
+        m = measure.measure(latex, s, lim, progress, _gaps_of(latex), outer, _advice_edged(latex, s) if outer else None, fill=_room_done)
         places = m.pop("places")
     c = _cast_of(latex)
     out = advisor.advise(dict(m, cast_mm3=c["cast_mm3"], fill_mm3=c["fill_mm3"]), inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
@@ -3502,6 +3540,13 @@ def _remeasure_run(j):
         shutil.rmtree(j["dir"], ignore_errors=True)
 
 
+def _alike(was, co, tris):
+    """Whether these are the triangles a result was measured on. Its area leaves
+    out what lies inside the model since measure.VERSION 3 and counted it before."""
+    dims = [float(x) for x in np.ptp(co, axis=0)]
+    return any(moldlog.same_model(was, dims, ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=every)[2].sum())) for every in (False, True))
+
+
 def _measured_again(item, settings, limits):
     """In a Blender of its own: the measurements of the model a result was
     recorded with, from the scan as it was prepared or as it came. The scan's
@@ -3522,7 +3567,7 @@ def _measured_again(item, settings, limits):
                 _apply_matrix(latex, Matrix.Scale(grow, 4))
             _settle(latex)
             co, tris = ms._world_tris(latex)
-            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=True)[2].sum()))
+            alike = _alike(item["was"], co, tris)
         except Exception:
             traceback.print_exc()
             continue
@@ -3871,7 +3916,7 @@ def job_pour_check(settings=None):
     s = load_settings()
     s.update({k: v for k, v in (settings or {}).items() if k in DEFAULT_SETTINGS})
     progress("Finding where air gets stuck")
-    co, tris = ms._world_tris(latex)
+    co, tris = ms.outside(latex)
     tris = np.asarray(tris)
     have = _spouts(latex)
     pour_from = str(s.get("pour_from", "base"))
@@ -3919,7 +3964,7 @@ def job_cut_check(cuts):
     bit or the tip of a bump), which can leave a piece that isn't closed, and
     how far to move each one to be clear of it."""
     outer, spouts = _outer_or_scan(_latex())
-    co, tris = ms._world_tris(outer)
+    co, tris = ms.outside(outer)
     tris = np.asarray(tris)
     risky = {}
     for c in cuts or []:
@@ -4403,7 +4448,15 @@ def _pieces_tools(J):
         o["spouts"] = json.dumps(J["spouts"])
         o["skin"] = json.dumps({"model": J["model"], "material": J["method"], "thickness_mm": J["thickness_mm"], "clearance_mm": J["clearance_mm"]})
         return o
-    return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
+
+    def room_done(latex):
+        """What the build does about mother mold pieces that hook (_build has the same steps), on the model itself."""
+        two = J.get("two") if J["seam"] == "two_piece" else None
+        skin_only = _outer(planned(latex))[0]
+        outer = _two_outer(latex, two, s)[0] if two else skin_only
+        outer, collar = _with_flaps(latex, outer, J.get("placed"), s, bool(two))
+        return _with_room(outer, J.get("pieces"), s, collar, bare=skin_only if two else None)[2]
+    return dict(J, whole_room=room_done, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
                 cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
                 with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
                 with_room=lambda outer, collar, voxel, bare=None: _with_room(outer, J.get("pieces"), s, collar, voxel, bare),
@@ -4429,6 +4482,7 @@ def _pieces_look(latex, a):
     rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
     for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
         last = not rough or rev == 2
+        J["room_done"] = (lambda: J["whole_room"](latex)) if last else None
         say = progress if not rough else lambda t, w="First look" if not last else "Adding detail": progress(f"{w}: {t[0].lower() + t[1:]}")
         try:
             got = moldpieces.make(latex, J, most, say)
@@ -4931,6 +4985,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_load_recent, data["name"]))
             if p == "/api/prep":
                 return self._send(200, self._busy(job_prep, data["op"], data.get("value")))
+            if p == "/api/held_filled":
+                return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_held_filled, data.get("pieces") or [], data.get("two_piece")))
             if p == "/api/held":  # asked on its own after a change, so it never makes another request wait its turn
                 return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_held, data.get("pieces") or [], data.get("two_piece")))
             if p == "/api/edges":  # as with the last: only when nothing else is being worked on

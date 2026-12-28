@@ -33,7 +33,7 @@ def _even_mesh(latex_obj, cell):
     me.transform(latex_obj.matrix_world)
     o = ms._new_obj("ms_tmp_limbs", me)
     try:
-        v0 = abs(ms._volume(o))
+        v0 = ms._tri_volume(*ms.outside(o))  # what bodies pushed into one another share counts once
         mod = o.modifiers.new("even", "REMESH")
         mod.mode, mod.voxel_size, mod.adaptivity = "VOXEL", cell, 0.0
         co, tris = ms._world_tris(o)
@@ -344,7 +344,7 @@ def openings(latex_obj, covered=None, progress=None, rings=None, cuts=None):
     found = []
     for (ratio, tight, wide), far, join in sorted(out, key=lambda o: -o[0][0]):
         if tree is None:  # the model itself, so the line lies on it
-            co, tris = ms._world_tris(latex_obj)
+            co, tris = ms.outside(latex_obj)
             tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
         got = _line(R, (co, tris), tree, far, join, tight, wide)
         if got is None:

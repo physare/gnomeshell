@@ -215,7 +215,7 @@ def lean_solid(latex_obj, point, out_dir, along, back, ahead, width=50.0, thick=
     model along that line. Returns (card, info) or raises when it can't open the
     skin along all of it. Nothing of it goes below the floor."""
     o, n, t = lean_frame(out_dir, along)
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
     back, ahead = max(0.0, float(back)), max(0.0, float(ahead))
     got = follow(co, tris, point, t, o, back, ahead)
@@ -540,19 +540,20 @@ def _beside(co, at, th, zm):
     return d, Vector((at[0], at[1], zm)) + d * a
 
 
-def suggest(latex_obj, stretch=1.5):
+def suggest(latex_obj, stretch=1.5, rings=None):
     """Does the skin need a seam card, and where? The skin comes off over the
     bottom opening; if it has to stretch over a part well bigger round than
     the narrowest part below it (a head over a neck, shoulders over a narrow
     stand), it needs one. The card goes up the plainest side, from the bottom
     to that bigger part, and clear of the places marked for seams to keep off
-    (keepoff.now) where any side is ("crosses": none was)."""
+    (keepoff.now) where any side is ("crosses": none was).
+    rings: the model's limbs.Rings, when they're at hand."""
     K = keepoff.now()
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     z0, z1, best, top, low = _tightest(co, tris)
     H = z1 - z0
     if best < stretch or top is None:
-        more = limbs.openings(latex_obj)
+        more = limbs.openings(latex_obj, rings=rings)
         return {"needed": False, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2),
                 "openings": more or [], "limbs_seen": more is not None}
     # the plainest side over that height: the smoothest outline seen from each direction
@@ -576,7 +577,7 @@ def suggest(latex_obj, stretch=1.5):
     if line is None and over:
         line, rough, th = over
     d, pt = _beside(co, (cx, cy), th, (z0 + top) / 2)
-    more = limbs.openings(latex_obj, None if line is None else thin_line(line, H / 60))
+    more = limbs.openings(latex_obj, None if line is None else thin_line(line, H / 60), rings=rings)
     return {"needed": True, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2), "line": None if line is None else as_list(thin_line(line, H / 150)),
             "openings": more or [], "limbs_seen": more is not None, "point": [float(x) for x in pt], "out": [d.x, d.y, 0.0], "crosses": over is not None and line is over[0],
             "top": round(top + 0.15 * (z1 - z0) * 0, 1), "narrow_at": round(low, 1)}
@@ -593,7 +594,7 @@ def spots(latex_obj, cuts, stretch=1.5, width=50.0, thick=0.56, gap=0.0):
     the size of the flap too, so a card doesn't fill the whole space under an
     arm when another side is as plain. A place for the main card
     brings the "openings" that are left with it."""
-    co, tris = ms._world_tris(latex_obj)
+    co, tris = ms.outside(latex_obj)
     K = keepoff.now()
     z0, z1, best, top, _ = _tightest(co, tris)
     kw = {"width": width, "thick": thick, "gap": gap}

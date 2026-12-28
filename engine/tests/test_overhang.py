@@ -2,7 +2,7 @@
 relief's thickness without its backing, on shapes whose answer is known.
 
     blender -b --factory-startup --python engine/tests/test_overhang.py
-or, with the bpy package installed:  python engine/tests/test_overhang.py [Hidden|Buried|OneNumber|ReliefThickness ...]
+or, with the bpy package installed:  python engine/tests/test_overhang.py [Hidden|Buried|Outside|SameBits|SideBySide|OneNumber|ReliefThickness ...]
 OneNumber also needs node, for the screen's own count.
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -27,6 +27,7 @@ import advisor  # noqa: E402
 import measure  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import room  # noqa: E402
+import seam  # noqa: E402
 import shapes  # noqa: E402
 
 PI = math.pi
@@ -197,10 +198,90 @@ class Buried(unittest.TestCase):
         o = cap_on_a_stalk()
         specs = [{"hs": [], "pull": (0, 0, 1)}]
         self.assertIsNotNone(ms.held_pieces(o, specs)[0])  # under the cap
-        _, info = room.join(o, specs)
+        free, info = room.clear(o, specs)
+        self.assertEqual(ms.held_pieces(free, specs), [None])
         under = (32 * 32 - 20 * 20) * 36  # the hollow under the cap: not the stalk, and though the union takes volume away
         self.assertGreater(info[0]["fill_mm3"], 0.5 * under)
         self.assertLess(info[0]["fill_mm3"], 1.2 * under)
+
+
+def ring_through_a_ball():
+    """A ball on a neck, and a pin right through the neck into the ball: a loop
+    round the pin inside it is far smaller than any round the neck."""
+    def build(bm):
+        slab(bm, (-30, -30, 0), (30, 30, 20))
+        slab(bm, (-12, -12, 15), (12, 12, 60))
+        slab(bm, (-30, -30, 55), (30, 30, 100))
+        slab(bm, (-3, -3, 10), (3, 3, 70))
+    return made(build)
+
+
+class Outside(unittest.TestCase):
+    """What is measured with lines, rays and rings meets nothing inside the model."""
+
+    def test_the_bodies_as_one(self):
+        co, tris = ms.outside(two_bodies())
+        self.assertFalse(ms.buried(co, tris).any())
+        cen, nrm, area = ms._tri_data(co, tris)
+        self.assertAlmostEqual(area.sum(), 2 * 40 * 40 + 4 * 40 * 40 + 4 * 20 * 30, delta=1)
+        o = shapes.hip_arm()
+        for a, b in zip(ms.outside(o), ms._world_tris(o)):  # a model of one body as it is
+            np.testing.assert_array_equal(a, b)
+
+    def test_the_stretch_is_the_welded_models(self):
+        o = ring_through_a_ball()
+        loose = seam.suggest(o)["ratio"]
+        co, tris = ms.outside(o)
+        shapes.clear()
+        me = bpy.data.meshes.new("welded")
+        me.from_pydata(co.tolist(), [], np.asarray(tris).tolist())
+        self.assertAlmostEqual(loose, seam.suggest(ms._new_obj("welded", me))["ratio"], delta=0.02)
+        self.assertLess(loose, 60 / 24 + 0.4)  # a neck 24 across under a head 60 across, never the pin of 6
+
+    def test_no_thin_part_and_no_line_inside(self):
+        o = ring_through_a_ball()
+        m = measure.measure(o)
+        self.assertGreater(m["thinnest"], 15)  # the pin inside is 6 across
+        for c in m["places"]["cuts"]["2"]:
+            for line in c["lines"] if isinstance(c, dict) and "lines" in c else []:
+                q = np.abs(np.array(line))
+                self.assertFalse(((q[:, 0] < 3.1) & (q[:, 1] < 3.1) & (q[:, 2] > 21) & (q[:, 2] < 69)).all())
+
+
+class SameBits(unittest.TestCase):
+    """The quick way to search for a pull gives exactly what the plain sums do."""
+
+    def test_search(self):
+        C = catching(cap_on_a_stalk())
+        P, faces = C.search(), C.cen[:, 0] > 0
+        spots = faces[C.spots]
+        np.testing.assert_array_equal(P.held(spots), spots.astype(np.float32) @ P.H)
+        w = np.bincount(P.bins[faces], weights=C.area[faces], minlength=P.nb).astype(np.float32)
+        over = w @ P.M + P.held(spots)
+        self.assertEqual(P.best(faces, held=P.held(spots))[0], float(over.min()))
+
+    def test_triangles_read_in_one_go(self):
+        for make in (shapes.POSED["player"], two_bodies):  # triangles only, and a block of squares
+            me = make().data
+            me.calc_loop_triangles()
+            self.assertEqual(ms._corners(me).tolist(), [v for t in me.loop_triangles for v in t.vertices])
+
+
+class SideBySide(unittest.TestCase):
+    def test_in_order_and_errors_come_through(self):
+        self.assertEqual(ms.side_by_side(lambda x: x * x, range(9)), [x * x for x in range(9)])
+        self.assertEqual(ms.side_by_side(lambda x: x, []), [])
+        with self.assertRaises(ZeroDivisionError):
+            ms.side_by_side(lambda x: 1 / x, [1, 0, 2])
+
+    def test_the_cuts_are_those_found_one_at_a_time(self):
+        o, most = shapes.POSED["player"](), ms.WORKERS
+        try:
+            ms.WORKERS = 1
+            alone = measure._cuts(o, 6, 2.0, catching(o))
+        finally:
+            ms.WORKERS = most
+        self.assertEqual(json.dumps(alone), json.dumps(measure._cuts(o, 6, 2.0, catching(o))))
 
 
 class OneNumber(unittest.TestCase):
@@ -305,6 +386,6 @@ class ReliefThickness(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Hidden", "Buried", "OneNumber", "ReliefThickness")], exit=False, verbosity=1).result.wasSuccessful()
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Hidden", "Buried", "Outside", "SameBits", "SideBySide", "OneNumber", "ReliefThickness")], exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)

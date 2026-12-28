@@ -233,6 +233,7 @@ h2 { margin: 6px 0 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em;
 .bar div { height: 6px; border-radius: 3px; background: var(--shell); width: 0; }
 .meter.warn .bar div { background: var(--bad); }
 #overNote { color: var(--soft); line-height: 1.45; }
+#overTurn { align-self: flex-start; }
 
 .estimate { font-size: 13px; color: var(--muted); text-align: center; }
 .estimate.bad { color: var(--bad-ink); }
