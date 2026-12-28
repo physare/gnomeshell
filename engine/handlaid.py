@@ -223,7 +223,7 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
     if reach < t + 2 * (POINT_R + 2) + NUT:
         raise Trouble(f"The flange is too narrow for a shell {t:g} mm thick. Set its width under Limits to {math.ceil(t + 2 * (POINT_R + 2) + NUT):g} mm or more.")
     vol = vol or (256.0, 256.0, 256.0)
-    co, tris = ms._world_tris(outer)
+    co, tris = ms.outside(outer)
     co, tris = np.asarray(co, float), np.asarray(tris)
     tree, z0 = moldbox._tree(co, tris), float(co[:, 2].min())
     specs = spec["pieces"]

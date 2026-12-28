@@ -57,6 +57,11 @@ def _taken_in(H, r):
     return out
 
 
+def _where(on):
+    """np.argwhere, in half the time on a grid of millions."""
+    return np.stack(np.unravel_index(np.flatnonzero(on), on.shape), 1)
+
+
 def _blocks(on, at, step, name):
     """The marked cells of a grid as one solid (at: the middle of the first one)."""
     P = np.pad(on, 1)
@@ -67,7 +72,7 @@ def _blocks(on, at, step, name):
         u, v = [(1, 2), (2, 0), (0, 1)][ax]
         d = np.diff(P.astype(np.int8), axis=ax)
         for s in (-1, 1):
-            q = np.argwhere(d == s)  # s > 0: going in, so the face looks back
+            q = _where(d == s)  # s > 0: going in, so the face looks back
             q[:, ax] += 1
             e = np.zeros((4, 3), int)
             e[1, u] = e[2, u] = e[2, v] = e[3, v] = 1
@@ -129,7 +134,7 @@ def _hollow(co, tree, pull, hs, c, flex, wide=False, only=None):
     R = np.array(F)
     for pt, n in hs:
         if ms.bent(pt, n):  # only where it matters: the places are worked out one by one
-            i = np.argwhere(on)
+            i = _where(on)
             at = np.stack([U.ravel()[i[:, 0]], V.ravel()[i[:, 1]], W.ravel()[i[:, 2]]], 1) @ R.T
             on[tuple(i.T)] = ms.past_cut(at, pt, n) > -2 * c
             continue
@@ -138,7 +143,7 @@ def _hollow(co, tree, pull, hs, c, flex, wide=False, only=None):
         on &= U * a[0] + V * a[1] + W * a[2] - float(np.array(pt, float) @ m) > -2 * c
     if not on.any():
         return None, 0.0
-    cells = np.argwhere(on)
+    cells = _where(on)
     P = (lo + cells * c) @ R.T
     # nothing to trim where no cut, nor the bench, comes near
     near = P[:, 2].min() < co[:, 2].min() + 2 * c or any((ms.past_cut(P, pt, n) / np.linalg.norm(n)).min() < 2 * c for pt, n in hs)
@@ -247,7 +252,7 @@ def _filled(o, out, hollows, outer, co, tris, specs, held, flex, progress, fines
     # what it takes is exact for all of them together; each piece has its share of that
     whole = sum(q["fill_mm3"] for q in out)
     for q in out:
-        q["fill_mm3"] = round(max(0.0, now - was) * q["fill_mm3"] / whole) if whole else 0
+        q["fill_mm3"] = round(max(0.0, now - was) * (q["fill_mm3"] / whole if whole else 1 / len(out)))  # none seen: hollows narrower than the grid
     o.hide_render = True
     return o, out
 
@@ -295,10 +300,9 @@ def _much(held):
 
 def words(info):
     """What to say about it, a sentence for each kind."""
-    stay = [q for q in info if q.get("left")]
+    stay = [q for q in info if q.get("left") and q["fill_mm3"] is not None]
+    left = [q for q in info if q["fill_mm3"] is None]
     out, made = [], [q for q in info if q["fill_mm3"] is not None and q["fill_mm3"] >= SMALL_MM3 and not q.get("left")]
-    left = [q for q in stay if q["fill_mm3"] is None]
-    stay = [q for q in stay if q["fill_mm3"] is not None]
     if made:
         n, one = [str(q["piece"]) for q in made], len(made) == 1
         out.append(f"Mother mold {' and '.join([', '.join(n[:-1])] * (len(n) > 1) + n[-1:])} would hook up to {max(q['depth_mm'] for q in made)} mm behind {ms.behind(made)}, so "

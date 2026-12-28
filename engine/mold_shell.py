@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 45, 0),
+    "version": (0, 46, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -47,7 +47,9 @@ import contextlib
 import math
 import os
 import struct
+import threading
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import bmesh
 import bpy
@@ -154,12 +156,12 @@ def _world_tris(obj):
     me = ev.to_mesh()
     me.calc_loop_triangles()
     nv = len(me.vertices)
-    co = np.empty(nv * 3, dtype=np.float64)
+    co = np.empty(nv * 3, dtype=np.float32)  # as Blender keeps them: anything else is read one number at a time
     me.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    tris = np.empty(len(me.loop_triangles) * 3, dtype=np.int64)
+    co = co.reshape(-1, 3).astype(np.float64)
+    tris = np.empty(len(me.loop_triangles) * 3, dtype=np.int32)
     me.loop_triangles.foreach_get("vertices", tris)
-    tris = tris.reshape(-1, 3)
+    tris = tris.reshape(-1, 3).astype(np.int64)
     ev.to_mesh_clear()
     mw = np.array(obj.matrix_world)
     co = co @ mw[:3, :3].T + mw[:3, 3]
@@ -327,6 +329,20 @@ def _overhang_score(cen, nrm, area, n, d, tol):
 # ray for every triangle. web/hidden.js and bestPull in web/tree.js do the same
 # as Hidden and Catching, step for step, so the advisor, the marks on the model
 # and the Cuts tab give one number for one set of pieces. Change both.
+WORKERS = 4      # sums that do not depend on one another are worked out side by side, and leave the computer free for other work
+
+
+def side_by_side(fn, items):
+    """[fn(x) for x in items], several at a time. Only for sums in numpy, which
+    let one another run; nothing of Blender may be touched in fn."""
+    items = list(items)
+    most = min(WORKERS, max(1, (os.cpu_count() or 2) - 1), len(items))
+    if most < 2:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(most) as ex:
+        return list(ex.map(fn, items))
+
+
 FINE, QUICK = 500_000, 100_000  # points spread over the model: for a number that is shown, and to compare hundreds of pulls
 SPOTS = 8000     # triangles asked about when hundreds of pulls are compared
 PER_CELL = 3.0   # points for each cell of the map
@@ -351,15 +367,19 @@ class Hidden:
         self.points = (a[k] + (b[k] - a[k]) * r[:, None] + (c[k] - a[k]) * s[:, None] - self.mid).astype(np.float32)
         self.cell = max(math.sqrt(PER_CELL * total / points), half / 1000)
         self.n = 2 * (int(half / self.cell) + 4)
+        self.points = np.ascontiguousarray(self.points.T)  # x, y and z each in one stretch: quicker to turn
 
     def __call__(self, d, cen, nrm):
         g, n = self.cell, self.n
         u = np.array([-d[1], d[0], 0.0]) if abs(d[2]) < 0.9 else np.array([0.0, -d[2], d[1]])
         u /= math.sqrt(float(u @ u))
         v = np.cross(d, u)
-        q = self.points @ np.array([u / g, v / g, d], np.float32).T
+        X, Y, Z = self.points
+        x, y, z = (a[0] * X + a[1] * Y + a[2] * Z for a in np.array([u / g, v / g, d], np.float32))
+        x += n / 2
+        y += n / 2
         top = np.full(n * n, -np.inf, np.float32)
-        np.maximum.at(top, (q[:, 0] + n / 2).astype(np.int32) + n * (q[:, 1] + n / 2).astype(np.int32), q[:, 2])
+        np.maximum.at(top, x.astype(np.int32) + n * y.astype(np.int32), z)
         c = cen - self.mid
         # looked up one cell off the surface, so a wall is not in its own way
         x = (c @ u) / g + nrm @ u + n / 2 - 0.5
@@ -387,6 +407,7 @@ class Catching:
         self._mesh, self._maps, self._seen, self._search = (co, tris), {}, {}, None
         self.spots = np.minimum(np.searchsorted(np.cumsum(self.area), (np.arange(SPOTS) + 0.5) * (self.total / SPOTS)), len(self.area) - 1)
         self.spot = self.total / SPOTS  # the surface each of them stands for
+        self._at = self.cen[self.spots], self.nrm[self.spots], ~self.base[self.spots]
 
     def _map(self, points):
         if points not in self._maps:
@@ -408,9 +429,14 @@ class Catching:
         d = d / math.sqrt(float(d @ d))
         key = tuple(np.round(d, 6))
         if key not in self._seen:
-            nrm = self.nrm[self.spots]
-            self._seen[key] = (nrm @ d >= -self.tol) & self._map(QUICK)(d, self.cen[self.spots], nrm) & ~self.base[self.spots]
+            cen, nrm, off = self._at
+            self._seen[key] = (nrm @ d >= -self.tol) & self._map(QUICK)(d, cen, nrm) & off
         return self._seen[key]
+
+    def held_all(self, dirs):
+        """held() for many pulls at once."""
+        self._map(QUICK)  # made once, before they part
+        return side_by_side(self.held, dirs)
 
     def over(self, faces, d):
         """How much of the faces (a mask) catches, mm\u00b2."""
@@ -486,27 +512,31 @@ def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True, catchi
 
     C = catching or Catching(co, tris)
     p_cen = cen[C.spots]
-    cands = []
     tilts = [0.0]
     t = 10.0
     while t <= max_tilt + 1e-6:
         tilts += [t, -t]
         t += 10.0
-    for tilt in tilts:
-        for az in range(0, 180, 5):
-            a, p = math.radians(az), math.radians(tilt)
-            n = np.array([math.cos(a) * math.cos(p), math.sin(a) * math.cos(p), math.sin(p)])
-            proj, dots = s_cen @ n, s_nrm @ n
-            # what catches on the + side pulled along +n, and on the - side along -n, as in _overhang_score
-            wrong = [np.nonzero(dots < -tol)[0], np.nonzero(dots > tol)[0]]
-            up, down = [(proj[k], s_area[k]) for k in wrong]
-            at = p_cen @ n
-            hid_up, hid_down = at[C.held(n)], at[C.held(-n)]
-            for d in np.percentile(proj, np.linspace(30, 70, 9)):
-                s = float(up[1][up[0] > d].sum() + down[1][down[0] <= d].sum()) + C.spot * int((hid_up > d).sum() + (hid_down <= d).sum())
-                # small nudges toward level cuts through the middle
-                s_adj = s + total_area * (abs(tilt) * 2e-5)
-                cands.append((s_adj, s, n, float(d)))
+
+    def tried(way):
+        """Every place for a cut that faces this way, with what catches there."""
+        tilt, az = way
+        a, p, out = math.radians(az), math.radians(tilt), []
+        n = np.array([math.cos(a) * math.cos(p), math.sin(a) * math.cos(p), math.sin(p)])
+        proj, dots = s_cen @ n, s_nrm @ n
+        # what catches on the + side pulled along +n, and on the - side along -n, as in _overhang_score
+        wrong = [np.nonzero(dots < -tol)[0], np.nonzero(dots > tol)[0]]
+        up, down = [(proj[k], s_area[k]) for k in wrong]
+        at = p_cen @ n
+        hid_up, hid_down = at[C.held(n)], at[C.held(-n)]
+        for d in np.percentile(proj, np.linspace(30, 70, 9)):
+            s = float(up[1][up[0] > d].sum() + down[1][down[0] <= d].sum()) + C.spot * int((hid_up > d).sum() + (hid_down <= d).sum())
+            # small nudges toward level cuts through the middle
+            s_adj = s + total_area * (abs(tilt) * 2e-5)
+            out.append((s_adj, s, n, float(d)))
+        return out
+    C.held_all([])
+    cands = [c for some in side_by_side(tried, [(tilt, az) for tilt in tilts for az in range(0, 180, 5)]) for c in some]
     cands.sort(key=lambda c: c[0])
 
     # the best few again, on every triangle
@@ -576,11 +606,18 @@ class _PullSearch:
         self.M = (bdirs @ self.dirs.T < -tol - 1e-6).astype(np.float32)
         self.area = area
         # and what is hidden for each of them, at the catching's own spots
-        self.H = None if catching is None else np.array([catching.held(d) for d in self.dirs], np.float32).T * catching.spot
+        self.H = None if catching is None else np.ascontiguousarray(np.array(catching.held_all(self.dirs), np.float32).T * catching.spot)
+        self._room = threading.local()
 
     def held(self, spots):
         """The hidden surface for each direction, of the spots in a piece (a mask)."""
-        return np.einsum("i,ij->j", np.ones(int(np.count_nonzero(spots)), np.float32), self.H[spots])  # the same sums as spots @ H, and far quicker: Blender's numpy has no fast matrix product
+        # the same sums as spots @ H, to the last bit, and far quicker: Blender's numpy has no fast matrix product
+        k = np.flatnonzero(spots)
+        if 2 * len(k) > len(self.H):
+            return np.einsum("i,ij->j", np.asarray(spots, np.float32), self.H)
+        if not hasattr(self._room, "rows"):  # used again and again: fresh memory for every sum takes longer than the sum
+            self._room.rows = np.empty((len(self.H) // 2 + 1, self.H.shape[1]), np.float32)
+        return np.einsum("i,ij->j", np.ones(len(k), np.float32), np.take(self.H, k, axis=0, out=self._room.rows[:len(k)], mode="clip"))
 
     def best(self, mask, natural=None, seams=(), held=0.0):
         """mask: faces in the piece. held: its hidden surface for each direction. natural: preferred direction (ties go to
@@ -847,14 +884,12 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         L = max(live, key=lambda l: l["over"])
         m, ms_ = L["mask"], L["spots"]
         la, held = float(area[m].sum()), search.held(ms_)
-        best = None
-        for n in normals:
-            proj = cen[m] @ n
-            if len(proj) < 50:
-                break
-            at = spots @ n
-            for dval in np.percentile(proj, np.linspace(12.5, 87.5, 7)):
-                side = (cen @ n - dval) >= 0
+
+        def tried(n, m=m, ms_=ms_, L=L, la=la, held=held):
+            """The best place for a cut that faces this way."""
+            along, at, best = cen @ n, spots @ n, None
+            for dval in np.percentile(along[m], np.linspace(12.5, 87.5, 7)):
+                side = (along - dval) >= 0
                 mp, mn = m & side, m & ~side
                 ap, an = float(area[mp].sum()), float(area[mn].sum())
                 if min(ap, an) < 0.06 * la:
@@ -870,6 +905,9 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
                     sc += 0.004 * total
                 if best is None or sc < best[0]:
                     best = (sc, n, float(dval), mp, mn, op, on, dp, dn)
+            return best
+        # of equally good ones the first counts, as they stand in the list
+        best = min((b for b in (side_by_side(tried, normals) if np.count_nonzero(m) >= 50 else ()) if b), key=lambda b: b[0], default=None)
         if best is None or L["over"] - best[0] < max(0.003 * total, gain * L["over"]):
             L["stuck"] = True
             continue

@@ -8,6 +8,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 import bpy  # noqa: E402
+import bmesh  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 
@@ -21,11 +22,25 @@ import server  # noqa: E402
 import shapes  # noqa: E402
 import skin  # noqa: E402
 import web as gapweb  # noqa: E402
+from test_overhang import slab  # noqa: E402
 
 
 def halves(n):
     p, back = [0.0, 0.0, 0.0], [-x for x in n]
     return [{"hs": [(p, n)], "pull": n}, {"hs": [(p, back)], "pull": back}]
+
+
+def hook():
+    """A block with an arm out to +x whose end stands up: 25 mm of room between the two, 20 wide, 30 high."""
+    bm = bmesh.new()
+    for lo, hi in (((-15, -20, 0), (15, 20, 80)), ((14, -10, 30), (50, 10, 40)), ((40, -10, 39), (50, 10, 70))):
+        slab(bm, lo, hi)
+    return shapes._finish("known", bm, 0)
+
+
+def hold(o):
+    co, tris = ms._world_tris(o)
+    return ms.Hold(co, tris, *ms._tri_data(co, tris))
 
 
 def behind(o, spec):
@@ -86,6 +101,54 @@ class Room(Case):
         self.assertIn("Mother mold 1 and 2", said)
         self.assertIn("cm³", said)
 
+    def test_filled_until_every_piece_comes_off(self):
+        o, specs = shapes.POSED["player"](), halves([1.0, 0.0, 0.0])
+        once, _ = room.join(o, specs)
+        self.assertTrue(any(ms.held_pieces(once, specs)))  # one filling leaves nooks narrower than its grid
+        done, info = room.clear(o, specs)
+        self.assertEqual(ms.held_pieces(done, specs), [None, None])
+        self.assertEqual([q["left"] for q in info], [None, None])
+        self.assertEqual(ms._open_edges(done.data), 0)
+        self.assertAlmostEqual(sum(q["fill_mm3"] for q in info), ms._volume(done) - ms._volume(o), delta=0.02 * ms._volume(done) - 0.02 * ms._volume(o) + 5)
+        self.assertLess(ms._volume(done), 1.1 * ms._volume(once))  # and it does not go on piling up rubber
+        self.assertIn("pull straight off", " ".join(room.words(info)))
+
+    def test_the_hollow_behind_a_hook_is_as_large_as_it_is(self):
+        o, specs = hook(), [{"hs": [([15.0, 0, 0], [1.0, 0, 0])], "pull": [1.0, 0.0, 0.0]}]
+        self.assertGreater(ms.held_pieces(o, specs)[0]["depth_mm"], 20)
+        done, info = room.clear(o, specs)
+        self.assertEqual(ms.held_pieces(done, specs), [None])
+        self.assertAlmostEqual(info[0]["fill_mm3"] / (25 * 20 * 30), 1, delta=0.15)  # 25 long, 20 wide and 30 high, over the arm and behind the finger
+
+    def test_never_said_to_come_off_when_it_does_not(self):
+        o, specs, turns = shapes.POSED["player"](), halves([1.0, 0.0, 0.0]), room.TURNS
+        room.TURNS = 1
+        try:
+            done, info = room.clear(o, specs)
+        finally:
+            room.TURNS = turns
+        still = ms.held_pieces(done, specs)
+        self.assertTrue(any(still))
+        self.assertEqual([q["left"] for q in info], still)
+        said = " ".join(room.words(info))
+        for q in info:
+            if q["left"]:
+                self.assertIn(f"{q['left']['depth_mm']} mm", said)
+        self.assertRegex(said, r"(does|do) not pull straight off, even with about \d+ cm³")
+        if all(still):
+            self.assertNotIn("leaves a hollow", said)
+            self.assertNotIn("leave a hollow", said)
+
+    def test_a_stopped_filling_leaves_nothing_behind(self):
+        o, specs = shapes.POSED["player"](), halves([1.0, 0.0, 0.0])
+        before = set(bpy.data.objects.keys())
+
+        def stop(_):
+            raise KeyError
+        with self.assertRaises(KeyError):
+            room.clear(o, specs, progress=stop)
+        self.assertEqual(set(bpy.data.objects.keys()), before)
+
     def test_said_when_there_is_no_room(self):
         self.assertIn("cannot pull straight off", room.words([{"piece": 2, "depth_mm": 9, "area_mm2": 100, "at": [0, 0, 0], "fill_mm3": None}])[0])
 
@@ -93,6 +156,40 @@ class Room(Case):
         o = shapes.POSED["player"]()
         got = server._with_room(o, halves([1.0, 0.0, 0.0]), dict(server.DEFAULT_SETTINGS, piece_room=False))
         self.assertEqual(got, (o, False, []))
+
+
+class Turned(Case):
+    """A hook like a J: it holds a piece pulled sideways, and lets it go upward or along the arm's width."""
+
+    def look(self, *seams):
+        o, spec = hook(), {"hs": [([15.0, 0, 0], [1.0, 0, 0])], "pull": [1.0, 0.0, 0.0]}
+        H, C = hold(o), ms.Catching(*ms._world_tris(o))
+        return o, spec, H, ms.turned(C, H, spec, seams)
+
+    def test_the_arrow_that_frees_it_is_found(self):
+        o, spec, _, d = self.look([-1.0, 0, 0])
+        self.assertIsNotNone(ms.held_pieces(o, [spec])[0])
+        self.assertEqual(ms.held_pieces(o, [dict(spec, pull=d.tolist())]), [None])
+        self.assertGreaterEqual(d[0], -0.05)  # not into its neighbor
+
+    def test_only_up_with_neighbors_beside_it(self):
+        o, spec, _, d = self.look([-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0])
+        self.assertGreater(d[2], 0.7)
+        self.assertEqual(ms.held_pieces(o, [dict(spec, pull=d.tolist())]), [None])
+
+    def test_none_where_none_is_free(self):
+        self.assertIsNone(self.look([-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0], [0, 0, 1.0])[3])
+
+    def test_the_quick_answer_is_the_full_one(self):
+        o = shapes.POSED["player"]()
+        H = hold(o)
+        mine = H.cen[:, 0] > 0
+        ways = np.random.default_rng(1).normal(size=(40, 3))
+        got = [(H.holds(mine, d), H.check(mine, d) is not None) for d in ways / np.linalg.norm(ways, axis=1)[:, None]]
+        self.assertEqual([a for a, _ in got], [b for _, b in got])
+        self.assertIn(True, [b for _, b in got])
+        D = hold(shapes.dome())
+        self.assertFalse(D.holds(D.cen[:, 0] > 0, [1.0, 0.0, 0.0]))
 
 
 class Gap(Case):

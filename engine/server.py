@@ -74,7 +74,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.45.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.46.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -782,7 +782,7 @@ def _bend(latex, two, settings, gaps=None):
         gaps = _gaps_of(latex) if gaps is None else gaps
         progress("Finding a parting line that follows the shape")
         H = float(latex.dimensions.z) + W
-        B = bends.find(*ms._world_tris(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex))
+        B = bends.find(*ms.outside(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex))
         kept.append((key, B))
         del kept[:-4]
     return B if B.report["worth"] else None
@@ -3881,7 +3881,7 @@ def job_cut_check(cuts):
     bit or the tip of a bump), which can leave a piece that isn't closed, and
     how far to move each one to be clear of it."""
     outer, spouts = _outer_or_scan(_latex())
-    co, tris = ms._world_tris(outer)
+    co, tris = ms.outside(outer)
     tris = np.asarray(tris)
     risky = {}
     for c in cuts or []:
@@ -4364,7 +4364,15 @@ def _pieces_tools(J):
         o["spouts"] = json.dumps(J["spouts"])
         o["skin"] = json.dumps({"model": J["model"], "material": J["method"], "thickness_mm": J["thickness_mm"], "clearance_mm": J["clearance_mm"]})
         return o
-    return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
+
+    def room_done(latex):
+        """What the build does about mother mold pieces that hook (_build has the same steps), on the model itself."""
+        two = J.get("two") if J["seam"] == "two_piece" else None
+        skin_only = _outer(planned(latex))[0]
+        outer = _two_outer(latex, two, s)[0] if two else skin_only
+        outer, collar = _with_flaps(latex, outer, J.get("placed"), s, bool(two))
+        return _with_room(outer, J.get("pieces"), s, collar, bare=skin_only if two else None)[2]
+    return dict(J, whole_room=room_done, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
                 cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
                 with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
                 with_room=lambda outer, collar, voxel, bare=None: _with_room(outer, J.get("pieces"), s, collar, voxel, bare),
@@ -4390,6 +4398,7 @@ def _pieces_look(latex, a):
     rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
     for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
         last = not rough or rev == 2
+        J["room_done"] = (lambda: J["whole_room"](latex)) if last else None
         say = progress if not rough else lambda t, w="First look" if not last else "Adding detail": progress(f"{w}: {t[0].lower() + t[1:]}")
         try:
             got = moldpieces.make(latex, J, most, say)

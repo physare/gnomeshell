@@ -70,22 +70,21 @@ def _raster(segs, cell):
 
 def _label(g):
     """Connected parts of the grid (4-neighbour): labels (0 = outside), count."""
-    lab = np.zeros(g.shape, int)
-    n = 0
-    H, W = g.shape
-    for j0, i0 in zip(*np.nonzero(g)):
-        if lab[j0, i0]:
+    edged = np.pad(np.asarray(g, bool), 1)  # an empty rim, so no neighbor is past the end
+    lab, w, n = np.zeros(edged.size, int), edged.shape[1], 0
+    free = bytearray(edged.tobytes())
+    for first in np.flatnonzero(edged).tolist():
+        if not free[first]:
             continue
         n += 1
-        stack = [(j0, i0)]
-        lab[j0, i0] = n
-        while stack:
-            j, i = stack.pop()
-            for jj, ii in ((j + 1, i), (j - 1, i), (j, i + 1), (j, i - 1)):
-                if 0 <= jj < H and 0 <= ii < W and g[jj, ii] and not lab[jj, ii]:
-                    lab[jj, ii] = n
-                    stack.append((jj, ii))
-    return lab, n
+        free[first], part = 0, [first]
+        for k in part:  # grows while it is gone through
+            for q in (k + 1, k - 1, k + w, k - w):
+                if free[q]:
+                    free[q] = 0
+                    part.append(q)
+        lab[part] = n
+    return lab.reshape(edged.shape)[1:-1, 1:-1], n
 
 
 def _depth(g, cell):

@@ -22,7 +22,7 @@ import web as gapweb
 # a relief's thin parts leave out its backing.
 # 3 (0.41.1): surface buried where one body of a model is pushed into another no longer counts, and the open base is
 # never counted as hidden.
-# 4 (0.45.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
+# 4 (0.46.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
 # a piece that hooks is first tried with its arrow turned; the filling is what the build does, as often as it does it.
 VERSION = 4
 THIN_RAYS = 4000
@@ -338,7 +338,7 @@ def _freeing(C, H, hs, pull, first, box):
     if not held.any():
         return None
     at, faces = H.cen[pick[held]], np.all([ms.past_cut(C.cen, p, n) >= 0 for p, n in hs], axis=0)
-    P, whole, natural = C._search, float(C.area[faces].sum()), sum((np.array(n, float) for _, n in hs), np.zeros(3))
+    P, whole, natural = C.search(), float(C.area[faces].sum()), sum((np.array(n, float) for _, n in hs), np.zeros(3))
     tries = []
     for n in [np.array([math.cos(a), math.sin(a), 0.0]) for a in np.radians(np.arange(0, 180, 15))] + [np.array([0.0, 0.0, 1.0])]:
         for d in np.percentile(at @ n, (5, 50, 95)):

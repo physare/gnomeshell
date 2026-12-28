@@ -29,6 +29,7 @@ import mold_shell as ms  # noqa: E402
 import room  # noqa: E402
 import shapes  # noqa: E402
 import skin  # noqa: E402
+import test_room  # noqa: E402
 
 DONE = {}
 
@@ -87,13 +88,25 @@ class Measured(unittest.TestCase):
         parts = measure._left(ms.Catching(*ms._world_tris(o)), [measure._sides(p, cuts) for p in measure._names(cuts)])[1]
         self.assertEqual(ms.held_pieces(o, parts), [None] * len(parts))
 
-    def test_the_hollow_is_about_what_the_build_would_fill(self):
+    def test_the_filling_is_the_builds_own(self):
         m, o = measured("player")
-        k = str(m["mother"]["cuts"][-1][0])
-        said = sum(h["fill_mm3"] for h in m["mother"]["hooks"][k])
-        made = sum(q["fill_mm3"] for q in room.join(o, m["places"]["mother"]["overhang"][k])[1])
-        self.assertAlmostEqual(said / made, 1.0, delta=0.15)
-        self.assertNotIn("fill_mm3", m["mother"]["hooks"]["2"][0])  # only worked out for the split that is used
+        k, *rest = [k for k, hooks in m["mother"]["hooks"].items() if hooks and "fill_mm3" in hooks[0]]
+        self.assertEqual(rest, [])  # only worked out for the split that is used
+        parts = m["places"]["mother"]["overhang"][k]
+        made, info = room.clear(o, parts)
+        self.assertEqual([(h["piece"], h["fill_mm3"], h["left_mm"]) for h in m["mother"]["hooks"][k]],
+                         [(q["piece"], q["fill_mm3"], q["left"]["depth_mm"] if q["left"] else 0) for q in info])
+        self.assertEqual([bool(h) for h in ms.held_pieces(made, parts)], [any(q["piece"] == i and q["left"] for q in info) for i in range(1, len(parts) + 1)])
+
+    def test_an_arrow_is_turned_before_anything_else(self):
+        o = test_room.hook()
+        s = {"draft_deg": 2.0}
+        C, kept = ms.Catching(*ms._world_tris(o)), {}
+        spec = {"hs": [([15.0, 0.0, 0.0], [1.0, 0.0, 0.0])], "pull": [1.0, 0.0, 0.0]}
+        held, parts, _ = measure._held(o, C, [spec], 5.0, s, kept)
+        self.assertEqual(held, [None])
+        self.assertTrue(parts[0]["turned"])
+        self.assertEqual(ms.held_pieces(o, parts), [None])
 
 
 class SameNumber(unittest.TestCase):
@@ -230,6 +243,10 @@ class Rated(unittest.TestCase):
         for part in ("pieces 1 and 4", "up to 20 mm", "frees piece 1.", "frees both"):
             self.assertIn(part, t)
         self.assertIn("all 4 pieces", first(*[{"piece": k + 1} for k in range(4)]))
+        t = first({"piece": 3, "left_mm": 4})  # never said to free a piece it does not free
+        self.assertIn("is not enough: with about 30 cm³ of soft clay, piece 3 still hooks 4 mm", t)
+        self.assertNotIn("does:", t)
+        self.assertNotIn("so does filling", first({"piece": 3, "freed": True, "left_mm": 4}))
         self.assertIn("thickened rubber", ranks(shape(4.0, [{}]))["urethane_brush"]["reasons"][0]["text"])
 
     def test_pieces_that_come_off_win_over_a_little_less_overhang(self):

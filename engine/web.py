@@ -62,7 +62,9 @@ class View:
         near = np.full(n, np.inf)
         far = np.full(n, -np.inf)
         tp, td = P[tris], D[tris]
-        ext = (tp.max(1) - tp.min(1)).max(1)
+        p0, p1, p2 = tp[:, 0], tp[:, 1], tp[:, 2]
+        ext = np.maximum(np.maximum(p0, p1), p2) - np.minimum(np.minimum(p0, p1), p2)  # max and min along so short an axis take five times as long
+        ext = np.maximum(ext[:, 0], ext[:, 1])
         # sample every triangle finely enough that no cell it covers is missed
         k = np.maximum(1, np.ceil(ext / (0.5 * cell))).astype(int)
         for kk in np.unique(k):
@@ -255,7 +257,9 @@ def find(latex_obj, progress=None):
     for k, (az, tl) in enumerate(dirs):
         if progress:
             progress(f"Looking for gaps ({k + 1} of {len(dirs)})")
-        view = View(co, tris, direction(az, tl), cell)
+        if k % ms.WORKERS == 0:
+            views = ms.side_by_side(lambda q: View(co, tris, direction(*q), cell), dirs[k:k + ms.WORKERS])
+        view = views[k % ms.WORKERS]
         lab, count, s = _holes(view)
         for L in range(1, count + 1):
             hole = lab == L

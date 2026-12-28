@@ -106,17 +106,19 @@ class Search:
         key = mask.tobytes()
         if key in self.kept:
             return self.kept[key]
-        ok, idx, out = self.open_(hs), np.nonzero(mask)[0], []
+        ok, idx = self.open_(hs), np.nonzero(mask)[0]
         total = self.w.sum()
         corners = np.array([[(self.lo, self.hi)[b >> i & 1][i] for i in range(3)] for b in range(8)])
-        for n in self.turns:
+
+        def facing(n):
+            """The best place for a cut that faces this way, or None."""
             s = self.pts[idx] @ n
             o = np.argsort(s, kind="stable")
             s, B = s[o], self.bad[idx[o]] * self.w[idx[o]][:, None]
             C = np.cumsum(B, 0)
             up, down = ok & (self.ways @ n > -1e-6), ok & (self.ways @ n < 1e-6)
             if not up.any() or not down.any():
-                continue
+                return None
             below = C[:, down].min(1)                    # up to and with spot i
             above = (C[-1] - C)[:, up].min(1)            # from spot i + 1 on
             cost = (below + above)[:-1]
@@ -130,7 +132,7 @@ class Search:
                 if abs(float(m @ n)) > 0.9:
                     good &= np.abs(mid - float(p @ n)) > THIN_MM
             if not good.any():
-                continue
+                return None
             cost = np.where(good, cost, np.inf)
             least = cost.min()
             # the middle of the widest stretch of places that are as good
@@ -139,7 +141,8 @@ class Search:
             r = max((q for q in runs if tie[q[0]]), key=lambda q: s[q[-1] + 1] - s[q[0]])
             at = (s[r[0]] + s[r[-1] + 1]) / 2
             at = float(np.clip(at, c.min() + THIN_MM, c.max() - THIN_MM))
-            out.append((float(least), 0.0 if abs(n[2]) < 1e-9 or n[2] > 0.999 else 1.0, n * at, n))
+            return float(least), 0.0 if abs(n[2]) < 1e-9 or n[2] > 0.999 else 1.0, n * at, n
+        out = [q for q in ms.side_by_side(facing, self.turns) if q]
         out.sort(key=lambda q: (q[0] + 0.002 * total * q[1], q[1]))
         self.kept[key] = out = [(a, p, n) for a, _, p, n in out[:WIDE]]
         return out
@@ -250,7 +253,7 @@ def measured(co, tris, limits, back=None, lift_pct=100.0, say=lambda t: None):
         laid = laid - [0, 0, laid[:, 2].min()]
     if back is not None or lift_pct < 3.0:
         P = plaster._Pull(laid, tris, floor, tol)
-        if P.check(np.ones(len(P.pts), bool), np.array([0.0, 0.0, 1.0]))["mm"] <= tol:
+        if P.check(np.ones(len(P.pts), bool), np.array([0.0, 0.0, 1.0]), stop=tol)["mm"] <= tol:
             return out, None
     say("Looking for cuts where no plaster piece catches")
     P = plaster._Pull(co, tris, floor, tol)
