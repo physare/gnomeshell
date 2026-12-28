@@ -73,8 +73,8 @@ class View:
             w0 = 1 - w1 - w2
             W3 = np.stack([w0, w1, w2], 1)  # (s, 3)
             for chunk in np.array_split(sel, max(1, len(sel) * len(W3) // 2_000_000 + 1)):
-                q = np.einsum("sk,tkc->tsc", W3, tp[chunk]).reshape(-1, 2)
-                z = np.einsum("sk,tk->ts", W3, td[chunk]).reshape(-1)
+                q = (W3 @ tp[chunk]).reshape(-1, 2)
+                z = (td[chunk] @ W3.T).reshape(-1)
                 idx = self._cells(q)
                 np.minimum.at(near, idx, z)
                 np.maximum.at(far, idx, z)

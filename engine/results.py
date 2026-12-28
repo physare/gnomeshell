@@ -461,7 +461,7 @@ def tested(r, data, now=None):
     clean = v["outcome"] == "clean"
     broke = v["outcome"] in ("torn", "stuck", "cast_broke") and not F & NOT_THE_SHAPE
     k, seam_, rub = v["method"], v["seam"], data["materials"][v["method"]]["rubber"]
-    left = m["cuts"][-1][1]
+    left = (m.get("mother") or m)["cuts"][-1][1]  # both limits below are about the mother mold
 
     def add(limit, value, held):
         if value is not None and limit in data["limits"]:

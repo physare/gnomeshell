@@ -71,7 +71,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.40.1"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.41.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -3034,8 +3034,19 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 5", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
-        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height")]
+    return ["places 6", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "slit_latex", "slit_urethane", "slit_silicone")]
+
+
+def _advice_skin(latex):
+    """What the mother mold was judged round: the skin planned on an original (None: the scan itself)."""
+    return [_skin_mm(latex), _spouts(latex)] if _skin_mm(latex) else None
+
+
+def _advice_outer(latex):
+    """The outside of the planned skin for the advisor, or None: a finished skin, or a mesh too broken for one."""
+    outer = _outer_or_scan(latex)[0]
+    return None if outer is latex else outer
 
 
 def _measured(latex):
@@ -3100,21 +3111,27 @@ def job_advise(inputs=None, peek=False, insert=None):
     s = load_settings()
     lim = {k: v["value"] for k, v in data["limits"].items()}
     key = _advice_key(latex, s, lim)
-    same = kept.get("key") == key and kept.get("measures")
+    same, round_ = kept.get("key") == key and kept.get("measures"), _advice_skin(latex)
     if peek and not same:
         return {"methods": []}
+    if peek and kept.get("skin") != round_:  # only the mother mold is judged anew, so the screen asks for it by itself
+        return {"methods": [], "again": True, "inputs": advisor.check_inputs(data, dict(kept.get("inputs") or {}, casting=_cast_choice()["casting"]))}
     inp = advisor.check_inputs(data, inputs or dict(kept.get("inputs") or {}, casting=_cast_choice()["casting"]))
     if inputs and inp["casting"] != _cast_choice()["casting"]:  # one choice, wherever it is changed
         _write_json(os.path.join(STATE["folder"], CAST_FILE), dict(_cast_choice(), casting=inp["casting"]))
     if same:
         m, places = kept["measures"], kept.get("places") or {}
+        if kept.get("skin") != round_:
+            outer = _advice_outer(latex)
+            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress)
+            m["mother"]["on_skin"] = outer is not None
     else:
-        m = measure.measure(latex, s, lim, progress, _gaps_of(latex))
+        m = measure.measure(latex, s, lim, progress, _gaps_of(latex), _advice_outer(latex))
         places = m.pop("places")
     c = _cast_of(latex)
     out = advisor.advise(dict(m, cast_mm3=c["cast_mm3"], fill_mm3=c["fill_mm3"]), inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
     if not peek:
-        _write_json(path, {"key": key, "measures": m, "places": places, "inputs": inp, "picks": out["picks"], "given": moldlog.snapshot(out, data)})
+        _write_json(path, {"key": key, "skin": round_, "measures": m, "places": places, "inputs": inp, "picks": out["picks"], "given": moldlog.snapshot(out, data)})
     estimate.add_to(out, data, estimate.load_prices(_own_prices()), s, _skin(latex)["model"] == skin.ORIGINAL, _printed_now(latex, s, data),
                     round(ins.silicone_ml(ins.spec_from(insert)) / 1000, 2) if insert else None)
     try:
@@ -3240,7 +3257,7 @@ def remeasure_start(ids=None):
             at = moldlog.standing(r, measure.VERSION, _scan_kept)
             if (r["id"] in ids and at in ("older", "changed")) if ids else at == "older":
                 m = {k: r["measures"][k] for k in ("dims", "area_mm2", "volume_mm3", "closed")}
-                items.setdefault(json.dumps([r["scan"], m]), {"scan": r["scan"], "folder": os.path.join(OUT_ROOT, folder_name(r["scan"])), "was": m, "ids": []})["ids"].append(r["id"])
+                items.setdefault(json.dumps([r["scan"], m, r.get("planned")]), {"scan": r["scan"], "folder": os.path.join(OUT_ROOT, folder_name(r["scan"])), "was": m, "planned": r.get("planned"), "ids": []})["ids"].append(r["id"])
         if not items:
             raise RuntimeError("There is no scan here to measure again.")
         s = load_settings()
@@ -3323,7 +3340,13 @@ def _measured_again(item, settings, limits):
         if not alike:
             why = "The scan was sized, turned or changed after this result was recorded."
             continue
-        m = measure.measure(latex, settings, limits)
+        outer = None
+        if item.get("planned"):  # its mother mold went round the skin planned then
+            try:
+                outer = skin.make(latex, skin.grown(item["planned"]))[0]
+            except RuntimeError:  # the mesh has holes: by the model itself, as the advice does
+                pass
+        m = measure.measure(latex, settings, limits, outer=outer)
         m.pop("places", None)
         return {"measures": m}
     return {"why": why}

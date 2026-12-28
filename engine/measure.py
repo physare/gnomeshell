@@ -10,6 +10,7 @@ from mathutils.bvhtree import BVHTree
 
 import mold_shell as ms
 import pour
+import room
 import seam
 import web as gapweb
 
@@ -22,6 +23,10 @@ THIN_RAYS = 4000
 # A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
 # molds confirm it: at 0.15 a real figure stayed at 2 pieces (17.7% catching) where 0.10 finds 6 (13.2%).
 CUT_GAIN = 0.10
+FREE_TRIES = 8     # of the cuts that could free a piece that hooks, how many are looked at closely
+FREE_GLANCE = 300  # spots of a piece for the first look at one of them
+FREE_PIECES = 3    # the deepest hooks a cut is looked for
+FREE_SHARE = 0.06  # judgment, as in the cut search: a cut that takes off less of a piece than this is no use
 
 
 def signature(latex_obj):
@@ -57,7 +62,7 @@ def _cuts(latex_obj, pieces, draft_deg, catching, box=None):
         k = 2 + len(more["cuts"])
         if k > 2:
             all_cuts = [first] + more["cuts"]
-            less, q = _left(catching, [_sides(pid, all_cuts) for pid in more["pulls"]], box)
+            less, q = _left(catching, [_sides(pid, all_cuts) for pid in _names(all_cuts)], box)
             if less < left:
                 curve.append([k, less])
                 cuts[k], parts[k] = all_cuts, q
@@ -84,12 +89,17 @@ def _left(catching, pieces, box=None):
     [{"hs", "pull"}]. pieces: the sides of the cuts each one lies on, the first cut's first."""
     over, out = 0.0, []
     for hs in pieces:
-        faces = np.all([(catching.cen - np.array(p)) @ np.array(n) >= 0 for p, n in hs], axis=0)
-        near = [np.array(n) for n in _reached(catching.cen, hs, pieces[0][0][1], box or {})]
-        d = catching.best_pull(faces, sum(near, np.zeros(3)), [-n for n in near])
+        faces, d = _pull(catching, hs, pieces[0][0][1], box)
         over += catching.over(faces, d)
         out.append({"hs": hs, "pull": [float(x) for x in d]})
     return round(100 * over / catching.total, 2), out
+
+
+def _pull(catching, hs, first, box=None):
+    """(the faces of a piece, a mask; the way it comes off best). first: the first cut's normal."""
+    faces = np.all([(catching.cen - np.array(p)) @ np.array(n) >= 0 for p, n in hs], axis=0)
+    near = [np.array(n) for n in _reached(catching.cen, hs, first, box or {})]
+    return faces, catching.best_pull(faces, sum(near, np.zeros(3)), [-n for n in near])
 
 
 def _reached(pts, hs, first, box):
@@ -132,6 +142,126 @@ def _sides(piece, cuts):
     """The sides of the cuts a piece lies on, from its name ("1p.3n")."""
     by = {c["id"]: c for c in cuts}
     return [(by[int(k[:-1])]["point"], [x if k[-1] == "p" else -x for x in by[int(k[:-1])]["normal"]]) for k in piece.split(".")]
+
+
+def _names(cuts):
+    """The pieces these cuts make ("1p.3n"), in the order the Cuts tab numbers them."""
+    out = [""]
+    for c in cuts:
+        at = out.index(c["parent"] or "")
+        sides = ("p", "n") if ms.canonical_normal(c["normal"]) @ np.array(c["normal"], float) > 0 else ("n", "p")
+        out[at:at + 1] = [f"{c['parent']}.{c['id']}{x}" if c["parent"] else f"{c['id']}{x}" for x in sides]
+    return out
+
+
+# ---- the mother mold, on what it lies against
+
+def mother(surface, settings, limits, upright, stretch, catching=None, found=None, others=None, progress=None):
+    """The rigid shell round a brushed skin, judged on the surface it touches:
+    the outside of the skin planned on an original, or the scan of a finished
+    skin itself. (numbers, places). cuts: what catches, as the Cuts tab counts
+    it on that surface. hooks: for each split, the pieces that truly cannot
+    come off (mold_shell.Hold), how deep they hook, and for the split that is
+    used what would free them. two: the same for a shell that parts where a
+    two-piece skin does, when the stretch calls for one (else None).
+    upright: that parting. found: what _cuts gave for this surface already.
+    others: {pieces: cuts} found on another surface (the original), tried here
+    when the best split has a piece that hooks."""
+    say, s = progress or (lambda t: None), settings or {}
+    draft, most = float(s.get("draft_deg", 2.0)), int(s.get("auto_max_pieces", 6))
+    lim = lambda k, d: float((limits or {}).get(k, d))  # noqa: E731
+    co, tris = ms._world_tris(surface)
+    C = catching or ms.Catching(co, tris, draft)
+    if found is None:
+        say("Trying cuts for the mother mold on the outside of the skin")
+    curve, cuts, parts = found or _cuts(surface, most, draft, C, s)
+    say("Checking that every mother mold piece can pull off")
+    kept, lines = {}, lambda v: _cut_lines(co, tris, v)  # noqa: E731
+    used = next((k for k, o in curve if o <= lim("rigid_ok", 0.5)), min(curve, key=lambda c: (c[1], c[0]))[0])
+    if others and all(any(ms.held_pieces(surface, parts[k], kept)) for k in cuts):
+        for k in sorted(map(int, others)):
+            v = others.get(k) or others[str(k)]
+            left, q = _left(C, [_sides(pid, v) for pid in _names(v)], s)
+            if not any(ms.held_pieces(surface, q, kept)):  # every piece comes off, so more pieces that do not are no use
+                curve = [c for c in curve if c[0] < k] + [[k, left]]
+                cuts, parts, used = {n: v if n == k else cuts[n] for n, _ in curve}, {n: q if n == k else parts[n] for n, _ in curve}, k
+                break
+    out, places = {"cuts": curve, "hooks": {}, "two": None, "ease_mm": ms.FLEX_MM}, {"cuts": {}, "overhang": {}, "freed": {}, "hooks": {}}
+    for k, v in cuts.items():
+        out["hooks"][str(k)], more, places["hooks"][str(k)] = _hooks(surface, C, v, parts[k], s, kept, k == used)
+        places["cuts"][str(k)], places["overhang"][str(k)] = lines(v), parts[k]
+        if more:
+            places["freed"][str(k)] = lines(v + more)
+    if stretch <= min(lim("slit_latex", 6), lim("slit_urethane", 3), lim("slit_silicone", 4)):
+        return out, places  # no rubber needs two halves
+    two = _two_cuts(surface, upright, most, draft, cuts, C)
+    if two is cuts.get(used):
+        k = str(used)
+        out["two"] = {"cuts": next(c for c in curve if c[0] == used), "hooks": out["hooks"][k]}
+        places.update(two=places["cuts"][k], two_overhang=parts[used], two_freed=places["freed"].get(k), two_hooks=places["hooks"][k])
+        return out, places
+    left, q = _left(C, [_sides(pid, two) for pid in _names(two)], s)
+    hooks, more, marks = _hooks(surface, C, two, q, s, kept)
+    out["two"] = {"cuts": [len(q), left], "hooks": hooks}
+    places.update(two=lines(two), two_overhang=q, two_freed=lines(two + more) if more else None, two_hooks=marks)
+    return out, places
+
+
+def _hooks(surface, C, cuts, parts, box, kept, free=True):
+    """The pieces that would hook behind the model: ([{"piece": its number on
+    the Cuts tab, "depth_mm", "area_mm2", "at", "fill_mm3": the hollow behind
+    it, "freed": whether one more cut lets it go}], those cuts, [{"piece", "depth_mm", "spots": [[place, the way
+    it faces], ...]}] to mark on the model). free: False where only what
+    hooks, and how deep, is asked."""
+    out, more, marks, names = [], [], [], _names(cuts)
+    for k, (q, h) in enumerate(zip(parts, ms.held_pieces(surface, parts, kept))):
+        if not h:
+            continue
+        H = next(iter(kept.values()))
+        out.append(dict(h, piece=k + 1))
+        if free:
+            out[-1].update(freed=False, fill_mm3=round(room.volume(H.tree, q, C.cen)))
+        at, held, _ = H.spots(ms.cells_mask(H.cen + H.nrm * 0.1, [q["hs"]]), q["pull"])
+        marks.append({"piece": k + 1, "depth_mm": h["depth_mm"], "spots": [[round(float(x), 2) for x in (*H.cen[i], *H.nrm[i])] for i in at[held]]})
+    for h in sorted(out, key=lambda h: -h["depth_mm"])[:FREE_PIECES if free else 0]:
+        cut = _freeing(C, next(iter(kept.values())), parts[h["piece"] - 1]["hs"], parts[h["piece"] - 1]["pull"], cuts[0]["normal"], box)
+        if cut:
+            h["freed"] = True
+            more.append(dict(cut, id=len(cuts) + len(more) + 1, parent=names[h["piece"] - 1]))
+    return out, more, marks
+
+
+def _freeing(C, H, hs, pull, first, box):
+    """One more cut through a piece that hooks, after which both halves come
+    off: {"point", "normal"}, or None when none of those tried does it. The
+    same turns as the cut search, through the place that is held."""
+    just_off = H.cen + H.nrm * 0.1  # as in mold_shell.held_pieces
+    mine = ms.cells_mask(just_off, [hs])
+    pick, held, _ = H.spots(mine, pull)
+    if not held.any():
+        return None
+    at, faces = H.cen[pick[held]], np.all([(C.cen - np.array(p)) @ np.array(n) >= 0 for p, n in hs], axis=0)
+    P, whole, natural = C._search, float(C.area[faces].sum()), sum((np.array(n, float) for _, n in hs), np.zeros(3))
+    tries = []
+    for n in [np.array([math.cos(a), math.sin(a), 0.0]) for a in np.radians(np.arange(0, 180, 15))] + [np.array([0.0, 0.0, 1.0])]:
+        for d in np.percentile(at @ n, (5, 50, 95)):
+            side, got = C.cen @ n >= d, []
+            for m, w in ((faces & side, n), (faces & ~side, -n)):
+                if C.area[m].sum() < FREE_SHARE * whole:
+                    break
+                got.append(P.best(m, natural + w, [-w], P.held(m[C.spots])))
+            if len(got) == 2:
+                tries.append((got[0][0] + got[1][0], len(tries), n, float(d), [g[1] for g in got]))
+    mid = at.mean(0)
+    for _, _, n, d, pulls in sorted(tries, key=lambda t: t[:2])[:FREE_TRIES]:
+        point = [float(x) for x in mid - n * (float(mid @ n) - d)]
+        halves = [hs + [(point, [float(x) for x in w])] for w in (n, -n)]
+        masks = [mine & (side if k == 0 else ~side) for side in [just_off @ n >= d] for k in (0, 1)]
+        # a glance at a few spots first, then the piece as the Cuts tab would pull it
+        if any(H.check(m, w, FREE_GLANCE) for m, w in zip(masks, pulls)) or any(H.check(m, _pull(C, h, first, box)[1]) for m, h in zip(masks, halves)):
+            continue
+        return {"point": point, "normal": [float(x) for x in n]}
+    return None
 
 
 def _cut_lines(co, tris, cuts):
@@ -301,9 +431,11 @@ def _detail(co, tris, radius, skip_below):
     return 100 * float(w[tight].sum()) / total, 100 * float(w[fine].sum()) / total
 
 
-def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
+def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, outer=None):
     """Everything the advisor needs, in mm, mm², mm³ and % of the surface.
-    gaps: the closed gaps (web.find), when they were looked for already. Where
+    gaps: the closed gaps (web.find), when they were looked for already. outer:
+    the outside of the skin planned on an original; what is said about its
+    mother mold (mother) goes by that, and all the rest by the original. Where
     each finding is on the model comes under "places"."""
     say = progress or (lambda t: None)
     s = settings or {}
@@ -337,8 +469,7 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     say("Trying cuts for the least overhang")
     out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft, catching, s)
     upright = _upright(latex_obj, catching)
-    places = {"two": _cut_lines(co, tris, _two_cuts(latex_obj, upright, int(s.get("auto_max_pieces", 6)), draft, cuts, catching)), "cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]),
-              "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
+    places = {"cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]), "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
     say("Checking how far a skin has to stretch")
     sm = seam.suggest(latex_obj)
     # a shape that lifts straight off needs no stretch, whatever its outlines do (a relief's separate bumps)
@@ -351,6 +482,15 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     # the parts that need an opening of their own, and which cuts would give them one
     apart = [] if lifts else sm["openings"]
     out["limbs"] = [{"ratio": o["ratio"], "slit": _passes(o, main.get("line"), 0.03 * float(dims.max())), "upright": _opened(o, [upright]), "cuts": {str(k): _opened(o, v) for k, v in cuts.items()}} for o in apart]
+    if outer is None:
+        out["mother"], places["mother"] = mother(latex_obj, s, limits, upright, out["stretch"], catching, (out["cuts"], cuts, parts), progress=say)
+        out["hooks"], places["hooks"] = out["mother"]["hooks"], places["mother"]["hooks"]
+    else:  # a plaster piece lies on the original itself
+        kept, out["hooks"], places["hooks"] = {}, {}, {}
+        for k, v in cuts.items():
+            out["hooks"][str(k)], _, places["hooks"][str(k)] = _hooks(latex_obj, catching, v, parts[k], s, kept, False)
+        out["mother"], places["mother"] = mother(outer, s, limits, upright, out["stretch"], others=cuts, progress=say)
+    out["mother"]["on_skin"] = outer is not None
     out["limbs_seen"] = sm["limbs_seen"]
     places["slit"] = {k: main[k] for k in ("line", "point", "out", "top")} if main["needed"] and not lifts else None
     places["limbs"] = [{k: v for k, v in o.items() if k not in ("tight", "wide")} for o in apart]

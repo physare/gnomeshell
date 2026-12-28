@@ -56,13 +56,21 @@ const sideways = (n) => { // a little round from square on, so a parting line sh
 function openingItems(places, show, size) {
   return show.limbs.map((k) => places.limbs[k]).filter(Boolean).map((o) => lineItem([o.line.map(v3)], "Suggested opening", `Opening for a separate part, ${o.ratio.toFixed(1)}×`, [v3(o.out).setZ(0.25)], size, false, true));
 }
+// the pieces a reason is about: the mother mold's, on what it lies against, or those of a mold on the model itself
+function piecesOf(places, show) {
+  const M = show.of === "mother" ? places.mother || {} : places, n = show.n;
+  return show.two ? { cuts: M.two, overhang: M.two_overhang, freed: M.two_freed, hooks: M.two_hooks } :
+    { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], hooks: M.hooks?.[n] };
+}
+// the cuts a reason goes on to the Cuts tab with: those that free what hooks too, where there are any
+export const cutsOf = (places, show) => { const p = piecesOf(places, show); return (show.what === "hooks" && p.freed) || p.cuts; };
 function seamItems(places, show, size) {
   if (show.what === "slit") {
     const s = places.slit, out = [];
     if (show.main && s?.line) out.push(lineItem([s.line.map(v3)], "Suggested seam", "Main opening", [v3(s.out).setZ(0.25)], size, false, true));
     return [...out, ...openingItems(places, show, size)];
   }
-  const cuts = show.what === "upright" ? places.upright : places.cuts[show.n] || [];
+  const cuts = show.what === "upright" ? places.upright : cutsOf(places, show) || [];
   const out = cuts.filter((c) => c.lines.length).map((c, i) => lineItem(c.lines.map((q) => q.map(v3)), show.what === "upright" || cuts.length < 2 ? "Suggested parting line" : `Suggested cut ${i + 1}`,
     cuts.length < 2 ? "Parting line" : `Cut ${i + 1}`, sideways(v3(c.normal)), size, true));
   return show.what === "upright" ? [...out, ...openingItems(places, show, size)] : out;
@@ -96,19 +104,31 @@ function spotItems(pts, nor, weight, size, name, C) {
 }
 function thinItems(places, size, tri) {
   const pts = places.thin.map(v3), nor = places.thin.map((p) => new V3(p[3], p[4], p[5])); if (!pts.length) return [];
-  const items = spotItems(pts, nor, () => 1, size, "Thin part", seenBy(places, tri)), dots = new THREE.InstancedMesh(new THREE.CircleGeometry(size * 0.009, 14),
+  const items = spotItems(pts, nor, () => 1, size, "Thin part", seenBy(places, tri));
+  items[0].objs.push(redDots(pts, nor, size));
+  return items;
+}
+function redDots(pts, nor, size) {
+  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(size * 0.009, 14),
     new THREE.MeshBasicMaterial({ color: MARK.bad, side: THREE.DoubleSide, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), pts.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new V3(1, 1, 1), z = new V3(0, 0, 1);
   pts.forEach((p, i) => dots.setMatrixAt(i, m.compose(p.clone().addScaledVector(nor[i], size * 0.002), q.setFromUnitVectors(z, nor[i]), one)));
   dots.renderOrder = 3; dots.frustumCulled = false;
-  items[0].objs.push(dots);
-  return items;
+  return dots;
+}
+// where each piece that hooks is held, one item for a piece
+function hookItems(places, show, size, tri) {
+  const C = seenBy(places, tri);
+  return (piecesOf(places, show).hooks || []).filter((h) => h.spots.length).map((h) => {
+    const pts = h.spots.map(v3), nor = h.spots.map((p) => new V3(p[3], p[4], p[5])), x = spotItems(pts, nor, () => 1, size, "", C)[0];
+    return { ...x, label: `Piece ${h.piece}, hooks ${h.depth_mm} mm`, tag: `Piece ${h.piece}`, objs: [redDots(pts, nor, size)] };
+  });
 }
 const seenBy = (places, tri) => catchingOf(tri, Math.sin((places.draft_deg || 2) * Math.PI / 180));
 // the triangles that still catch with the engine's pieces for n pieces, each pulled the way it comes off
-export function hanging(places, n, tri) {
+export function hanging(places, show, tri) {
   const C = seenBy(places, tri), c = new V3(), hit = [];
-  const parts = (places.overhang[n] || []).map((p) => ({ caught: C.mask(v3(p.pull).normalize()), hs: p.hs.map(([a, m]) => ({ n: v3(m), d: v3(m).dot(v3(a)) })) }));
+  const parts = (piecesOf(places, show).overhang || []).map((p) => ({ caught: C.mask(v3(p.pull).normalize()), hs: p.hs.map(([a, m]) => ({ n: v3(m), d: v3(m).dot(v3(a)) })) }));
   for (let i = 0; i < tri.n; i++) {
     c.fromArray(tri.cen, i * 3);
     if (parts.some((p) => p.caught[i] && p.hs.every((h) => h.n.dot(c) >= h.d))) hit.push(i);
@@ -116,7 +136,7 @@ export function hanging(places, n, tri) {
   return hit;
 }
 function hangItems(places, show, size, tri, pos) {
-  const hit = hanging(places, show.n, tri);
+  const hit = hanging(places, show, tri);
   if (!hit.length) return [];
   const xyz = new Float32Array(hit.length * 9); hit.forEach((i, k) => xyz.set(pos.subarray(i * 9, i * 9 + 9), k * 9));
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
@@ -134,6 +154,7 @@ export function markItems(places, show, size, tri, pos) {
   if (!places || !show) return [];
   if (show.what === "gaps") return gapItems(places, size);
   if (show.what === "thin") return thinItems(places, size, tri);
+  if (show.what === "hooks") return hookItems(places, show, size, tri);
   if (show.what === "overhang") return hangItems(places, show, size, tri, pos);
   return seamItems(places, show, size);
 }
@@ -142,9 +163,10 @@ export function canShow(places, show) {
   if (!places || !show) return false;
   if (show.what === "gaps") return !!places.gaps?.length;
   if (show.what === "thin") return !!places.thin?.length;
-  if (show.what === "overhang") return !!places.overhang?.[show.n]?.length;
+  if (show.what === "overhang") return !!piecesOf(places, show).overhang?.length;
+  if (show.what === "hooks") return !!piecesOf(places, show).hooks?.length;
   if (show.what === "slit") return !!((show.main && places.slit?.line) || show.limbs.length);
-  return !!(show.what === "upright" ? places.upright : places.cuts?.[show.n])?.some((c) => c.lines.length);
+  return !!(show.what === "upright" ? places.upright : cutsOf(places, show))?.some((c) => c.lines.length);
 }
 
 // turn the view to look at items from the first one's own side, with all of them in it

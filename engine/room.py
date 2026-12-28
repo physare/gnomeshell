@@ -90,11 +90,54 @@ def _smooth(o, c):
     bpy.data.meshes.remove(old)
 
 
-def _hollow(co, tree, pull, hs, c, flex, wide=False):
-    """What one block of a piece would have to pass through, as a solid, or None."""
+def _along(pull):
+    """Axes with the pull as the third one."""
     z = Vector([float(x) for x in pull]).normalized()
     x = (Vector((0, 0, 1)).cross(z) if abs(z.z) < 0.99 else Vector((1, 0, 0))).normalized()
-    F = Matrix((x, z.cross(x), z)).transposed()
+    return Matrix((x, z.cross(x), z)).transposed()
+
+
+def volume(tree, spec, pts, steps=70):
+    """About how much join would fill for one piece, mm³, without making it:
+    what is empty behind the first surface seen along the pull, up to the cuts.
+    pts: points all over the model. steps: along its longest side."""
+    F, z0, ray = _along(spec["pull"]), float(pts[:, 2].min()), tree.ray_cast
+    q = pts @ np.array(F)
+    lo, hi = q.min(0), q.max(0)
+    c = max(CELL, float((hi - lo).max()) / steps)
+    lo, hi = lo + 0.5 * c, hi + c
+    H = _first(tree, F, *(max(1, int(math.ceil((hi[k] - lo[k]) / c))) for k in (0, 1)), lo, c, float(hi[2]))
+    # join takes the outline in by a step of its own finer grid, and stays that far under the surface
+    step = max(CELL, 0.4 * ms.FLEX_MM, float(np.ptp(pts, axis=0).max()) / CELLS)
+    less, share = _taken_in(H, 1.0), min(1.0, step / c)
+    d, runs = -F.col[2], []
+    for i, j in np.argwhere(np.isfinite(H)):
+        o, h, solid = F @ Vector((lo[0] + i * c, lo[1] + j * c, 0.0)), float(hi[2]), False
+        while h > lo[2]:
+            hit = ray(o + F.col[2] * h, d)
+            to = float(lo[2]) if hit[0] is None else h - hit[3]
+            if not solid and min(h, H[i, j]) > to and h < hi[2]:
+                runs.append((i, j, to, min(h, float(H[i, j]))))
+            if hit[0] is None:
+                break
+            solid, h = hit[1].dot(d) < 0, to - 1e-3 * c
+    if not runs:
+        return 0.0
+    r = np.array(runs)
+    n = np.maximum(1, np.ceil((r[:, 3] - r[:, 2]) / c)).astype(int)
+    k = np.repeat(np.arange(len(r)), n)
+    each = (r[:, 3] - r[:, 2]) / n
+    at = r[k, 2] + (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n) + 0.5) * each[k]
+    P = np.stack([lo[0] + r[k, 0] * c, lo[1] + r[k, 1] * c, at], 1) @ np.array(F).T
+    inside = ms.cells_mask(P, spec.get("cells") or [spec.get("hs") or []]) & (P[:, 2] > z0)
+    i, j = r[k, 0].astype(int), r[k, 1].astype(int)
+    part = np.where(at < less[i, j] - step, 1.0, np.where(at < H[i, j] - step, 1.0 - share, 0.0))
+    return float((each[k] * part)[inside].sum()) * c * c
+
+
+def _hollow(co, tree, pull, hs, c, flex, wide=False):
+    """What one block of a piece would have to pass through, as a solid, or None."""
+    F = _along(pull)
     q = co @ np.array(F)
     lo, hi = q.min(0) - 2 * c, q.max(0) + 2 * c
     nu, nv, nh = (int(math.ceil((hi[k] - lo[k]) / c)) + 1 for k in range(3))
