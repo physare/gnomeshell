@@ -397,6 +397,7 @@ class App(unittest.TestCase):
         J = sv._pieces_tools({"method": "latex", "mother": "bandage", "model": "original", "thickness_mm": T, "clearance_mm": 0.5, "seam": "two_piece", "cards": [], "two": self.TWO,
                               "skin_pieces": None, "cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "box": None, "insert": None, "back": None, "settings": self.S,
                               "data": DATA, "spouts": [], "printer": sv._printer(self.S), "measured": None})
+        J["bend"] = sv._bend(sv._latex(), self.TWO, self.S)  # as _pieces_look has it, from the model itself
         got = mp.make(sv._latex(), J, 60000)
         self.assertEqual({k: got["hand"][k] for k in ("pieces", "keys", "bolts", "shims", "off")}, {k: r[k] for k in ("pieces", "keys", "bolts", "shims", "off")})
         self.assertEqual(sum(x["role"] == "shell" for x in got["pieces"]), 3)
@@ -435,6 +436,7 @@ class App(unittest.TestCase):
         J = sv._pieces_tools({"method": "latex", "mother": "printed", "model": "original", "thickness_mm": T, "clearance_mm": 0.5, "seam": "two_piece", "cards": [], "two": self.TWO,
                               "skin_pieces": None, "cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "box": None, "insert": None, "back": None, "settings": self.S,
                               "data": DATA, "spouts": [], "printer": sv._printer(self.S), "measured": None})
+        J["bend"] = sv._bend(sv._latex(), self.TWO, self.S)  # as _pieces_look has it, from the model itself
         got = mp.make(o, J, 60000)
         names = [x["name"] for x in got["pieces"]]
         self.assertEqual({n for n in names if n.startswith("FLANGE")}, {p["name"] for p in r["previews"] if p["kind"] in ("flange", "foot", "clip")})
