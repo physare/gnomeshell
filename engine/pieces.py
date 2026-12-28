@@ -160,9 +160,9 @@ def _less(target, other):
 def _sunk(o, z0, name="ms_tmp_sunk", by=0.05):
     """The model with its base a hair lower, so cutting it out leaves no film there."""
     c = _copy(o, name)
-    # a scanned base is never quite level: whatever faces down close to the floor is part of it
+    # a scanned base is never quite level: whatever faces down close to the floor is part of it, the steep sides of its dents too
     low = max(0.02, 0.004 * max(o.dimensions))
-    under = {k for f in c.data.polygons if f.normal.z < -0.9 and f.center.z < z0 + low for k in f.vertices}
+    under = {k for f in c.data.polygons if f.normal.z < -0.2 and f.center.z < z0 + low for k in f.vertices}
     for v in c.data.vertices:
         if v.index in under and v.co.z < z0 + low:
             v.co.z = z0 - by

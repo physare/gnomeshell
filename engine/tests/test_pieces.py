@@ -133,6 +133,26 @@ class HipArm(Shown):
         self.every("hip_arm", [(m, "printed") for m in METHODS])
 
 
+class Base(unittest.TestCase):
+    def test_a_dented_base_leaves_no_film(self):
+        """A scanned base has dents with steep sides: all of it goes, or a film of rubber stays across the opening."""
+        o = shapes.figure()
+        z0 = float(ms._world_tris(o)[0][:, 2].min())
+        n = 0
+        for v in o.data.vertices:
+            if v.co.z < z0 + 0.02 and v.index % 5 == 0:
+                v.co.z += 0.4 if v.index % 2 else 0.25
+                n += 1
+        self.assertGreater(n, 5)
+        c = pieces._sunk(o, z0)
+        co, t = ms._world_tris(c)
+        a, b, d = co[t[:, 0]], co[t[:, 1]], co[t[:, 2]]
+        k = np.cross(b - a, d - a)
+        down = (k[:, 2] < -0.2 * np.linalg.norm(k, axis=1)) & (co[t][:, :, 2].max(1) < z0 + 0.5)
+        self.assertTrue(down.any())
+        self.assertLess(co[t[down]][:, :, 2].max(), z0)
+
+
 class Relief(Shown):
     def test_every_method(self):
         self.every("relief", [(m, "printed") for m in METHODS])

@@ -211,6 +211,16 @@ def two_gaps():
     return _finish("two_gaps", bm, 2.0)
 
 
+def beside_the_foot():
+    """Legs far apart on a base, one leaning back so that a cut down the middle just misses its foot."""
+    bm = bmesh.new()
+    rod(bm, (0, 0, -10), (0, 0, 14), 130)
+    for x, y in ((-95, 0), (95, 15)):
+        rod(bm, (x, y, 14), (x * 0.3, 0, 170), 10, 14)
+    ball(bm, (0, 0, 205), 45)
+    return _finish("beside_the_foot", bm, 2.0)
+
+
 def two_feet():
     """Standing legs with nothing under them, so each foot is open below."""
     bm = bmesh.new()
