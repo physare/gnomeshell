@@ -75,6 +75,30 @@ class Engine(unittest.TestCase):
     def kg(self, c, k):
         return next(m for m in c["materials"] if m["id"] == k)["kg"]
 
+    def test_what_two_bodies_share_is_poured_once(self):
+        from test_overhang import made, slab
+        # the narrower block stands 9.3 mm deep in the other, and no corner of the one lies on a corner of the other
+        o = made(lambda bm: (slab(bm, (-20, -20, 0), (20, 20, 40)), slab(bm, (-9.3, -9.3, 30.7), (10.3, 10.3, 70.9))))
+        real, twice = 40 ** 3 + 19.6 ** 2 * 30.9, 19.6 ** 2 * 9.3
+        self.assertAlmostEqual(ms._tri_volume(*ms._world_tris(o)), real + twice, delta=1)  # each body for itself
+        self.assertAlmostEqual(ms._tri_volume(*ms.solid(o)), real, delta=1)
+        path = os.path.join(self.home, "two.stl")
+        ms._write_stl(path, *ms._world_tris(o))
+        with open(path, "rb") as f:
+            self.sv.job_load(f.read(), "Two.stl")
+        c = self.sv.job_prep("skin", {"model": "original", "material": "latex", "thickness_mm": 3.2})["cast"]
+        self.assertAlmostEqual(c["cast_mm3"], real, delta=5)
+        self.assertAlmostEqual(self.sv._scan_info(self.sv._latex())["volume_mm3"], real, delta=5)
+        self.assertAlmostEqual(self.sv.job_advise()["cast_kg"], self.kg(c, "concrete"), delta=0.01)
+        # bodies that can't be joined are counted as they are: what outside() gives then is not closed
+        was, ms._join_bodies = ms._join_bodies, lambda *a: None
+        ms._OUTSIDE.clear()
+        try:
+            self.assertAlmostEqual(ms._tri_volume(*ms.solid(self.sv._latex())), real + twice, delta=1)
+        finally:
+            ms._join_bodies = was
+            ms._OUTSIDE.clear()
+
     def test_choices_are_kept_and_reach_the_advice(self):
         sv = self.sv
         c = sv.job_load(self.stl, "Egg.stl")["cast"]

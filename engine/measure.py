@@ -26,7 +26,8 @@ import web as gapweb
 # never counted as hidden.
 # 4 (0.53.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
 # a piece that hooks is first tried with its arrow turned; the filling is what the build does, as often as it does it.
-VERSION = 4
+# 5: the volume counts what bodies pushed into one another share once.
+VERSION = 5
 THIN_RAYS = 4000
 # A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
 # molds confirm it: at 0.15 a real figure stayed at 2 pieces (17.7% catching) where 0.10 finds 6 (13.2%).
@@ -608,7 +609,7 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
     out = {
         "dims": [round(float(x), 1) for x in dims], "size": round(float(dims.max()), 1),
         "closed": not ms._open_edges(latex_obj.data),
-        "volume_mm3": ms._tri_volume(co, tris), "area_mm2": total, "skin_mm2": float(area[~base].sum()),
+        "volume_mm3": ms._tri_volume(*ms.solid(latex_obj)), "area_mm2": total, "skin_mm2": float(area[~base].sum()),
         "base_mm2": float(area[base].sum()), "lift_pct": round(100 * lift / total, 2),
     }
     back = _flat_back(co, cen, nrm, area, lim("relief_flat", 0.6))
