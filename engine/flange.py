@@ -930,14 +930,6 @@ def _in_order(o, name):
     return ms._new_obj(name, me)
 
 
-def edged(latex, outer, spec, thick, clear, data, settings, spouts=(), vol=None, progress=None, name="SKIN_EDGED"):
-    """The outside of the skin (outer) with both rubber edges and their keys on
-    it, as the mother mold meets them: what the Cuts tab and the advisor count
-    on, so they and the build say the same. Raises RuntimeError where no flange
-    can be made along that cut."""
-    return join(outer, plan(latex, spec, thick, clear, data, settings, spouts, vol, None, progress), name)
-
-
 def halves(latex, P, spouts=(), progress=None):
     """The two halves of the skin at the planned thickness, to look at and to
     measure. Returns (parts, rubber the flanges and keys add in mm³)."""

@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.43.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.44.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -414,6 +414,7 @@ function askHeld(T) {
   if (key === heldKey) return;
   heldKey = key; heldNow = null; clearTimeout(heldT);
   if (!key) return;
+  overNote(T);
   const ask = async (tries) => {
     const r = busyNow() ? { busy: true } : await api("/api/held", { pieces, two_piece: edgesOn() ? EDGES.spec : null }).catch(() => null);
     if (heldKey !== key || !r) return;
@@ -437,7 +438,7 @@ function overNote(T) {
     heldNow && pct >= 2 ? "Red areas catch, but no piece hooks: each comes off when it is eased 2 mm to the side." + where :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
     pct < 10 ? "Red areas would catch: they face the wrong way for their piece, or another part is in front of them." + where + " Split that piece, drag its arrow, or optimize a cut." :
-    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.") + edge;
+    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.") + (heldKey && !heldNow && !held.length ? " Still checking whether a piece hooks." : "") + edge;
 }
 function meter(T) {
   drawLabels(T); autosaveSoon();
@@ -5167,13 +5168,13 @@ function measureRoom(T) {
   const s = S.settings;
   const mesh = (EDGES.skin || outMesh).uuid;
   if (ROOM.mesh !== mesh) Object.assign(ROOM, { mesh, base: null, tight: false, grown: 0, box: null });
-  const two = twoFresh() ? twoSpec() : null; // once it is worked out, so this doesn't hold up the engine
+  const two = twoFresh() || edgesOn() ? twoSpec() : null; // once it is worked out, so this doesn't hold up the engine
   const flaps = flapSpecs();
   if (flaps === null) return; // it comes back once the cards are worked out
   if (ROOM.box && !two && !flaps.length) Object.assign(ROOM, { box: null, base: null, key: null });
   const none = contourStyle() || (!(+s.holes_per_corner >= 1) && !two && !flaps.length) || !S.cuts.length;
   const base = none ? "" : JSON.stringify([mesh, T.frame.ex.toArray(), T.frame.ey.toArray(),
-    ...["wall_mm", "bottom_trim_mm", "hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm", "pour_extend_mm", "pour_flare_deg"].map((k) => s[k]), two && TWO.key, flaps.length ? SEAM.info.key : 0]);
+    ...["wall_mm", "bottom_trim_mm", "hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm", "pour_extend_mm", "pour_flare_deg"].map((k) => s[k]), two && twoKey(), flaps.length ? SEAM.info.key : 0]);
   const cuts = none ? [] : engineCuts(T), key = base + (ROOM.base === base && !ROOM.tight ? "" : JSON.stringify(cuts));
   if (key === ROOM.key) return;
   clearTimeout(ROOM.timer);

@@ -1,4 +1,4 @@
 {
-  "version": "0.43.0",
-  "notes": "- Plaster piece molds: the outside can follow the shape. Printed fillers inside the box take up the room the plaster does not need. On our test figures that saved 13 to 23 % of the plaster. Pick it under Mold box, Outside.\n- Every piece keeps its set wall, the corners stay as thick as the wall, and flat bands at both ends are left to stand on and to strap.\n- The plain block stays the default. No plaster mold has been printed and poured with either outside yet, so try it on something small first."
+  "version": "0.44.0",
+  "notes": "- Two-piece skins: the Cuts tab and the Mold advisor now count the rubber edges, as the build does. A mother mold piece that would hook behind a rubber edge is named before you build, with how deep.\n- With the two-piece skin turned on, the Cuts tab shows the skin with its edges and keys. Suggest cuts and Slice automatically keep the parting cut and look for cuts that clear the edges.\n- Opening the advisor's cuts for a two-piece skin turns the two-piece skin on, so both places show the same number."
 }

@@ -72,7 +72,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.43.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.44.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -782,7 +782,7 @@ def _two_outer(latex, two, settings, P=None):
     key, had = _two_key(latex, two, settings), STATE.get("two_outer") or {}
     if had.get("key") == key and had.get("name") in bpy.data.objects:
         return bpy.data.objects[had["name"]], had["spouts"], had["plan"]
-    P = P or _two_plan(latex, two, settings, look=False)
+    P = P or next((x["plan"] for x in STATE.get("edged") or [] if x["key"] == key and x.get("plan")), None) or _two_plan(latex, two, settings, look=False)
     outer, spouts = _outer(latex)
     ext = None
     if float(settings.get("pour_extend_mm") or 0) > 0:  # the pour collar follows the skin's own opening, not the flange
@@ -803,7 +803,7 @@ EDGED_KEEP = 2  # the Cuts tab's own, and the advisor's
 
 def _edged(latex, two, settings):
     """The outside of the planned skin with its rubber edges along this cut,
-    for what catches on the Cuts tab and in the advice: {"name", "url"}, or
+    for what catches on the Cuts tab and in the advice: {"name", "url", "plan"}, or
     {"why"} when no flange can be made there. The build's own (_two_outer) has
     the pour collar on it too. The last ones are kept."""
     key, kept = _two_key(latex, two, settings), STATE.setdefault("edged", [])
@@ -819,8 +819,9 @@ def _edged(latex, two, settings):
             flange.plane(two)  # a cut that can't be used says so before the slow part
             progress("Working out the rubber edges")
             c, (outer, _) = _skin(latex), _outer(latex)
-            obj = flange.edged(latex, outer, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), progress, f"{EDGED}_{n}")
-            had.update(name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
+            P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress)
+            obj = flange.join(outer, P, f"{EDGED}_{n}")
+            had.update(plan=P, name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
             ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), *ms._world_tris(obj))
         except RuntimeError as e:
             had["why"] = str(e)
