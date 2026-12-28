@@ -518,6 +518,11 @@ def _shims(outer, P, plates, edge, say):
             grown = ms._offset_solid(near, gap, vox, "ms_look_grown", merge=0.02)
             skin._snap(grown, moldbox._tree(co, tris), gap, vox)
             ms._fast_bool(plate, grown, "DIFFERENCE")
+            if o is not outer:  # right through: the flange's plates with the gap can end just where the shim does, which would leave a film
+                for v in grown.data.vertices:
+                    v.co.z -= T / 2
+                grown.data.update()
+                ms._fast_bool(plate, grown, "DIFFERENCE")
             ms._remove(grown)
             if near is not c:
                 ms._remove(near)
@@ -685,6 +690,9 @@ def build(outer, P, plates=(), progress=None):
         _sound(q["obj"])
         q["obj"].name = q["obj"].data.name = q["name"]
     rep["open_parts"] = [q["label"] for q in shims + shells if ms.mend_closed(q["obj"])]
+    curved = [q["label"] for q in shims if any(f["M"].curve and {f["earlier"], f["later"]} == {q["earlier"], q["later"]} for f in P["faces"]) and flange.hangs(*ms._world_tris(q["obj"]), moldbox.lay_down(q))]
+    if curved:
+        rep["notes"].append(f"{_list(curved, 'Shim')} {'follow' if len(curved) > 1 else 'follows'} the shape in a curve, so print {'them' if len(curved) > 1 else 'it'} with supports.")
     say("Checking the pieces against each other")
     trees = {q["name"]: moldbox._tree(*ms._world_tris(q["obj"])) for q in shells}
     trees["skin"] = moldbox._tree(*ms._world_tris(outer))

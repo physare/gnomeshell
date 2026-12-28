@@ -385,6 +385,12 @@ class Hand(unittest.TestCase):
         a, b = shells
         self.assertLess(max(sunk(a["obj"], b["obj"]), sunk(b["obj"], a["obj"])), 0.05)
         T_ = DATA["limits"]["hand_shim_mm"]["value"]
+        for q in shims:  # no film is left where the printed flange stands: under every spot of the back there is the whole shim
+            p, n = spread(q["obj"], 5000)
+            d = B.side(p) / B.stretch(p @ B.R[0], p @ B.R[1])
+            t, back = tree(q["obj"]), np.abs(np.abs(d) - T_) < 0.05
+            deep = np.array([t.ray_cast(Vector(x - m * 0.01), Vector(-m))[3] or 0.0 for x, m in zip(p[back], n[back])])
+            self.assertLess((deep < 0.5 * T_).mean(), 0.01, (q["label"], np.percentile(deep, (0, 1, 5))))
         for q in shims:  # flat on the surface the pieces part along on one side, its own thickness off it on the other
             p = spread(q["obj"], 6000)[0]
             d = B.side(p) / B.stretch(p @ B.R[0], p @ B.R[1])

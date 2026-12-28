@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.48.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.49.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2107,7 +2107,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
     progress(f"Setting the {kind} out on the {model}'s plates")
     got = {n: (lab, co, tris) for n, lab, co, tris in parts}
     # a flange that follows the shape needs supports, and nothing else should get them: plates of its own
-    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+", lab) and flange.hangs(co, tris)}
+    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+|Shim \d+|SHIM_\d+", lab) and flange.hangs(co, tris)}
     plan = [pl for some in ([p for p in parts if p[0] not in hung], [p for p in parts if p[0] in hung]) if some for pl in ms.plan_plates([(n, co) for n, _, co, _ in some], W, D, H)]
     big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
     if big:
