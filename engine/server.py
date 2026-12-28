@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.49.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.50.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1198,17 +1198,16 @@ def _hand_round(latex, two, cards, settings, P=None):
         return o
     if two:
         P = P or _two_plan(latex, two, settings, look=False)
-        if P.get("more"):
-            raise RuntimeError("A hand-laid mother mold goes round a skin in two halves for now. Set Skin to Two halves under Skin in pieces on the Mold tab, or choose the printed mother mold.")
         plates = []
-        for q in flange.build(latex, dict(P, notes=[]), progress):
+        for q in flange.build(latex, dict(P, notes=[]), progress):  # the first seam's: those of the others are off by then
             if q["kind"] == "flange":
                 q["obj"].name = "ms_look_plate"
                 plates.append(q["obj"])
             else:
                 ms._remove(q["obj"])
-        outer = instead(flange.join(outer, dict(P, c=0.0, L=dict(P["L"], flange_squeeze_mm=0.0)), "ms_look_edges"))  # laid right on the rubber: nothing to squeeze
-        out.update(plan=P, two={"point": list(P["point"]), "normal": list(P["normal"]), "plates": plates})
+        bare = lambda S: dict(S, c=0.0, L=dict(S["L"], flange_squeeze_mm=0.0))  # noqa: E731  laid right on the rubber: nothing to squeeze
+        outer = instead(seams.join(outer, dict(bare(P), more=[bare(S) for S in P.get("more") or []]), "ms_look_edges"))
+        out.update(plan=P, two={"point": list(P["point"]), "normal": list(P["normal"]), "plates": plates, "pieces": 2 + len(P.get("more") or [])})
     cards = _flap_cards(latex, cards)
     if cards:
         progress("Adding the seam cards' flaps to the skin")

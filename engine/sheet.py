@@ -460,7 +460,7 @@ class _Sheet:
         if h["shims"]:
             add(f"Print the {_n(len(h['shims']), 'shim')}.")
         for t in h["steps"]:
-            if t == handlaid.SECOND and second:
+            if t in (handlaid.SECOND, handlaid.REST) and second:
                 second()
             else:
                 add(t)
@@ -511,16 +511,23 @@ class _Sheet:
         if held:
             add(f"Fill the {_n(held, 'closed gap')} the seams do not free with a thin web, so the rubber cannot lock through.")
         add("Print the flanges" + (", the test slice and the shell." if printed else "."))
-        if not printed:
-            add("GnomeShell plans hand-laid mother molds for a skin in one piece or two halves only. For this skin, lay the mother mold up by hand and part it along the same seams.")
-        for q in two["work"]:
-            if q["brush"]:
-                k, over = q["brush"]
-                self._coats(add, f"piece {k}, over the original and out over {over},")
-            else:
-                add(q["text"].replace("mother mold", "shell").replace("tie it shut", "tie it shut with bungee cord") if printed else q["text"])
+
+        def put(items):
+            for q in items:
+                if q["brush"]:
+                    k, over = q["brush"]
+                    self._coats(add, f"piece {k}, over the original and out over {over},")
+                else:
+                    add(q["text"].replace("mother mold", "shell").replace("tie it shut", "tie it shut with bungee cord") if printed else q["text"])
+        if printed:
+            put(two["work"])
+        else:  # what is brushed first gets its mother mold while the first flange stands, the rest once all is brushed
+            at = [i for i, q in enumerate(two["work"]) if q["mold"]]
+            put(two["work"][:at[0]])
+            if not self._laid(add, lambda: put(two["work"][at[0] + 1:at[-1]])):
+                return
         order = printed and s and s["standing"]["state"] != "old" and s.get("order")
-        add("Open the mother mold, part the skin at its edges, the last piece brushed first, and take out the original." + (f" Pieces come off in this order: {order}." if order else ""))
+        add(("Open the mother mold, part" if printed else "Part") + " the skin at its edges, the last piece brushed first, and take out the original." + (f" Pieces come off in this order: {order}." if order else ""))
         add("Put all pieces of the skin back in the mother mold, keys into sockets, close it, and turn its opening up.")
         self._insert(add)
 

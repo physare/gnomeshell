@@ -45,6 +45,7 @@ LIMITS = ("hand_", "bandage_shell", "plaster_shell", "fiberglass_layers", "flang
 POINT_R, POINT_H = 2.5, 2.0   # the point on a shim that marks a bolt hole: its radius and height
 NUT = 8.0                     # clear round a bolt hole, for a nut and washer
 SECOND = "Draw the printed flange off its keys and away, then brush the second half of the skin against the edge of the first and let it cure."  # the build sheet has this in full
+REST = "Draw the first flange off its keys and away, then brush the rest of the skin in the order under Skin in pieces and let it cure."  # and for more than two pieces
 CRUMB_MM3 = 500.0             # a loose bit of shell smaller than this is left out
 SHIM_LEAST = 1.0              # a bit of shim smaller than this, cm², is filled with clay instead
 STEEP = 1.02                  # where the parting line follows the shape, keys and bolts go where the surface is this near to square to them: it rises at most 1 mm in 5
@@ -219,8 +220,10 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
     """Everything about the mother mold but its solids. outer: the outside of
     the rubber skin, with any flaps and rubber edges on it. clear: how much
     thicker than planned the skin may come out, which the shims stand off for.
-    two: {"point", "normal", "plates"} for a skin in two halves: its parting
-    plane, the way to the half made first, and the printed flange's plates."""
+    two: {"point", "normal", "plates", "pieces"} for a skin in halves or more
+    pieces: its first parting plane, the way to the side brushed first, the plates of
+    the printed flange along it, and how many pieces there are. The flanges of its
+    other seams are off again by the time this is laid up."""
     say = progress or (lambda t: None)
     L, spec = moldbox.limits(data), check(spec, data)
     t, why = thickness(spec["mother"], data)
@@ -834,7 +837,7 @@ def steps(P, rep):
             out.append(f"Take off {_list(q['shims'], 'shim')}." + (f" Drill {P['L']['hand_hole_mm']:g} mm through the flange at each of the {q['bolts']} dimples and plug the holes with clay." if q["bolts"] > 1 else
                        f" Drill {P['L']['hand_hole_mm']:g} mm through the flange at the dimple and plug the hole with clay." if q["bolts"] else ""))
         if i + 1 == P["second"]:
-            out.append(SECOND)
+            out.append(REST if P["two"].get("pieces", 2) > 2 else SECOND)
     n = rep["bolts"]
     out.append((f"Clear the holes and drill on through the flanges behind them. Trim the edges, and bolt the pieces together with {moldbox._count(n, 'bolt')}." if n else "Trim the edges and clamp the flanges together."))
     order = off_order(P, rep)
