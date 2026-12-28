@@ -184,7 +184,7 @@ class _Sheet:
             out.append(self.row("Pour opening", {"hand": "Placed by hand", "suggested": "Suggested place", "spouts": "The model's own spouts"}.get(spot["by"], "Through the base") + own))
         if self.kind == "rigid":
             b = self.box
-            out.append(self.row("Pieces", ", ".join([_n(b["pieces"], "plaster piece")] + ([_n(len(b["dams"]), "printed dam")] if b["dams"] else []) + ([_n(b["keys"], "key")] if b["keys"] else [])) if b else
+            out.append(self.row("Pieces", ", ".join([_n(b["pieces"], "plaster piece")] + ([_n(len(b["dams"]), "printed dam")] if b["dams"] else []) + ([_n(len(b["fillers"]), "printed filler")] if b.get("fillers") else []) + ([_n(b["keys"], "key")] if b["keys"] else [])) if b else
                                 "Not counted. " + (c.get("box_trouble") or "Show the plaster pieces under Mold box first.")))
         if self.kind == "brushed":
             p = c.get("skin") or {}

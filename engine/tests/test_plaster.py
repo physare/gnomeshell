@@ -519,6 +519,24 @@ class Engine(_Engine):
         sv.keep_build("Agree", sv.STATE["folder"], b, sv.PREVIEW_DIR)
         self.assertEqual(sv.job_load_recent("Agree")["last_build"]["box"]["kind"], "pieces")
 
+    def test_fillers_are_built_counted_and_paid_for(self):
+        sv = self.sv
+        sv.job_load(self.stl["mushroom"], "Shaped.stl")
+        spec = dict(self.spec, outside="shape")
+        plain, a = sv.job_box_preview(self.spec), sv.job_box_preview(spec)
+        self.assertEqual((plain["fillers"], plain["saved_kg"]), ([], 0))
+        self.assertGreaterEqual(len(a["fillers"]), 2)
+        self.assertAlmostEqual(sum(p["kg"] for p in plain["pours"]) - sum(p["kg"] for p in a["pours"]), a["saved_kg"], delta=0.03)
+        b = sv.job_box_build(spec, sv.load_settings())
+        self.assertEqual((b["box"]["fillers"], b["box"]["pours"], b["open_pieces"], b["fits_plate"]), (a["fillers"], a["pours"], [], True))
+        self.assertTrue(all(any(p["label"].startswith(f) for p in b["previews"]) for f in a["fillers"]))
+        self.assertIn("Screw each filler", b["box"]["steps"][0])
+        s = sv.SHEETS[sv.job_sheet({"method": "plaster_piece", "box": spec})["id"]]["sheets"][0]
+        self.assertIn(f"{len(a['fillers'])} printed fillers", next(r["v"] for r in s["facts"] if r["k"] == "Pieces"))
+        self.assertTrue(any("Filler 1" in t for t in s["parts"]["list"]))
+        cost = next(m for m in sv.job_advise({})["methods"] if m["id"] == "plaster_piece")["estimate"]["cost"]
+        self.assertAlmostEqual(cost["lines"][0]["kg"], sum(p["kg"] for p in a["pours"]), places=3)
+
     def test_a_locked_mold_is_not_built(self):
         sv = self.sv
         sv.job_load(self.stl["vase"], "Locked.stl")
