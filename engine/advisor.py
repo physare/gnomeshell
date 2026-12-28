@@ -228,7 +228,7 @@ def _hook_words(hooks, n, thickens):
     freed, cm3, one = [h for h in hooks if h.get("freed")], sum(h.get("fill_mm3") or 0 for h in hooks) / 1000, len(hooks) == 1
     fill = f"illing the {'hollow' if one else 'hollows'} there over the skin"
     much = f"{'less than 1' if cm3 < 1 else 'about ' + _num(_rough(cm3))} cm³ of {'thickened rubber' if thickens else 'soft clay'}."
-    said = f"{_named(hooks, n)} of the mother mold would hook {_deep(hooks)} behind the model, and a rigid shell cannot come past that. "
+    said = f"With the suggested cuts, {_named(hooks, n).lower()} of the mother mold would hook {_deep(hooks)} behind the model, and a rigid shell cannot come past that. "
     if not freed:
         return said + f"No single further cut that was tried frees {'it' if one else 'any of the deepest' if len(hooks) > 3 else 'any of them'}. F{fill} does: {much}"
     if len(freed) == len(hooks):
@@ -584,7 +584,7 @@ def _rigid(m, data, L, inp, amt):
         if n > L["rigid_pieces"]:
             sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
         if hooks and not sc.out:
-            sc.hold_back(f"{_named(hooks, n)} would hook {_deep(hooks)} behind the model, and plaster cannot flex. Cut nearer that place on the Cuts tab.", show={"what": "hooks", "n": n})
+            sc.hold_back(f"With the suggested cuts, {_named(hooks, n).lower()} would hook {_deep(hooks)} behind the model, and plaster cannot flex. Cut nearer that place on the Cuts tab.", show={"what": "hooks", "n": n})
         if m["gaps_cm2"]:
             sc.add("rigid_gap", f"{len(m['gaps_cm2'])} closed gap{'s' if len(m['gaps_cm2']) > 1 else ''} would need a loose core.", show={"what": "gaps"})
     if m["thin_pct"] >= L["thin_share"]:

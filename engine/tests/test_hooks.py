@@ -137,13 +137,13 @@ class Rated(unittest.TestCase):
     def test_it_says_which_piece_how_deep_and_what_frees_it(self):
         first = lambda *h: ranks(shape(4.0, h))["latex"]["reasons"][0]["text"]  # noqa: E731
         t = first({"piece": 3})
-        for part in ("Piece 3 of the mother mold", "12 mm", "No single further cut that was tried frees it", "about 30 cm³ of soft clay"):
+        for part in ("With the suggested cuts, piece 3 of the mother mold", "12 mm", "No single further cut that was tried frees it", "about 30 cm³ of soft clay"):
             self.assertIn(part, t)
         self.assertIn("One more cut through it frees it, and so does filling the hollow", first({"piece": 2, "freed": True}))
         t = first({"piece": 1, "freed": True}, {"piece": 4, "depth_mm": 20, "fill_mm3": 200})
-        for part in ("Pieces 1 and 4", "up to 20 mm", "frees piece 1.", "frees both"):
+        for part in ("pieces 1 and 4", "up to 20 mm", "frees piece 1.", "frees both"):
             self.assertIn(part, t)
-        self.assertIn("All 4 pieces", first(*[{"piece": k + 1} for k in range(4)]))
+        self.assertIn("all 4 pieces", first(*[{"piece": k + 1} for k in range(4)]))
         self.assertIn("thickened rubber", ranks(shape(4.0, [{}]))["urethane_brush"]["reasons"][0]["text"])
 
     def test_pieces_that_come_off_win_over_a_little_less_overhang(self):
@@ -158,7 +158,7 @@ class Rated(unittest.TestCase):
         m["mother"]["two"]["hooks"] = [{"piece": 2, "depth_mm": 6, "area_mm2": 90, "at": [0, 0, 0], "fill_mm3": 900, "freed": False}]
         x = ranks(m)["latex"]
         self.assertEqual(x["seam"]["id"], "two_piece")
-        self.assertIn("Piece 2 of the mother mold", x["reasons"][0]["text"])
+        self.assertIn("piece 2 of the mother mold", x["reasons"][0]["text"])
         self.assertTrue(x["reasons"][0]["show"]["two"])
 
     def test_measurements_without_the_check_are_rated_as_before(self):

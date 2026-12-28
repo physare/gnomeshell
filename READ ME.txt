@@ -171,10 +171,20 @@ USE
          kept in Documents\Mold Shells\mold limits.json, so updates leave them
          alone. Reset limits puts them back. The amounts are estimates, and
          the advice is guidance: test on something small first.
+         The mother mold is judged by whether its pieces really come off. If
+         a piece would hook behind the model by more than the 2 mm the rubber
+         gives, the method reads Possible at best, and its first reason says
+         which piece (numbered as on the Cuts tab), how deep it hooks, and
+         what frees it: one more cut where one was found, or a hollow filled
+         over the skin, with about how much it takes. Overhang where every
+         piece still comes off does not count against it. On an original with
+         a planned skin, the mother mold is measured on the outside of that
+         skin and the rubber itself on the original.
          A reason with an eye can be pressed, and the view turns to the
          place: each closed gap with its number, the suggested seam, parting
-         line or cuts as a line on the surface, thin parts, and overhang that
-         remains. Press it again to let go. The button under it takes the gap
+         line or cuts as a line on the surface, thin parts, overhang that
+         remains, and where a mother mold piece hooks (Open in Cuts then puts
+         in the cuts that free it, where there are any). Press it again to let go. The button under it takes the gap
          or seam on to Gap webs, Seam card, Two-piece skin, Mold box or Cuts,
          where you can adjust it; Cuts replaces the ones there, and Ctrl+Z
          brings them back. The marks show only on the Mold tab or while a

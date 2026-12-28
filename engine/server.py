@@ -3257,7 +3257,7 @@ def remeasure_start(ids=None):
             at = moldlog.standing(r, measure.VERSION, _scan_kept)
             if (r["id"] in ids and at in ("older", "changed")) if ids else at == "older":
                 m = {k: r["measures"][k] for k in ("dims", "area_mm2", "volume_mm3", "closed")}
-                items.setdefault(json.dumps([r["scan"], m]), {"scan": r["scan"], "folder": os.path.join(OUT_ROOT, folder_name(r["scan"])), "was": m, "ids": []})["ids"].append(r["id"])
+                items.setdefault(json.dumps([r["scan"], m, r.get("planned")]), {"scan": r["scan"], "folder": os.path.join(OUT_ROOT, folder_name(r["scan"])), "was": m, "planned": r.get("planned"), "ids": []})["ids"].append(r["id"])
         if not items:
             raise RuntimeError("There is no scan here to measure again.")
         s = load_settings()
@@ -3340,7 +3340,13 @@ def _measured_again(item, settings, limits):
         if not alike:
             why = "The scan was sized, turned or changed after this result was recorded."
             continue
-        m = measure.measure(latex, settings, limits)
+        outer = None
+        if item.get("planned"):  # its mother mold went round the skin planned then
+            try:
+                outer = skin.make(latex, skin.grown(item["planned"]))[0]
+            except RuntimeError:  # the mesh has holes: by the model itself, as the advice does
+                pass
+        m = measure.measure(latex, settings, limits, outer=outer)
         m.pop("places", None)
         return {"measures": m}
     return {"why": why}
