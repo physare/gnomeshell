@@ -120,9 +120,26 @@ export function sideOf(poly, pl) {
 // "0.3p.7n" -> Map {3: "p", 7: "n"}
 export const tokens = (id) => new Map(String(id).split(".").slice(1).map((t) => [+t.slice(0, -1), t.slice(-1)]));
 
+// ------------------------------------------------------------ a parting line that follows the shape
+// The engine's bend (bend.py): how far the surface two halves of a skin part
+// along stands off its flat cut at each spot. Gives how far a point lies past
+// it, along the cut's normal: the same corners and triangles as Bend.at, so
+// every triangle of the model goes to the piece the engine puts it in.
+export function bendSide(b) {
+  const n = new V3(...b.normal), ex = new V3(0, 0, 1).cross(n), [nx, ny] = b.n, h = b.h, d = n.dot(new V3(...b.point)), lo = (v, m) => Math.min(Math.max(v, 0), m - 1 - 1e-9);
+  const side = (x, y, z) => {
+    const u = lo((x * ex.x + y * ex.y - b.x0) / b.step, nx), v = lo((z - b.y0) / b.step, ny), i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j, k = i * ny + j;
+    const p = h[k], q = h[k + ny + 1], r = s >= t ? h[k + ny] : h[k + 1];
+    return x * n.x + y * n.y + z * n.z - d - (s >= t ? p + s * (r - p) + t * (q - r) : p + t * (r - p) + s * (q - r));
+  };
+  // 1 or -1 when a plane is this very cut, seen from its own or the other side; else 0
+  const same = (m, e) => { const c = m.dot(n); return Math.abs(c) < 1 - 1e-6 || Math.abs(c * e - d) > 0.5 ? 0 : Math.sign(c); };
+  return { side, same };
+}
+
 // ------------------------------------------------------------ the tree
 // tri: {n, cen, nor, area}; verts: Float32Array of latex vertex positions.
-// opts: {wall, trim, pour, flare}
+// opts: {wall, trim, pour, flare, bend}. bend: a bendSide, for the cut it belongs to
 // A cut's parent is null (every piece it crosses), a piece id, or a list of
 // piece ids (a piece made of joined blocks). Ids are paths like "0.3p.7n";
 // one that no longer matches the tree exactly is read as "the part of the
@@ -198,8 +215,9 @@ export function evaluate(cuts, tri, verts, opts, upto = cuts.length) {
       if (mx <= 0.5 || mn >= -0.5) continue; // this cut doesn't reach that piece
       const P = clipPolytope(L.poly, n, d, { cut: c.id, side: "p" });
       const N = clipPolytope(L.poly, n.clone().negate(), -d, { cut: c.id, side: "n" });
-      const fp = [], fn = [];
-      for (const f of L.faces) (tri.cen[f * 3] * n.x + tri.cen[f * 3 + 1] * n.y + tri.cen[f * 3 + 2] * n.z - d >= 0 ? fp : fn).push(f);
+      const fp = [], fn = [], bent = opts.bend?.same(n, d);
+      if (bent) for (const f of L.faces) (bent * opts.bend.side(tri.cen[f * 3], tri.cen[f * 3 + 1], tri.cen[f * 3 + 2]) >= 0 ? fp : fn).push(f);
+      else for (const f of L.faces) (tri.cen[f * 3] * n.x + tri.cen[f * 3 + 1] * n.y + tri.cen[f * 3 + 2] * n.z - d >= 0 ? fp : fn).push(f);
       const plane = { n: n.clone(), d, cut: c.id, point: n.clone().multiplyScalar(d) };
       const kp = { id: `${L.id}.${c.id}p`, hs: [...L.hs, { ...plane, side: "p" }], poly: P, faces: Int32Array.from(fp), split: null };
       const kn = { id: `${L.id}.${c.id}n`, hs: [...L.hs, { n: n.clone().negate(), d: -d, cut: c.id, side: "n", point: plane.point.clone() }], poly: N, faces: Int32Array.from(fn), split: null };

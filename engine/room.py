@@ -152,6 +152,11 @@ def _hollow(co, tree, pull, hs, c, flex, wide=False):
     U, V, W = np.meshgrid(lo[0] + np.arange(nu) * c, lo[1] + np.arange(nv) * c, h, indexing="ij", sparse=True)
     R = np.array(F)
     for pt, n in hs:
+        if ms.bent(pt, n):  # only where it matters: the places are worked out one by one
+            i = np.argwhere(on)
+            at = np.stack([U.ravel()[i[:, 0]], V.ravel()[i[:, 1]], W.ravel()[i[:, 2]]], 1) @ R.T
+            on[tuple(i.T)] = ms.past_cut(at, pt, n) > -2 * c
+            continue
         m = np.array(n, float) / np.linalg.norm(n)
         a = R.T @ m
         on &= U * a[0] + V * a[1] + W * a[2] - float(np.array(pt, float) @ m) > -2 * c

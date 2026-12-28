@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 44, 1),
+    "version": (0, 45, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -43,6 +43,7 @@ Everything also works from Python (e.g. through a Blender MCP):
     ms.export_pieces(r"C:\\path\\to\\folder")
 """
 
+import contextlib
 import math
 import os
 import struct
@@ -623,13 +624,46 @@ class Hold:
         return out
 
 
+# A cut whose parting line follows the shape (bend.py) is given by its flat cut
+# like any other. While its bend is in use, everything that asks on which side of
+# that cut something lies, and everything cut along it, goes by the bent surface.
+_BENDS = []
+
+
+@contextlib.contextmanager
+def bending(bend):
+    """Use a bend.Bend for the cut it belongs to. None: nothing changes."""
+    if bend is not None:
+        _BENDS.append(bend)
+    try:
+        yield
+    finally:
+        if bend is not None:
+            _BENDS.remove(bend)
+
+
+def bent(p, n):
+    """(the bend in use for this cut, 1 or -1 for the way n looks, how far beside it p lies), or None for a flat cut."""
+    for b in _BENDS:
+        s = b.same(p, n)
+        if s:
+            return (b, *s)
+    return None
+
+
+def past_cut(pts, p, n):
+    """How far points lie past a cut, along n."""
+    b = bent(p, n)
+    return (np.asarray(pts, float) - np.array(p, float)) @ np.array(n, float) if b is None else b[0].side(pts, *b[1:])
+
+
 def cells_mask(cen, cells):
     """Which of these points lie in a piece made of these blocks."""
     out = np.zeros(len(cen), bool)
     for hs in cells:
         m = np.ones(len(cen), bool)
         for pt, n in hs:
-            m &= (cen - np.array(pt, float)) @ np.array(n, float) >= 0
+            m &= past_cut(cen, pt, n) >= 0
         out |= m
     return out
 
@@ -692,7 +726,7 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         # a piece is one convex block ("hs") or several joined blocks ("cells")
         cells = pc.get("cells") or [pc["hs"]]
         cells = [[(np.array(a, float), np.array(b, float) / np.linalg.norm(b)) for a, b in c] for c in cells]
-        m, ms_ = (np.any([np.all([(q - a) @ b >= 0 for a, b in c], axis=0) for c in cells], axis=0) for q in (cen, spots))
+        m, ms_ = (np.any([np.all([past_cut(q, a, b) >= 0 for a, b in c], axis=0) for c in cells], axis=0) for q in (cen, spots))
         hs = [h for c in cells for h in c]
         nat = sum((b for _, b in hs), np.zeros(3)) / len(cells)
         over, d = search.best(m, nat, held=search.held(ms_))
@@ -1016,16 +1050,26 @@ def _region(halfspaces, lo, hi, name="ms_tmp_region"):
     bmesh.ops.create_cube(bm, size=1.0)
     for v in bm.verts:
         v.co = Vector(tuple((lo[i] if v.co[i] < 0 else hi[i]) for i in range(3)))
+    curved = []
     for p, n in halfspaces:
         if not bm.faces:
             break
+        if (b := bent(p, n)) is not None:
+            curved.append(b)
+            continue
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:],
                                plane_co=Vector(p), plane_no=Vector(n), clear_inner=True)
         rim = [e for e in bm.edges if e.is_boundary]
         if rim:
             bmesh.ops.holes_fill(bm, edges=rim, sides=0)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    return _new_obj(name, bm)
+    o = _new_obj(name, bm)
+    for b, way, off in curved:
+        if o.data.polygons:
+            half = b.half(lo, hi, way, off)
+            _fast_bool(o, half, "INTERSECT")
+            _remove(half)
+    return o
 
 
 def _region_union(cells, lo, hi, name="ms_tmp_region"):
@@ -1966,6 +2010,8 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
     further, a flat foot round the base opening, trimmed flat at the bottom,
     with a notch for the cord at the tip of the strips every so often up each
     seam. Returns the solid and the places for alignment bumps."""
+    if any(bent(pt, n) for pt, n, _ in planes or []):
+        raise RuntimeError("The strips of a contour shell run along flat cuts. Set Shell style to Box on the Settings tab, or set Parting line to Flat cut under Two-piece skin on the Mold tab.")
     t = p["contour_mm"] * mm
     W = p["strip_w_mm"] * mm
     st = p["strip_t_mm"] * mm
@@ -2306,9 +2352,8 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
         centre_l, dir_l, length = channel(*at)
         centre_w, dir_w, half = R @ centre_l, R @ dir_l, length / 2
         for (pt, nn), scope in zip(world_planes, scopes):
-            da = (centre_w - dir_w * half - pt).dot(nn)
-            db = (centre_w + dir_w * half - pt).dot(nn)
-            if da * db < 0 or min(abs(da), abs(db), abs((centre_w - pt).dot(nn))) < r + mm:
+            da, db, dc = (float(past_cut(np.array([q[:]]), pt, nn)[0]) for q in (centre_w - dir_w * half, centre_w + dir_w * half, centre_w))
+            if da * db < 0 or min(abs(da), abs(db), abs(dc)) < r + mm:
                 # a cut that only splits one piece matters only inside that piece
                 x = centre_w - dir_w * half + dir_w * (2 * half) * (da / (da - db)) if da * db < 0 else centre_w
                 if all((x - sp).dot(sn) >= -(r + mm) for sp, sn in scope):

@@ -272,7 +272,7 @@ def _webbed(J, latex, say):
 
 
 def _flange_plan(J, o, webs, say):
-    return flange.plan(o, J["two"], float(J["thickness_mm"]), float(J["clearance_mm"]), J["data"], J["settings"], J.get("spouts") or [], J["printer"], webs, say)
+    return flange.plan(o, J["two"], float(J["thickness_mm"]), float(J["clearance_mm"]), J["data"], J["settings"], J.get("spouts") or [], J["printer"], webs, say, J.get("bend"))
 
 
 def _fill(J, latex, webs):
@@ -332,7 +332,7 @@ def _brushed(J, latex, say, voxel):
     width, thick = float(s.get("seam_w_mm") or 0) + float(s.get("seam_gap_mm") or 0) + 2 * float(s.get("seam_rim_t_mm") or 0), float(s.get("seam_t_mm") or 0)
     if seams == "two_piece":
         P = dict(hand["plan"], notes=list(hand["plan"]["notes"])) if hand else J["flange"]
-        notes += P["notes"]
+        notes += P["notes"] + ([J["line_words"]] if J.get("line_words") else [])
         parts = flange.build(latex, P, say)
         both, _ = flange.halves(latex, P, spouts, say)
         if rubbed:
@@ -661,7 +661,7 @@ def make(latex, J, most=FINE, progress=None):
                 hand = J["hand_made"] = {"P": J["hand_plan"](R), "plan": R["plan"]}
             except handlaid.Trouble as e:
                 raise Trouble(str(e))
-    with quick(size / (150.0 if most <= ROUGH else 330.0)):
+    with quick(size / (150.0 if most <= ROUGH else 330.0)), ms.bending(J.get("bend")):
         if J["method"] in advisor.BRUSHED:
             try:
                 out, notes = _brushed(J, o, say, size / (150.0 if most <= ROUGH else 330.0))
