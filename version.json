@@ -1,4 +1,4 @@
 {
-  "version": "0.49.0",
-  "notes": "- A parting line that follows the shape now works with contour shells: the strips, the cord notches and the bumps run along the curve. Before, they needed the flat cut.\n- It also works with hand-laid mother molds: the printed shims stand along the curve, with keys and bolt holes where the flange is near square to them.\n- Shims that curve may need supports when you print them, and the notes name them."
+  "version": "0.50.0",
+  "notes": "- Hand-laid mother molds now also go over skins in three and four pieces. Before, they worked with two halves at most.\n- The panel and the build sheet give one order of work for both: what is brushed first gets its mother mold while the first flange still stands, and the rest follows once the whole skin is brushed."
 }
