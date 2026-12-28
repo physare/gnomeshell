@@ -818,6 +818,9 @@ def _tabs(P):
             if top < 20:
                 continue
             rect = [min(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + SOLE + 0.4, max(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + top]
+            while M.curve and top > 25.0 and _off(M.curve, (rect[0], rect[1], rect[2], rect[3] + 6)) > fit:  # it may be flat only lower down
+                top = max(25.0, top - 5.0)
+                rect[3] = P["y0"] + top
             if M.curve and _off(M.curve, (rect[0], rect[1], rect[2], rect[3] + 6)) > fit:  # a foot is straight, and stands on the flat cut
                 continue
             tabs.append(rect)
