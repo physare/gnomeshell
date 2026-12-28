@@ -21,9 +21,9 @@ import mold_shell as ms
 import moldbox
 
 # all judgment, until one was poured
-FOOT = moldbox.STRAP_W + 6.0  # the band left at the bottom and at the top, a strap and a little
+FOOT = 34.0        # the band left at the bottom and at the top: a strap (moldbox.STRAP_W) and a little
 STEEP = 4.0        # how fast a filler may get deeper: 4 mm for each mm along the side, 14 degrees of draft
-LEAST = 12.0       # a side where no more than this could be saved gets no filler
+LEAST = 18.0       # a side where a filler would be no deeper than this gets none: too little saved, and no hold for its screws
 CORNER = 4.0       # how far a filler stays off the line where the next side's begins
 SCREW_IN = 14.0    # how deep the holes for its screws go into it
 PILOT = 3.4        # how wide they are
@@ -93,8 +93,10 @@ class Filler:
         return self.depth[i, j] - np.abs(q[:, self.ax] - self.face)
 
     def _screws(self):
-        """Where its two screws go: well inside it and far apart, on the side's face."""
-        ok = np.argwhere(self.depth > SCREW_IN + 4.0)
+        """Where its two screws go: far apart, on the side's face, each with plastic all round it and over its end."""
+        A = np.pad(self.depth, 2, constant_values=0.0)
+        n, m = self.depth.shape
+        ok = np.argwhere(np.min([A[2 + i:2 + i + n, 2 + j:2 + j + m] for i in range(-2, 3) for j in range(-2, 3)], axis=0) > SCREW_IN + 1.5)
         if not len(ok):
             return []
         p = np.stack([self.us[ok[:, 0]], self.zs[ok[:, 1]]], 1)
@@ -129,5 +131,7 @@ def plan(P, tree, wall, without=()):
         h = np.minimum(h, STEEP * (np.minimum(Z - c[2], c[5] - Z) - FOOT))
         h = _drafted(np.clip(h, 0, None), cell)
         if h.max() >= LEAST:
-            out.append(Filler(P, side, us, zs, h))
+            f = Filler(P, side, us, zs, h)
+            if f.screws:  # nothing else holds it
+                out.append(f)
     return out
