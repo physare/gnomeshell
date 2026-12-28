@@ -3540,6 +3540,13 @@ def _remeasure_run(j):
         shutil.rmtree(j["dir"], ignore_errors=True)
 
 
+def _alike(was, co, tris):
+    """Whether these are the triangles a result was measured on. Its area leaves
+    out what lies inside the model since measure.VERSION 3 and counted it before."""
+    dims = [float(x) for x in np.ptp(co, axis=0)]
+    return any(moldlog.same_model(was, dims, ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=every)[2].sum())) for every in (False, True))
+
+
 def _measured_again(item, settings, limits):
     """In a Blender of its own: the measurements of the model a result was
     recorded with, from the scan as it was prepared or as it came. The scan's
@@ -3560,7 +3567,7 @@ def _measured_again(item, settings, limits):
                 _apply_matrix(latex, Matrix.Scale(grow, 4))
             _settle(latex)
             co, tris = ms._world_tris(latex)
-            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=True)[2].sum()))
+            alike = _alike(item["was"], co, tris)
         except Exception:
             traceback.print_exc()
             continue

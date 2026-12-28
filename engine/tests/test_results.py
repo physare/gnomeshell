@@ -448,6 +448,18 @@ class Engine(unittest.TestCase):
         self.assertEqual(sv.results_all()["results"][0]["id"], r["id"])
 
 
+    def test_a_scan_made_of_bodies_is_known_again(self):
+        from test_overhang import two_bodies
+        sv = self.sv
+        o = two_bodies()
+        co, tris = sv.ms._world_tris(o)
+        now = sv.measure.measure(o)
+        inside = 2 * 20 * 20 + 4 * 20 * 10  # of the two blocks: the end of the one, its sides, and what it covers of the other
+        self.assertTrue(sv._alike(now, co, tris))
+        self.assertTrue(sv._alike(dict(now, area_mm2=now["area_mm2"] + inside), co, tris))  # as it was counted before
+        self.assertFalse(sv._alike(dict(now, area_mm2=now["area_mm2"] + inside / 2), co, tris))
+        self.assertFalse(sv._alike(dict(now, dims=[40, 40, 71]), co, tris))
+
     def test_photos_product_plan_and_measuring_again(self):
         sv = self.sv
         os.makedirs(sv.OUT_ROOT, exist_ok=True)
