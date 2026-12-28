@@ -405,6 +405,18 @@ class Printer(Case):
             inside |= np.array([(lambda c: (p - c[0]).dot(c[1]) < 0.3)(tr.find_nearest(p)) for p in line])
         self.assertGreater(inside.mean(), 0.99)
 
+    def test_no_slivers(self):
+        """A spot that catches either way doesn't have the flange cut into crumbs round it."""
+        o = shapes.player()
+        b = np.array([o.matrix_world @ Vector(c) for c in o.bound_box])
+        for az in (90, 45, 0):
+            a = math.radians(az)
+            P = flange.plan(o, {"point": tuple((b.min(0) + b.max(0)) / 2), "normal": (math.cos(a), math.sin(a), 0)}, 3.2, 0.5, DATA, dict(SET))
+            self.assertLessEqual(len(P["parts"]), 9, az)
+            self.assertLess(sum(q.drop.sum() for q in P["parts"]), 0.1 * P["region"].sum(), az)
+            for q in P["parts"]:
+                self.assertGreater(q.mask.sum() * P["M"].cell ** 2, 1000, az)
+
     def test_a_clip_holds_a_joint(self):
         P, parts = make(shapes.mushroom(), vol=(130.0, 130.0, 130.0))
         plates = [q["obj"] for q in parts if q["kind"] == "flange"]

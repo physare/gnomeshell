@@ -1,4 +1,4 @@
 {
-  "version": "0.40.0",
-  "notes": "- Hard mother mold pieces now pull straight off. Where a piece would hook behind an arm or a leg, a printed shell leaves a hollow, and a hand-laid one gets clay over the skin first. It says where and how much. The Cuts tab warns you too.\n- The printed flange of a two-piece skin fills the gap between the legs. If the rubber would still lock through a gap, the preview shows the gap web it needs.\n- The preview marks air pockets with no vent in red on the cast."
+  "version": "0.40.1",
+  "notes": "- The printed divider of a two-piece skin comes in a few large parts instead of many slivers. Where the original reaches behind it, a little more clay fills the spot. The preview says how much.\n- Hard mother mold pieces now pull straight off. Where a piece would hook behind an arm or a leg, a printed shell leaves a hollow, and a hand-laid one gets clay over the skin first. It says where and how much. The Cuts tab warns you too.\n- The printed flange of a two-piece skin fills the gap between the legs. If the rubber would still lock through a gap, the preview shows the gap web it needs.\n- The preview marks air pockets with no vent in red on the cast."
 }
