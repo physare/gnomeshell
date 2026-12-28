@@ -52,6 +52,7 @@ NARROW = 4.0            # a gap narrower than this takes no flange
 RUBBER_ROOM = 1.0       # room past the edge of the rubber, on top of the skin's own clearance
 MOST_PARTS = 24
 PART_WORTH = 150.0      # mm2 of flange that another cut has to save from being filled by hand, for each part it adds
+HANGS = 80.0            # mm2 of a part's underside in the air when it is printed: more than this needs supports
 MARGIN = 4.0            # kept clear of the printer's edges
 
 
@@ -420,7 +421,8 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     ij = np.argwhere(_grow(part.mask, k) & (M.d <= M.gap) & (M.d > -2 * thick - 4 * M.cell) & (M.Y >= M.y0))
     if len(ij):
         pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
-        air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, float(up.z(x, y, -thick)) if up else -thick)) for x, y in pts)])
+        deep = up.z(pts[:, 0], pts[:, 1], -thick) if up else np.full(len(pts), -thick)
+        air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, z)) for (x, y), z in zip(pts, deep))])
         ij, pts = ij[air], pts[air]
         bad = _caught(tree, pts, thick, part.way, far, (-thick,), up)
         part.under = np.zeros_like(part.mask)
@@ -683,7 +685,7 @@ def _level(lc, up):
 def _freed(M, F, w):
     """Whether the seam goes across a closed gap, so the halves part in it."""
     q = _local(F, w["point"])
-    return M.at(M.d, q.x, q.y, -1) > 0 and M.closed(q.x, q.y)
+    return bool(M.at(M.d, q.x, q.y, -1) > 0 and M.closed(q.x, q.y))
 
 
 def _say_notes(P, narrow):
@@ -779,11 +781,15 @@ def _tabs(P):
             x = float(M.xs[np.flatnonzero(wide)[-1 if s > 0 else 0]])
             if abs(x - M.xs[i]) > 40:  # the flange runs out low down: hold it right at the bench
                 x = float(M.xs[i])
-            rect = [min(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + SOLE + 0.4, max(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + fh]
-            if M.up and max(_rises(M.up, rect, 0), _rises(M.up, rect, 1)) > fit:
+            past = keep & (s * (M.X - x) > 1.5 * M.cell) & (M.Y >= P["y0"]) & (M.Y < P["y0"] + fh + 6)
+            top = min(fh, float(M.Y[past].min()) - P["y0"] - 6 - M.cell) if past.any() else fh  # and only as high as nothing of it stands out past the foot
+            if top < 20:
+                continue
+            rect = [min(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + SOLE + 0.4, max(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + top]
+            if M.up and _off(M.up, (rect[0], rect[1], rect[2], rect[3] + 6)) > fit:  # a foot is straight, and stands on the flat cut
                 continue
             tabs.append(rect)
-            feet.append((x, s, fh, max(70.0, min(160.0, 0.35 * H))))
+            feet.append((x, s, top, max(70.0, min(160.0, 0.35 * H))))
     clips = [c for c, r in zip(clips, tabs) if not any(_over(r, f, 2) for f in tabs[len(clips):])]
     return tabs, clips, feet
 
@@ -792,6 +798,12 @@ def _rises(up, r, ax):
     """How much the parting surface rises along one side (0: x, 1: y) of a rectangle, at most."""
     X, Y = np.meshgrid(np.linspace(r[0], r[2], 9), np.linspace(r[1], r[3], 9), indexing="ij")
     return float(np.ptp(up.at(X, Y), axis=ax).max())
+
+
+def _off(up, r):
+    """How far the parting surface leaves the flat cut within a rectangle, at most."""
+    X, Y = np.meshgrid(np.linspace(r[0], r[2], 9), np.linspace(r[1], r[3], 9), indexing="ij")
+    return float(np.abs(up.at(X, Y)).max())
 
 
 def _over(a, b, m):
@@ -951,7 +963,22 @@ def build(latex, P, progress=None):
     out += [_foot(P, f, k) for k, f in enumerate(feet, 1)] + [_clip(P, c, k) for k, c in enumerate(clips, 1)]
     if not feet:
         P["notes"].append("There is no room for feet at the bench. Hold the flange up with clay.")
-    return _world(P, out)
+    out = _world(P, out)
+    if P["M"].up:
+        bent = [q["label"] for q in out if q["kind"] == "flange" and hangs(*ms._world_tris(q["obj"]), lay_down(q))]
+        if bent:
+            P["notes"].append(f"{', '.join(bent)} {'follows' if len(bent) == 1 else 'follow'} the shape in a curve, so print {'it' if len(bent) == 1 else 'them'} with supports.")
+    return out
+
+
+def hangs(co, tris, R=None):
+    """Whether a part, lying as it prints (R: how it is laid down), has an underside in the air: a flat flange has none."""
+    co = np.asarray(co, float) if R is None else np.asarray(co, float) @ np.asarray(R, float).T
+    a, b, c = (co[np.asarray(tris)[:, k]] for k in range(3))
+    n = np.cross(b - a, c - a)
+    ln = np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+    air = (n[:, 2] / ln < -0.7) & ((a + b + c)[:, 2] / 3 > co[:, 2].min() + 0.6)
+    return bool(0.5 * ln[air].sum() > HANGS)
 
 
 def _open_ends(P, o, width):
@@ -1083,12 +1110,15 @@ def halves(latex, P, spouts=(), progress=None):
     for k, s in ((1, 1), (2, -1)):
         o = mb._copy(body, f"SKIN_HALF_{k}")
         side = ms._halfspace(Vector((0, 0, 0)), Vector((0, 0, s)), big) if not P["M"].up else _half(P, body, s)
+        over = _keys(P, -1.0 if P["M"].up else 0.0, t) if P["keys"] and k == 1 else None
+        if over is not None and P["M"].up:  # sunk in and cut off along the bent surface with the rest: its own foot is flat
+            ms._fast_bool(o, over, "UNION")
         ms._fast_bool(o, side, "INTERSECT")
         ms._remove(side)
         if P["keys"]:
             if k == 1:
-                over = _keys(P, 0.0, t)
-                ms._fast_bool(o, over, "UNION")
+                if not P["M"].up:
+                    ms._fast_bool(o, over, "UNION")
                 ms._remove(over)
                 socket = _keys(P, -1.0)
                 ms._fast_bool(o, orig, "DIFFERENCE")

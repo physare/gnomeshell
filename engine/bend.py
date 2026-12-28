@@ -30,14 +30,16 @@ import mold_shell as ms
 MOST_SLOPE = 0.7        # mm the surface may rise for each mm along it: 35 degrees
 MOST_OFF = 45.0         # mm it may leave the flat cut
 SPACING = 4.0           # mm between the spots of the grid; more on a big model
-NEAR = 4.0              # mm to either side of the seam where detail or a thin side counts as crossed
+NEAR = 4.0              # mm to either side of the seam where detail counts as crossed
+SKIM = 1.5              # and a thin part's flat side: less, or the middle of the part, which is where the seam should run, would count
 DETAIL_W, THIN_W = 3.0, 3.0  # how much worse than plain surface that catches: a mm2 of detail, or of a thin part's side, at the seam
 BENDS_W = 0.35          # and a mm of rise between two spots, so it stays flat where nothing is gained
 OFF_W = 0.02            # and a mm away from the flat cut at one spot
-GAP_W = 6.0             # and a mm that the seam misses a closed gap by, at one spot
+GAP_W = 25.0            # and a mm that the seam misses a closed gap by, at one spot
 ROUNDS = 70
 WORTH_MM = 20.0         # mm less of the seam over detail or a thin side
 WORTH_PCT = 0.5         # or this much less of the surface that catches, in % of it
+MORE_PCT = 1.5          # but never more than this much more of it, whatever the seam goes round
 SAMPLES = 300_000
 HAIR = 0.5              # mm: a cut this close beside the parting cut is that cut, grown or shrunk a little by whoever asks
 
@@ -356,10 +358,10 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     down, up = grid(n[:, 2] < -tol, each, False), grid(n[:, 2] > tol, each, False)
     # taken along +z what faces down and lies above the seam catches; along -z what faces up and lies below it
     E = (down.sum(-1, keepdims=True) - np.cumsum(down, -1)) + (np.cumsum(up, -1) - up)
-    near = grid(detail[k], each * DETAIL_W, True) + grid(thin[k], each * THIN_W, True)
-    c, w = np.cumsum(np.pad(near, ((0, 0), (0, 0), (1, 0))), -1), max(1, int(round(NEAR / dz)))
     at = np.arange(nz)
-    E += c[..., np.minimum(at + w + 1, nz)] - c[..., np.maximum(at - w, 0)]
+    for near, r_ in ((grid(detail[k], each * DETAIL_W, True), NEAR), (grid(thin[k], each * THIN_W * NEAR / SKIM, True), SKIM)):
+        c, w = np.cumsum(np.pad(near, ((0, 0), (0, 0), (1, 0))), -1), max(1, int(round(r_ / dz)))
+        E += c[..., np.minimum(at + w + 1, nz)] - c[..., np.maximum(at - w, 0)]
     E += OFF_W * np.abs(zs)
     tree = BVHTree.FromPolygons(lc.tolist(), tris.tolist())
     X, Y = np.meshgrid(xs, ys, indexing="ij")
@@ -398,7 +400,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     g0, g1 = through(lambda q: 0.0), through(lambda q: float(B.at(q[0], q[1])))
     c0, c1 = catch(C), catch(C - bent)
     R = B.report = {"detail_mm": [round(d0), round(d1)], "thin_mm": [round(t0), round(t1)], "catch_pct": [round(c0, 1), round(c1, 1)],
-                    "gaps": [sum(g0), sum(g1)], "length_mm": [round(len0), round(len1)], "off_mm": round(B.most(), 1), "why": []}
+                    "gaps": [int(sum(g0)), int(sum(g1))], "length_mm": [round(len0), round(len1)], "off_mm": round(B.most(), 1), "why": []}
     if sum(g1) > sum(g0):
         R["why"].append("gap")
     if d0 - d1 >= WORTH_MM:
@@ -407,6 +409,8 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
         R["why"].append("thin")
     if c0 - c1 >= WORTH_PCT:
         R["why"].append("catch")
-    worse = sum(g1) < sum(g0) or c1 > c0 + WORTH_PCT or (d1 + t1) - (d0 + t0) > WORTH_MM
+    # all of it on one scale, as it was looked for
+    gain = (c0 - c1) / 100 * total + 2 * NEAR * (DETAIL_W * (d0 - d1) + THIN_W * (t0 - t1))
+    worse = sum(g1) < sum(g0) or c1 > c0 + MORE_PCT or (gain <= 0 and sum(g1) == sum(g0))
     R["worth"] = bool(R["why"] and not worse and B.most() > 1.0)
     return B

@@ -476,7 +476,7 @@ class _Sheet:
         held = sum(1 for w in two.get("gaps") or [] if not w["free"])
         if held:
             add(f"Fill the {_n(held, 'closed gap')} the seam does not free with a thin web, so the rubber cannot lock through.")
-        add("Print the flange. Stand it against the original on the bench, keys toward the first half." + (f" Slide on the {_and(slid)}." if slid else "") + (" Tape its joints on the back." if n > 1 else ""))
+        add(("Print the flange, its curved parts with supports. Stand it" if any("with supports" in t for t in two["notes"]) else "Print the flange. Stand it") + " against the original on the bench, keys toward the first half." + (f" Slide on the {_and(slid)}." if slid else "") + (" Tape its joints on the back." if n > 1 else ""))
         add("Fill any gap along the original with clay. Release the flange's face and keys.")
         self._coats(add, "the first half, over the original and out to the edge of the flange,")
         if printed:

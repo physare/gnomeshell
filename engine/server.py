@@ -74,7 +74,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.44.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.45.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -2055,7 +2055,9 @@ def _send_plates(parts, settings, kind, too_big_fix):
 
     progress(f"Setting the {kind} out on the {model}'s plates")
     got = {n: (lab, co, tris) for n, lab, co, tris in parts}
-    plan = ms.plan_plates([(n, co) for n, _, co, _ in parts], W, D, H)
+    # a flange that follows the shape needs supports, and nothing else should get them: plates of its own
+    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+", lab) and flange.hangs(co, tris)}
+    plan = [pl for some in ([p for p in parts if p[0] not in hung], [p for p in parts if p[0] in hung]) if some for pl in ms.plan_plates([(n, co) for n, _, co, _ in some], W, D, H)]
     big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
     if big:
         raise RuntimeError(f"{', '.join(big)} will not fit on the {model}'s plate ({W:g} × {D:g} mm). " + too_big_fix)
@@ -2082,7 +2084,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
         whose = {"parts": "the parts'", "mold box": "the mold box's", "flange": "the flange's", "shims": "the shims'"}.get(kind, "the shell's")
         progress(f"Slicing {whose} {what} in Bambu Studio for the {model}")
         bambu.slice_plate(studio, src, dst, model, layer_mm=layer, filament=settings.get("print_filament") or "Bambu PLA Basic",
-                          nozzle=nozzle, process_extra=extra, what=f"{whose} {what}", timeout=1800)
+                          nozzle=nozzle, process_extra=dict(extra, enable_support="1", support_type="tree(auto)") if hung & {it["name"] for it in pl} else extra, what=f"{whose} {what}", timeout=1800)
         sliced.append((k, dst, [got[it["name"]][0] for it in pl]))
 
     sent = []
