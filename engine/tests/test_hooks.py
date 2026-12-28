@@ -89,7 +89,7 @@ class Measured(unittest.TestCase):
         k = str(m["mother"]["cuts"][-1][0])
         said = sum(h["fill_mm3"] for h in m["mother"]["hooks"][k])
         made = sum(q["fill_mm3"] for q in room.join(o, m["places"]["mother"]["overhang"][k])[1])
-        self.assertAlmostEqual(said / made, 1.0, delta=0.35)
+        self.assertAlmostEqual(said / made, 1.0, delta=0.15)
         self.assertNotIn("fill_mm3", m["mother"]["hooks"]["2"][0])  # only worked out for the split that is used
 
 

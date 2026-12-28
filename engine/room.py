@@ -106,7 +106,10 @@ def volume(tree, spec, pts, steps=70):
     lo, hi = q.min(0), q.max(0)
     c = max(CELL, float((hi - lo).max()) / steps)
     lo, hi = lo + 0.5 * c, hi + c
-    H = _taken_in(_first(tree, F, *(max(1, int(math.ceil((hi[k] - lo[k]) / c))) for k in (0, 1)), lo, c, float(hi[2])), 0.4 * ms.FLEX_MM / c)
+    H = _first(tree, F, *(max(1, int(math.ceil((hi[k] - lo[k]) / c))) for k in (0, 1)), lo, c, float(hi[2]))
+    # join takes the outline in by a step of its own finer grid, and stays that far under the surface
+    step = max(CELL, 0.4 * ms.FLEX_MM, float(np.ptp(pts, axis=0).max()) / CELLS)
+    less, share = _taken_in(H, 1.0), min(1.0, step / c)
     d, runs = -F.col[2], []
     for i, j in np.argwhere(np.isfinite(H)):
         o, h, solid = F @ Vector((lo[0] + i * c, lo[1] + j * c, 0.0)), float(hi[2]), False
@@ -127,7 +130,9 @@ def volume(tree, spec, pts, steps=70):
     at = r[k, 2] + (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n) + 0.5) * each[k]
     P = np.stack([lo[0] + r[k, 0] * c, lo[1] + r[k, 1] * c, at], 1) @ np.array(F).T
     inside = ms.cells_mask(P, spec.get("cells") or [spec.get("hs") or []]) & (P[:, 2] > z0)
-    return float(each[k][inside].sum()) * c * c
+    i, j = r[k, 0].astype(int), r[k, 1].astype(int)
+    part = np.where(at < less[i, j] - step, 1.0, np.where(at < H[i, j] - step, 1.0 - share, 0.0))
+    return float((each[k] * part)[inside].sum()) * c * c
 
 
 def _hollow(co, tree, pull, hs, c, flex, wide=False):
