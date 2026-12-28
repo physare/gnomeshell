@@ -201,10 +201,126 @@ class Order(unittest.TestCase):
             brush = [t for t in r["steps"] if t.startswith("Brush piece")]
             self.assertEqual([t[12] for t in brush], [str(k + 1) for k in range(n)])
             text = " ".join(r["steps"])
-            self.assertEqual(text.count("Take off the"), n - 1)
+            self.assertEqual(text.count("straight back off its keys"), n - 1)
+            self.assertEqual([q["label"] for q in r["stages"] if q["label"].startswith("Piece")], [f"Piece {k + 1}" for k in range(n)])
+            self.assertEqual(set(r["stages"][-1]["show"]) & {f"SKIN_HALF_{k + 1}" for k in range(n)}, {f"SKIN_HALF_{k + 1}" for k in range(n)})
             for q in parts:
                 self.assertIn(q["label"].rsplit(" ", 1)[1], text)
             self.assertNotIn("—", text)
+
+
+class App(unittest.TestCase):
+    """The same three-piece skin in the panel, the build, the preview and on the build sheet."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.home = tempfile.mkdtemp(prefix="seams_")
+        os.environ["HOME"] = os.environ["USERPROFILE"] = cls.home
+        os.makedirs(os.path.join(cls.home, "Documents"))
+        import server
+        cls.sv = sv = server
+        o = crossed()
+        co = ms._world_tris(o)[0]
+        path = os.path.join(cls.home, "a.stl")
+        ms._write_stl(path, *ms._world_tris(o))
+        with open(path, "rb") as f:
+            sv.job_load(f.read(), "crossed.stl")
+        sv.job_prep("skin", {"model": "original", "material": "latex", "thickness_mm": T})
+        by = ms._world_tris(sv._latex())[0].min(0) - co.min(0)  # it is set down in the middle when it is loaded
+        a, b = ([float(v) for v in np.array(q["point"]) + by * (1, 1, 0)] for q in (A, FRONT))
+        cls.TWO = {"point": a, "normal": [0.0, 1.0, 0.0], "line": "shape", "more": [{"point": b, "normal": [1.0, 0.0, 0.0], "side": -1}]}
+        cls.CUTS = [{"id": 1, "point": a, "normal": [0, 1, 0], "scope": []}, {"id": 2, "point": b, "normal": [1, 0, 0], "scope": [[a, [0, -1, 0]]]}]
+        r = 0.5 ** 0.5
+        cls.PCS = [{"id": "0.1p", "hs": [[a, [0, 1, 0]]], "pull": [0, 1, 0], "order": 1}] + \
+            [{"id": f"0.1n.2{k}", "hs": [[a, [0, -1, 0]], [b, [s, 0, 0]]], "pull": [s * r, -r, 0], "order": 1} for k, s in (("p", 1), ("n", -1))]
+        cls.S = dict(sv.load_settings(), test_slice_whole=False, split_big_pieces=False)
+
+    def test_the_suggestion_frees_what_two_halves_leave(self):
+        got = self.sv.job_second_seam({k: v for k, v in self.TWO.items() if k != "more"})
+        self.assertEqual((got["held_two"], got["held"], got["side"], got["gaps"]), (1, 0, -1, 2))
+        with self.assertRaises(RuntimeError):
+            self.sv.job_second_seam(dict(self.TWO, more=[dict(self.TWO["more"][0], side=s) for s in (1, -1)]))
+
+    def test_the_cuts_tab_and_the_hand_laid_one(self):
+        sv = self.sv
+        self.assertIsNone(sv.job_edges(self.TWO)["why"])
+        self.assertIsNone(sv.job_edges(self.TWO)["bend"])  # the first seam stays flat
+        for h in sv.job_held(self.PCS, self.TWO)["held"]:
+            self.assertFalse(h and h["behind"] == "edge", h)
+        with self.assertRaises(RuntimeError) as e:
+            sv._hand_round(sv._latex(), self.TWO, [], self.S)
+        self.assertIn("Two halves", str(e.exception))
+        with self.assertRaises(RuntimeError) as e:
+            sv.job_build(self.CUTS[:1], self.S, self.PCS, [[1, 0, 0], [0, 1, 0]], two_piece=self.TWO)
+        self.assertIn("seams runs along a cut", str(e.exception))
+
+    def test_build_preview_and_sheet_say_the_same(self):
+        import json
+        import pieces as mp
+        sv = self.sv
+        r = sv.job_build(self.CUTS, self.S, self.PCS, [[1, 0, 0], [0, 1, 0]], two_piece=self.TWO)
+        two = r["two_piece"]
+        self.assertEqual((r["pieces"], r["open_pieces"], two["pieces"]), (3, [], 3))
+        json.dumps(r)
+        shells = list(ms._pieces())
+        for i, a in enumerate(shells):
+            for b in shells[i + 1:]:
+                self.assertLess(max(sunk(a, b), sunk(b, a)), 0.06, (a.name, b.name))
+        kinds = [p["kind"] for p in r["previews"]]
+        self.assertEqual((kinds.count("half"), kinds.count("flange"), kinds.count("foot"), kinds.count("clip")), (3, two["parts"], two["feet"], two["clips"]))
+        # the build sheet: the pieces, the printed parts and the order of work
+        args = {"cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "insert": None, "two_piece": self.TWO}
+        sv.save_settings(self.S)
+        sv.keep_build("crossed", sv.STATE["folder"], r, sv.PREVIEW_DIR)
+        q = sv.SHEETS[sv.job_sheet({"method": "latex", "shell": args})["id"]]["sheets"][0]
+        self.assertEqual(q["parts"]["standing"]["state"], "current", q["parts"]["standing"])
+        self.assertEqual(sum(t.startswith("Flange part") for t in q["parts"]["list"]), two["parts"])
+        self.assertIn("Three-piece skin, 2 printed flanges", str(q["facts"]))
+        text = [t["text"] for t in q["steps"]]
+        self.assertEqual([t[12] for t in text if t.startswith("Brush piece")], ["1", "2", "3"])
+        self.assertEqual(sum("straight back off its keys" in t for t in text), 2)
+        self.assertIn("all pieces", next(m for m in q["materials"] if m["what"] == "Liquid latex")["note"])
+        self.assertFalse(any("half" in t for t in text), text)
+        # the preview, from the same geometry
+        o = sv._latex()
+        J = sv._pieces_tools({"method": "latex", "mother": "printed", "model": "original", "thickness_mm": T, "clearance_mm": 0.5, "seam": "two_piece", "cards": [], "two": self.TWO,
+                              "skin_pieces": None, "cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "box": None, "insert": None, "back": None, "settings": self.S,
+                              "data": DATA, "spouts": [], "printer": sv._printer(self.S), "measured": None})
+        got = mp.make(o, J, 60000)
+        names = [x["name"] for x in got["pieces"]]
+        self.assertEqual({n for n in names if n.startswith("FLANGE")}, {p["name"] for p in r["previews"] if p["kind"] in ("flange", "foot", "clip")})
+        self.assertEqual(sum(n.startswith("SKIN_HALF") for n in names), 3)
+        self.assertEqual(sum(x["role"] == "shell" for x in got["pieces"]), 3)
+        self.assertEqual(sum(len(S["keys"]) for S in [J["flange"]] + J["flange"]["more"]), two["keys"])
+        vol = lambda k: next(ms._volume(x["obj"]) for x in got["pieces"] if x["name"] == k)  # noqa: E731
+        _, parts, skins, _ = sv._two_made(o, self.TWO, self.S)
+        for x in skins:
+            self.assertAlmostEqual(vol(x["name"]) / ms._volume(x["obj"]), 1, delta=0.04)
+
+
+class Advice(unittest.TestCase):
+    def test_only_where_two_halves_do_not_do(self):
+        import measure
+        import shapes as sh
+        lim = {k: v["value"] for k, v in DATA["limits"].items()}
+        lim["gaps_many"] = 2
+        data = dict(DATA, limits=dict(DATA["limits"], gaps_many=dict(DATA["limits"]["gaps_many"], value=2)))
+        for name, want in (("crossed", "multi_piece"), ("two_gaps", "two_piece")):
+            o = crossed() if name == "crossed" else sh.two_gaps()
+            m = measure.measure(o, {}, lim)
+            S = m["mother"]["seams"]
+            x = next(q for q in advisor.advise(m, None, data)["methods"] if q["id"] == "silicone_brush")
+            self.assertEqual(x["seam"]["id"], want, (name, S))
+            self.assertEqual(S["held"], 0, name)
+            text = " ".join(r["text"] for r in x["reasons"])
+            self.assertNotIn("thin web first", text)
+            if want == "multi_piece":
+                self.assertIn("two halves leave 1 of them locked, because it faces another way", x["seam"]["why"])
+                self.assertEqual(x["seam"]["name"], "Three-piece skin")
+                self.assertEqual(len(m["places"]["mother"]["seam_lines"]), 2)
+            else:
+                self.assertFalse(S["more"])
 
 
 if __name__ == "__main__":

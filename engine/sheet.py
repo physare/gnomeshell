@@ -167,10 +167,16 @@ class _Sheet:
 
     # ---- the head
 
+    def _seams(self):
+        """How the skin is parted, as it is set up for this method. None: as the advice has it."""
+        two = self.two()
+        n = two and (two.get("pieces") or 2)
+        return None if not two else "Two-piece skin, printed flange" if n == 2 else f"{'Three' if n == 3 else 'Four'}-piece skin, {_n(n - 1, 'printed flange')}"
+
     def facts(self):
         m, x, c = self.m, self.x, self.c
         out = [self.row("Size", " × ".join(f"{v:g}" for v in m["dims"]) + " mm", dims=[float(v) for v in m["dims"]]), self.row("Method", x["name"]),
-               self.row("Seam plan", "Two-piece skin, printed flange" if self.two() else x["seam"]["name"])]
+               self.row("Seam plan", self._seams() or x["seam"]["name"])]
         if self.mother:
             n, h = self.mother_pieces(), self.hand
             out.append(self.row("Mother mold", self.mother["name"] + (f", {_n(n, 'piece')}" if n else ", preview the pieces to count them") + (", not ready" if h and not h["ready"] else "")))
@@ -254,7 +260,7 @@ class _Sheet:
             add("Plaster", self.mat["example"], rows, f"{note} {wp['value']:g} parts water to 100 plaster by weight.", rho)
         else:
             two = self.two()
-            edges = f"All coats, both halves. The flanges take {both(two['edges']['l'], two['edges']['kg'])} of it. " if two and two.get("edges") else "All coats. "
+            edges = f"All coats, {'both halves' if self.halves() == 2 else 'all pieces'}. The flanges take {both(two['edges']['l'], two['edges']['kg'])} of it. " if two and two.get("edges") else "All coats. "
             add("Liquid latex" if self.x["id"] == "latex" else "Rubber", self.mat["example"], both(a["l"], a["kg"]), f"{edges}{waste}.", rho)
         if self.mat["rubber"] in ("urethane", "silicone"):
             t, mk = self.fact("mix_ratio")
@@ -310,7 +316,7 @@ class _Sheet:
         if self.kind == "brushed":
             src = F["thickness_mm"].get("source")
             out.append(self.row("Skin thickness", t + (" planned" if self.own_thick else ""), not self.own_thick and self.mark(src)))
-            out.append(self.row("Coats", a["coats"] + (", each half" if self.two() else ""), self.mark(F["coats"].get("source"))))
+            out.append(self.row("Coats", a["coats"] + (", each half" if self.halves() == 2 and self.two() else ", each piece" if self.two() else ""), self.mark(F["coats"].get("source"))))
             out.append(self.row("Between coats", *self.fact("recoat")))
         elif self.kind == "poured":
             b = self.box
@@ -345,7 +351,7 @@ class _Sheet:
     def halves(self):
         """How many times the rubber is built up or poured, as planned here (None: as the seam plan has it)."""
         if self.two():
-            return 2
+            return self.two().get("pieces") or 2
         return {"halves": 2}.get(self.box["kind"], 1) if self.box else None
 
     # ---- sealing and release
@@ -406,7 +412,7 @@ class _Sheet:
     def _brushed(self, add):
         x, mo, s, c = self.x, self.mother, self.shell, self.c
         if self.two():
-            return self._two(add)
+            return self._several(add) if self.two().get("work") else self._two(add)
         self._gaps(add)
         cards, sid = c.get("seam_cards") or [], x["seam"]["id"]
         if cards:
@@ -414,8 +420,7 @@ class _Sheet:
         elif sid == "slit":
             add("Mark where the skin will open. No seam card is placed.")
         if sid in ("two_piece", "multi_piece"):
-            add("Turn on the two-piece skin on the Mold tab for a printed flange, or lay out its seam by hand." if sid == "two_piece" else
-                f"Lay out the seams of the {x['seam']['name'].lower()} by hand. GnomeShell builds a flange for one seam only.")
+            add(f"Set up the {x['seam']['name'].lower()} under Skin in pieces on the Mold tab for {'a printed flange, or lay out its seam' if sid == 'two_piece' else 'its printed flanges, or lay out its seams'} by hand.")
         a = self.amt
         coats = [int(q) for q in re.findall(r"\d+", a["coats"])]
         add(f"Brush on {a['coats']}, to {a['thickness_mm']:g} mm.", max(coats) if coats and max(coats) <= 40 else None)
@@ -497,6 +502,26 @@ class _Sheet:
         order = printed and s and s["standing"]["state"] != "old" and s.get("order")
         add(("Open the mother mold, part" if printed else "Part") + " the skin at its edge and take out the original." + (f" Pieces come off in this order: {order}." if order else ""))
         add("Put both halves of the skin back in the mother mold, keys into sockets, close it, and turn its opening up.")
+        self._insert(add)
+
+    def _several(self, add):
+        """A skin brushed in three or four pieces against printed flanges, in the order seams.work gives."""
+        two, s, printed = self.two(), self.shell, self.mother["id"] == "printed"
+        held = sum(1 for w in two.get("gaps") or [] if not w["free"])
+        if held:
+            add(f"Fill the {_n(held, 'closed gap')} the seams do not free with a thin web, so the rubber cannot lock through.")
+        add("Print the flanges" + (", the test slice and the shell." if printed else "."))
+        if not printed:
+            add("GnomeShell plans hand-laid mother molds for a skin in one piece or two halves only. For this skin, lay the mother mold up by hand and part it along the same seams.")
+        for q in two["work"]:
+            if q["brush"]:
+                k, over = q["brush"]
+                self._coats(add, f"piece {k}, over the original and out over {over},")
+            else:
+                add(q["text"].replace("mother mold", "shell").replace("tie it shut", "tie it shut with bungee cord") if printed else q["text"])
+        order = printed and s and s["standing"]["state"] != "old" and s.get("order")
+        add("Open the mother mold, part the skin at its edges, the last piece brushed first, and take out the original." + (f" Pieces come off in this order: {order}." if order else ""))
+        add("Put all pieces of the skin back in the mother mold, keys into sockets, close it, and turn its opening up.")
         self._insert(add)
 
     def _insert(self, add):

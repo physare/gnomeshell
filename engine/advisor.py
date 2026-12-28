@@ -190,15 +190,19 @@ def _best_cut(m, enough):
     return min(m["cuts"], key=lambda c: (c[1], c[0]))
 
 
-def _shell(m, L, two=False):
+KINDS = {"two_piece": "two", "multi_piece": "multi"}  # the seams a mother mold has to part along too, by the skin's
+
+
+def _shell(m, L, kind=None):
     """The pieces the mother mold is judged by: how many, what still catches on
     them, which of them hook ([], or None when that was never looked at), and
     what of measure.py's places they are. It is measured on what the shell lies
-    against (measure.mother). two: parted where a two-piece skin parts."""
+    against (measure.mother). kind: "two" or "multi", parted where a skin in two
+    halves or in more pieces parts."""
     M = m.get("mother") or {"cuts": m["cuts"]}
-    if two and M.get("two"):
-        n, left = M["two"]["cuts"]
-        return n, left, M["two"]["hooks"], {"of": "mother", "two": True, "n": n}
+    if kind and M.get(kind):
+        n, left = M[kind]["cuts"]
+        return n, left, M[kind]["hooks"], {"of": "mother", "two": True, "n": n, **({"kind": kind, "more": M["seams"]["more"]} if kind == "multi" else {})}
     n, left = _best_cut(M, L["rigid_ok"])
     hooks = M.get("hooks")
     if hooks is None:
@@ -266,7 +270,18 @@ def _seam_skin(m, L, rub):
     """How a brushed skin comes off: (seam, its name, why, where it goes)."""
     r, gaps, reach = m["stretch"], len(m["gaps_cm2"]), L["glove_" + rub]
     if gaps >= L["gaps_many"]:
-        return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it has to come off in several pieces.", dict(_shell(m, L)[3], what="cuts")
+        S = (m.get("mother") or {}).get("seams")
+        if not S:
+            return "multi_piece", "Multi-piece skin", f"{gaps} closed gaps hold a single skin in place, so it has to come off in several pieces.", dict(_shell(m, L)[3], what="cuts")
+        two, held, left = {"what": "upright", "limbs": [], "bent": True}, S["held_two"], S["held"]
+        if not held:
+            return "two_piece", "Two-piece skin", f"{gaps} closed gaps hold a single skin in place. One seam runs through all of them, so two halves do.", two
+        locked = f"{gaps} closed gaps hold a single skin in place, and two halves leave {held} of them locked, because {'it faces' if held == 1 else 'they face'} another way."
+        if not S["more"]:
+            return "two_piece", "Two-piece skin", f"{locked} No further seam that was tried parts there either, so two halves and a gap web in {'that one' if held == 1 else 'each of those'} are less work than more pieces.", two
+        n = len(S["more"]) + 2
+        got = "frees it" if held == 1 else "frees them all" if not left else f"frees {held - left} of them, and {'the last one needs' if left == 1 else f'the other {left} need'} a gap web"
+        return "multi_piece", f"{'Three' if n == 3 else 'Four'}-piece skin", f"{locked} {'A second seam on one side of the parting cut' if n == 3 else 'One more seam on each side of the parting cut'} {got}.", {"what": "seams"}
     if r <= reach:
         if gaps:
             return "slit", "Slit skin", "The closed gap goes right through the skin, so it needs an opening seam and a web across the gap.", {"what": "slit", "main": True, "limbs": []}
@@ -446,10 +461,10 @@ def _span(v, unit=" mm"):
     return " to ".join(dict.fromkeys(_num(x) for x in v)) + unit
 
 
-def _mothers(m, data, L, inp, two=False):
-    """The rigid shells a thin skin can go in, best first. two: round a two-piece skin."""
+def _mothers(m, data, L, inp, kind=None):
+    """The rigid shells a thin skin can go in, best first. kind: round a skin in two halves ("two") or more pieces ("multi")."""
     kg, size = _weights(m, data, inp), m["size"]
-    n, left, hooks, _ = _shell(m, L, two)
+    n, left, hooks, _ = _shell(m, L, kind)
     # much that catches counts only where a piece truly hooks, or where that was not looked at
     caught = left > L["print_overhang"] and hooks != []
     out = []
@@ -529,7 +544,7 @@ def _flexible(key, m, data, L, inp, amt):
     if seam_[0] == "two_piece" and brushed and (m.get("mother") or {}).get("no_flange"):
         sc.note(f"No flange fits along the suggested parting cut, so the rubber edges are not counted. {m['mother']['no_flange']}", good=False, show=seam_[3])
     if brushed:  # the mother mold, on what it lies against
-        n, catches, hooks, at = _shell(m, L, seam_[0] == "two_piece")
+        n, catches, hooks, at = _shell(m, L, KINDS.get(seam_[0]))
         hang, thin = dict(at, what="overhang"), L["thin_skin_overhang"]
         if hooks:
             sc.hold_back(_hook_words(hooks, n, key != "latex"), show=dict(at, what="hooks"))
@@ -537,6 +552,11 @@ def _flexible(key, m, data, L, inp, amt):
             sc.note(f"The best cuts leave {_pct(catches)} overhang, so a rigid shell comes off the skin cleanly.")
         elif hooks == []:
             sc.note(f"{_pct(catches)} of the surface still catches after the best cuts, but no piece of the mother mold hooks: each comes off when it is eased {_num(m['mother']['ease_mm'])} mm to the side.", show=hang)
+    S = (m.get("mother") or {}).get("seams") if brushed and seam_[0] in KINDS else None
+    if S and gaps:  # the seams part in them: only what they leave locked needs a web
+        gaps = S["held"] if seam_[0] == "multi_piece" else S["held_two"]
+        if not gaps:
+            sc.note(("The closed gap parts" if S["gaps"] == 1 else f"All {S['gaps']} closed gaps part") + f" along the seam{'s' if seam_[0] == 'multi_piece' else ''}, so no web is needed.", show={"what": "gaps"})
     if gaps:
         sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.", times=min(gaps, 3), show={"what": "gaps"})
     if brushed:
@@ -648,7 +668,7 @@ def _support(key, seam_id, mother):
         if seam_id == "two_piece":
             return {"builds": "yes", "text": "GnomeShell builds the flange to brush both halves against, with keys, and the printed mother mold that clamps them shut. Set the loaded model to the original first."}
         if seam_id == "multi_piece":
-            return {"builds": "partly", "text": "GnomeShell builds the printed mother mold, and a flange with keys for one seam. It cannot build more seams than that yet, so lay the others by hand."}
+            return {"builds": "yes", "text": "GnomeShell builds a flange with keys for each seam, and the printed mother mold with room for all rubber edges. Set the loaded model to the original first."}
         return {"builds": "yes", "text": "GnomeShell builds the printed mother mold from a scan of the finished skin, or from the original with the skin you plan."}
     if key in BRUSHED:
         two = " It does build the flange to brush a two-piece skin against." if seam_id == "two_piece" else ""
@@ -687,14 +707,14 @@ def advise(m, inputs=None, data=None, original=False, insert_mm3=0.0):
     data = data or load_data()
     inp = check_inputs(data, inputs)
     L = {k: float(v["value"]) for k, v in data["limits"].items()}
-    methods, mothers = [], {two: _mothers(m, data, L, inp, two) for two in (False, True)}
+    methods, mothers = [], {k: _mothers(m, data, L, inp, k) for k in (None, *KINDS.values())}
     ranked = {k: pick_product(k, m, data, L, inp) for k in data["materials"]}
     picks = {k: inp["products"].get(k) or ps[0]["id"] for k, (ps, _) in ranked.items() if ps}
     data = with_products(data, picks)
     for key, mat in data["materials"].items():
         amt = _amount(key, m, data, L, mat)
         sc, seam_ = _rigid(m, data, L, inp, amt) if key == "plaster_piece" else _flexible(key, m, data, L, inp, amt)
-        mo = mothers[seam_[0] == "two_piece"] if key in BRUSHED else []
+        mo = mothers[KINDS.get(seam_[0])] if key in BRUSHED else []
         supp = _support(key, seam_[0], mo[0]["id"] if mo else None)
         methods.append({
             "id": key, "name": mat["name"], "example": mat["example"], "product": picks.get(key), "product_why": ranked[key][1],

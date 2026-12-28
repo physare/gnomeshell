@@ -112,6 +112,13 @@ def plan(latex, two, thick, clear, data, settings, spouts=(), vol=None, webs=Non
     return P
 
 
+def made(latex, two, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None, bend=None):
+    """The plan for a skin in as many pieces as it has seams for: flange.plan's for two halves."""
+    if more(two):
+        return plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress)
+    return fl.plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress, bend)
+
+
 def _frees(S, p0, n0, w):
     """Whether a seam parts the rubber in a closed gap. One that ends at the first seam does so on its own side only."""
     if S.get("side") and (Vector(w["point"]) - p0).dot(n0) * S["side"] < 0:
@@ -145,24 +152,100 @@ def _notes(P):
 NAMES = ("First", "Second", "Third")
 
 
+# ------------------------------------------------------------ where a second seam goes
+
+def _parts(tree, n, q):
+    """Whether a flat seam square to n, through q, parts the rubber in the gap q lies in: all round q the original stands in the way along the seam."""
+    u = n.orthogonal().normalized()
+    v = n.cross(u)
+    hit = [tree.ray_cast(q, u * math.cos(a) + v * math.sin(a)) for a in np.arange(16) * math.pi / 8]
+    return all(h[0] is not None for h in hit) and hit[0][1].dot(u) < 0  # and q itself is in the open
+
+
+def _reach(tree, n, p):
+    """The open stretch along n at a spot in a gap, less a little at either end, as (from, to) from that spot."""
+    a, b = tree.ray_cast(p, n), tree.ray_cast(p, -n)
+    far = 1e4
+    return -(b[3] if b[0] is not None else far) + 2.0, (a[3] if a[0] is not None else far) - 2.0
+
+
+def freed(tree, p, n, w, bend=None):
+    """Whether a seam (flat, or with its bend) parts the rubber in a closed gap."""
+    p, n, at = Vector(p), Vector(n).normalized(), Vector(w["point"])
+    off = (at - p).dot(n) - (float(bend.of(np.array([at[:]]))[0]) if bend is not None else 0.0)
+    lo, hi = _reach(tree, n, at)
+    return lo < -off < hi and _parts(tree, n, at - n * off)
+
+
+TRIES = (25, 37.5, 50, 62.5, 75)  # where along a side a second seam is tried, % of its surface, besides right through each gap
+
+
+def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
+    """The best second seam for a skin that parts at two's own cut:
+    {"point", "normal", "side", "held": how many gaps stay locked with it,
+    "held_two": and with two halves ("held_flat": with their parting line flat), "catch_pct": what still catches with each
+    piece taken straight from its seams, "catch_two"}, or None when no place
+    for one was found. bend: the parting line of the two halves it is held
+    against. With more seams the first one stays flat."""
+    from mathutils.bvhtree import BVHTree
+    p0, n0 = fl.plane(two)
+    m = Vector((0, 0, 1)).cross(n0).normalized()
+    m = m if (m.x, m.y) > (0, 0) or m.y > 0.999 else -m
+    co, tris = ms._world_tris(latex)
+    co, tris = np.asarray(co, float), np.asarray(tris)
+    tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
+    C = C or ms.Catching(co, tris, draft_deg)
+    base = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < float(co[:, 2].min()) + 0.5)
+    locked = [w for w in webs if not freed(tree, p0, n0, w, bend)]
+    flat = [w for w in webs if not freed(tree, p0, n0, w)] if bend is not None else locked
+    at, along, over = (C.cen - np.array(p0)) @ np.array(n0), C.cen @ np.array(m), lambda f, d: C.over(f & ~base, np.array(d))
+    halves = {s: over(at * s > 0, n0 * s) for s in (1, -1)}
+    best = None
+    for s in sides:
+        mine = at * s > 0
+        if not mine.any() or not C.area[mine].sum():
+            continue
+        pts = co[(co - np.array(p0)) @ np.array(n0) * s > 0] @ np.array(m)
+        order = np.argsort(along[mine])
+        share = np.cumsum(C.area[mine][order])
+        tries = [float(along[mine][order][min(np.searchsorted(share, t / 100 * share[-1]), len(order) - 1)]) for t in TRIES]
+        here = [w for w in flat if (Vector(w["point"]) - p0).dot(n0) * s > 0]
+        tries += [Vector(w["point"]).dot(m) for w in here]
+        for b in tries:
+            if not pts.min() + END_LEAST < b < pts.max() - END_LEAST:
+                continue
+            q = p0 + m * (b - p0.dot(m))
+            held = len(flat) - sum(freed(tree, q, m, w) for w in here)
+            left = halves[-s] + sum(over(mine & ((along - b) * t > 0), (n0 * s + m * t).normalized()) for t in (1, -1))
+            score = (held, left)
+            if best is None or score < best[0]:
+                best = (score, q, s)
+    if best is None:
+        return None
+    (held, left), q, s = best
+    pct = lambda x: round(100 * x / C.whole, 1)  # noqa: E731
+    return {"point": [float(x) for x in q], "normal": [float(x) for x in m], "side": s, "held": held, "held_flat": len(flat), "held_two": len(locked), "catch_pct": pct(left), "catch_two": pct(sum(halves.values()))}
+
+
 # ------------------------------------------------------------ solids
 
 def build(latex, P, progress=None):
     """The printed parts of every flange, numbered on, in the scan's own coordinates."""
+    if not P.get("more"):
+        return fl.build(latex, P, progress)
     say, out, count = progress or (lambda t: None), [], {}
     notes = P["notes"]
     for k, S in enumerate([P] + P["more"]):
-        if P["more"]:
-            say(f"Shaping the {NAMES[k].lower()} flange")
+        say(f"Shaping the {NAMES[k].lower()} flange")
         S["notes"] = []
-        made = fl.build(latex, S, None if P["more"] else progress)
-        notes += [f"{NAMES[k]} seam: {t[0].lower() + t[1:]}" if P["more"] else t for t in S["notes"]]
-        for q in made:
+        got = fl.build(latex, S)
+        notes += [f"{NAMES[k]} seam: {t[0].lower() + t[1:]}" for t in S["notes"]]
+        for q in got:
             i = count[q["kind"]] = count.get(q["kind"], 0) + 1
             name, label = {"flange": ("FLANGE", "Flange part"), "foot": ("FLANGE_FOOT", "Flange foot"), "clip": ("FLANGE_CLIP", "Flange clip")}[q["kind"]]
             q.update(name=f"{name}_{i}", label=f"{label} {i}", seam=k)
             q["obj"].name = q["obj"].data.name = q["name"]
-        out += made
+        out += got
     P["notes"] = notes
     order = {"flange": 0, "foot": 1, "clip": 2}
     return sorted(out, key=lambda q: order[q["kind"]])  # as the others: flanges, feet, clips
@@ -196,6 +279,8 @@ def _do(o, tool, op):
 
 def skins(latex, P, spouts=(), progress=None):
     """The pieces of the skin at the planned thickness. Returns (parts, rubber the edges and keys add in mm³), as flange.halves does."""
+    if not P.get("more"):
+        return fl.halves(latex, P, spouts, progress)
     say = progress or (lambda t: None)
     say("Working out the pieces of the skin")
     t, seams = P["t"], [P] + P["more"]
@@ -234,7 +319,7 @@ def skins(latex, P, spouts=(), progress=None):
 
 def join(outer, P, name="SKIN_FLANGED"):
     """The outside of the skin with the room for every edge and its keys: what the mother mold is carved round."""
-    if not P["more"]:
+    if not P.get("more"):
         return fl.join(outer, P, name)
     o = outer
     for S in [P] + P["more"]:
@@ -250,13 +335,30 @@ def join(outer, P, name="SKIN_FLANGED"):
 def info(P, parts, extra_mm3=None):
     """All flanges in numbers, for the screen: flange.info of the first seam, with the others counted in."""
     out = fl.info(P, parts, extra_mm3)
-    if not P["more"]:
+    if not P.get("more"):
         return out
     each = [fl.info(S, [q for q in parts if q["seam"] == k], None) for k, S in enumerate([P] + P["more"])]
     out.update(pieces=len(P["skin"]), keys=sum(q["keys"] for q in each), key_mm=max(q["key_mm"] for q in each), fill_mm=max(q["fill_mm"] for q in each),
-               bases=[dict(q["base"], point=q["point"], normal=q["normal"]) for q in each if q["base"]], bend=None, steps=steps(P, parts),
+               bases=[dict(q["base"], point=q["point"], normal=q["normal"]) for q in each if q["base"]], bend=None, steps=steps(P, parts), work=work(P, parts), stages=stages(P, parts),
                seams=[{"point": q["point"], "normal": q["normal"], "keys": q["keys"], "side": S.get("side"), "parts": [w["label"] for w in parts if w["seam"] == k]}
                       for k, (q, S) in enumerate(zip(each, [P] + P["more"]))])
+    return out
+
+
+def stages(P, parts):
+    """What stands there at each step of the work, to look at: [{"label", "show": names of parts and pieces}]."""
+    out, there, up = [], [], {}
+    for what, k, *_ in order(P):
+        if what == "stand":
+            up[k] = [q["name"] for q in parts if q["seam"] == k]
+            label = f"{NAMES[k]} flange"
+        elif what == "brush":
+            there.append(f"SKIN_HALF_{k + 1}")
+            label = f"Piece {k + 1}"
+        else:
+            del up[k]
+            continue
+        out.append({"label": label, "show": there + [n for v in up.values() for n in v]})
     return out
 
 
@@ -289,30 +391,43 @@ def order(P):
     return out
 
 
-def steps(P, parts):
-    """The order of the work with these flanges (judgment)."""
-    of = {k: _named([q["label"] for q in parts if q["seam"] == k]) for k in range(1 + len(P["more"]))}
-    slid = {k: any(q["seam"] == k and q["kind"] in ("foot", "clip") for q in parts) for k in of}
-    out = []
+def work(P, parts):
+    """The order of the work with these flanges (judgment): [{"text", "brush":
+    None or (which piece, over what), "mold": True where the mother mold goes on
+    what is brushed so far}]. The build sheet puts coats and times to it."""
+    of = {k: [q for q in parts if q["seam"] == k] for k in range(1 + len(P["more"]))}
+    named = {k: _named([q["label"] for q in v]) for k, v in of.items()}
+    out, there = [], []
+    say = lambda text, brush=None, mold=False: out.append({"text": text, "brush": brush, "mold": mold})  # noqa: E731
     for what, k, *rest in order(P):
+        flange_ = f"the {NAMES[k].lower()} flange" if what != "brush" else None
         if what == "stand":
+            tape = " Tape its joints on the back." if sum(q["kind"] == "flange" for q in of[k]) > 1 else ""
             if k == 0:
-                out.append(f"Stand the first flange against the original on the bench, keys toward piece 1: {of[0]}. Tape its joints on the back.")
+                say(f"Stand {flange_} against the original on the bench, keys toward {'piece 1' if len(P['skin'][0]['hs']) == 1 else 'pieces 1 and 2'}: {named[0]}.{tape}")
             else:
-                S = P["more"][k - 1]
-                against = "the first flange" if S["beside"] else "the bare rubber edge of the side brushed before"
                 first = next(i for i, q in enumerate(P["skin"], 1) if (k, True) in q["seams"])
-                out.append(f"Stand the {NAMES[k].lower()} flange square on the first seam, its end tight against {against}, keys toward piece {first}: {of[k]}.")
-            out.append("Fill any gap along the original with clay. Release the flange's face and keys" + (", and the rubber edge it stands against." if k and not P["more"][k - 1]["beside"] else "."))
+                against = "the first flange" if P["more"][k - 1]["beside"] else "the bare rubber edge of what is brushed already"
+                say(f"Stand {flange_} square on the first seam, its end tight against {against}, keys toward piece {first}: {named[k]}.{tape}")
+            say("Fill any gap along the original with clay. Release the flange's face and keys.")
         elif what == "brush":
-            edges = [s for s, toward in P["skin"][k]["seams"] if s not in rest[0]]
-            on = [f"the {NAMES[s].lower()} flange" for s in rest[0]] + (["the bare rubber edge" + ("s" if len(edges) > 1 else "")] if edges else [])
+            edges = [s for s, _ in P["skin"][k]["seams"] if s not in rest[0]]
             if edges:
-                out.append(f"Put release agent on the bare rubber edge{'s' if len(edges) > 1 else ''} and the sockets, or the pieces bond.")
-            out.append(f"Brush piece {k + 1} over the original and out over {' and '.join(on)}. Let it cure.")
+                say(f"Put release agent on the bare rubber edge{'s' if len(edges) > 1 else ''} and the sockets, or the pieces bond.")
+            on = [f"the {NAMES[s].lower()} flange" for s in rest[0]] + ([f"the bare rubber edge{'s' if len(edges) > 1 else ''}"] if edges else [])
+            say(f"Brush piece {k + 1} over the original and out over {' and '.join(on)}. Let it cure.", (k + 1, " and ".join(on)))
+            there.append(str(k + 1))
         else:
-            mold = " Set the mother mold on what is brushed so far first, so nothing sags." if k == 0 else ""
-            out.append(f"Take off the {NAMES[k].lower()} flange:{' slide off its feet and clips,' if slid[k] else ''} draw it straight back off its keys, then away from the original.{mold}")
-    out += ["Set the rest of the mother mold and tie it shut, so every rubber edge is clamped.",
-            "To take the original out, open the mother mold, part the skin at its edges, the last piece brushed first, and lift the original out."]
+            if k == 0:
+                say(f"Set the mother mold of piece{'s' if len(there) > 1 else ''} {' and '.join(there)} on the skin, and lay it down on {'them' if len(there) > 1 else 'it'}.", mold=True)
+            slid = [w for w, kind in (("feet", "foot"), ("clips", "clip")) if any(q["kind"] == kind for q in of[k])]
+            say((f"Slide off the {' and '.join(slid)} of {flange_}. Draw it" if slid else f"Draw {flange_}") + " straight back off its keys, then away from the original" +
+                (", one part at a time." if sum(q["kind"] == "flange" for q in of[k]) > 1 else "."))
+    say("Set the rest of the mother mold and tie it shut, so every rubber edge is clamped.", mold=True)
     return out
+
+
+def steps(P, parts):
+    """The order of the work in words, for the panel."""
+    return [q["text"] for q in work(P, parts)] + \
+        ["To take the original out, open the mother mold, part the skin at its edges, the last piece brushed first, and lift the original out."]

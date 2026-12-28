@@ -51,6 +51,7 @@ import room  # noqa: E402
 import skin  # noqa: E402
 import bend as bends  # noqa: E402
 import flange  # noqa: E402
+import seams  # noqa: E402
 import handlaid  # noqa: E402
 import photoscan  # noqa: E402
 import marker_sheet  # noqa: E402
@@ -671,7 +672,7 @@ def part_label(name):
         return "Seam card " + name[len("SEAM_CARD_"):]
     m = re.fullmatch(r"(FLANGE|FLANGE_FOOT|FLANGE_CLIP|SKIN_HALF)_(\d+)", name)
     if m:
-        return {"FLANGE": "Flange part", "FLANGE_FOOT": "Flange foot", "FLANGE_CLIP": "Flange clip", "SKIN_HALF": "Skin half"}[m[1]] + " " + m[2]
+        return {"FLANGE": "Flange part", "FLANGE_FOOT": "Flange foot", "FLANGE_CLIP": "Flange clip", "SKIN_HALF": "Skin piece"}[m[1]] + " " + m[2]
     return {"HOLDER": "Insert holder", "CUP": "Insert mold", "INSERT": "Silicone insert",
             "INSERT_POUR": "Silicone insert, poured"}.get(name, name)
 
@@ -757,7 +758,7 @@ def _two_key(latex, two, settings):
     lim = {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith("flange_") or k == "thin_skin_overhang"}
     keys = FLANGE_KEYS + ("pour_extend_mm", "pour_flare_deg", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg")
     lim.update({k: v["value"] for k, v in _advisor_data()["limits"].items() if _follows(two) and k in BEND_LIMITS})
-    return json.dumps([_shape_key(latex), _spouts(latex), _skin(latex), two["point"], two["normal"], _follows(two), lim, {k: settings.get(k) for k in keys}])
+    return json.dumps([_shape_key(latex), _spouts(latex), _skin(latex), two["point"], two["normal"], _follows(two), seams.more(two), lim, {k: settings.get(k) for k in keys}])
 
 
 BEND_LIMITS = ("detail_mm", "thin_mm")
@@ -765,7 +766,7 @@ BEND_LIMITS = ("detail_mm", "thin_mm")
 
 def _follows(two):
     """Whether the parting line is to follow the shape. A layout from before there was a choice has the flat cut."""
-    return bool(two) and two.get("line") == "shape"
+    return bool(two) and two.get("line") == "shape" and not seams.more(two)  # a second seam stands against a flat one
 
 
 def _bend(latex, two, settings, gaps=None):
@@ -813,7 +814,7 @@ def _two_plan(latex, two, settings, look=True):
     if not all(isinstance(two.get(k), (list, tuple)) and len(two[k]) == 3 for k in ("point", "normal")):
         raise RuntimeError("Pick the cut the two halves part along.")
     flange.plane(two)  # a cut that can't be used says so before the slow part
-    return flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings),
+    return seams.made(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings),
                        _gaps_of(latex) if look else None, progress, _bend(latex, two, settings))
 
 
@@ -830,7 +831,7 @@ def _two_outer(latex, two, settings, P=None):
     progress("Making room for both rubber edges in the mother mold")
     if had.get("name"):
         ms._remove(had["name"])
-    obj = flange.join(outer, P)
+    obj = seams.join(outer, P)
     if ext is not None:
         ms._remove(ext)
     STATE["two_outer"] = {"key": key, "name": obj.name, "spouts": spouts, "plan": P}
@@ -859,8 +860,8 @@ def _edged(latex, two, settings):
             flange.plane(two)  # a cut that can't be used says so before the slow part
             progress("Working out the rubber edges")
             c, (outer, _) = _skin(latex), _outer(latex)
-            P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress, _bend(latex, two, settings))
-            obj = flange.join(outer, P, f"{EDGED}_{n}")
+            P = seams.made(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress, _bend(latex, two, settings))
+            obj = seams.join(outer, P, f"{EDGED}_{n}")
             had.update(plan=P, name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
             co, tris = ms._world_tris(obj)
             ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), co, tris)
@@ -1012,7 +1013,7 @@ def _edge_catches(skin_only, outer, specs, draft_deg):
 
 def _two_info(latex, P, parts, extra_mm3, line=None):
     """The two-piece skin in numbers, with the rubber to brush, both edges included."""
-    out, c, data = flange.info(P, parts, round(extra_mm3)), _skin(latex), _advisor_data()
+    out, c, data = seams.info(P, parts, round(extra_mm3)), _skin(latex), _advisor_data()
     out["line"] = line
     if c.get("material") in advisor.BRUSHED:
         cen, nrm, area = ms._tri_data(*ms._world_tris(latex))
@@ -1028,11 +1029,25 @@ def _two_info(latex, P, parts, extra_mm3, line=None):
 def _two_made(latex, two, settings, quick=False):
     """The flange's parts, the two halves of the skin and the numbers: (plan, parts, halves, info)."""
     P = _two_plan(latex, two, settings)
-    parts = flange.build(latex, P, progress)
-    halves, extra = flange.halves(latex, P, _spouts(latex), progress)
+    parts = seams.build(latex, P, progress)
+    halves, extra = seams.skins(latex, P, _spouts(latex), progress)
     info = _two_info(latex, P, parts, extra, _line(latex, two, settings))
     STATE["two_seen"] = {"key": _two_key(latex, two, settings), "info": info}
     return P, parts, halves, info
+
+
+def job_second_seam(two):
+    """Where a second seam (or a third, on the other side) would do the most: its cut, and what it frees."""
+    latex, s = _latex(), load_settings()
+    if _skin(latex)["model"] != skin.ORIGINAL:
+        raise RuntimeError("The seams are worked out on the original. Set the loaded model to Original first.")
+    taken = {int(q["side"]) for q in seams.more(two)}
+    gaps = _gaps_of(latex)
+    progress("Looking for the best place for a second seam")
+    got = seams.suggest(latex, two, gaps, float(s.get("draft_deg", 2.0)), None, [k for k in (1, -1) if k not in taken])
+    if got is None:
+        raise RuntimeError("There is no room for another seam. Each side of the parting cut takes one, well away from its ends.")
+    return dict(got, gaps=len(gaps))
 
 
 def _two_seen(latex, two, settings):
@@ -1127,7 +1142,7 @@ def _hand_inputs(latex, hand, settings):
     lim = handlaid.LIMITS + ((TWO_LIMITS,) if two else ()) + ("box_gap",)
     return json.loads(json.dumps({
         "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex), "mother": hand.get("mother"),
-        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {})},
+        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {})},
         "settings": {k: settings.get(k) for k in keys}, "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(lim)}}))
 
 
@@ -1153,8 +1168,10 @@ def _hand_round(latex, two, cards, settings, P=None):
         return o
     if two:
         P = P or _two_plan(latex, two, settings, look=False)
+        if P.get("more"):
+            raise RuntimeError("A hand-laid mother mold goes round a skin in two halves for now. Set Skin to Two halves under Skin in pieces on the Mold tab, or choose the printed mother mold.")
         if P.get("bend") is not None:
-            raise RuntimeError("The shims of a hand-laid mother mold stand along flat cuts. Set Parting line to Flat cut under Two-piece skin on the Mold tab.")
+            raise RuntimeError("The shims of a hand-laid mother mold stand along flat cuts. Set Parting line to Flat cut under Skin in pieces on the Mold tab.")
         plates = []
         for q in flange.build(latex, dict(P, notes=[]), progress):
             if q["kind"] == "flange":
@@ -1434,6 +1451,9 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
     if two_piece:
         if not any(not c[2] and _same_plane(c, two_piece) for c in cut_list):
             raise RuntimeError("The two halves of the skin part along a cut that is not there any more, or that does not run right through. Pick the parting cut again on the Mold tab.")
+        for q in seams.more(two_piece):
+            if not any(_same_plane(c, q) for c in cut_list):
+                raise RuntimeError("One of the skin's seams runs along a cut that is not there any more. Pick the seams again on the Mold tab.")
         outer, spouts, two = _two_outer(latex, two_piece, settings)
     plain = outer
     outer, collar = _with_flaps(latex, outer, seam_cards, settings, bool(two))
@@ -3165,8 +3185,8 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 7", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
-        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "plaster_catch_mm", "plaster_pieces", "box_seat_mm", "slit_latex", "slit_urethane", "slit_silicone")]
+    return ["places 8", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "plaster_catch_mm", "plaster_pieces", "box_seat_mm", "slit_latex", "slit_urethane", "slit_silicone", "gaps_many")]
 
 
 def _advice_skin(latex, s, lim):
@@ -3175,14 +3195,14 @@ def _advice_skin(latex, s, lim):
     if not _skin_mm(latex):
         return None
     c = _skin(latex)
-    return [_skin_mm(latex), _spouts(latex), "edges 2", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
+    return [_skin_mm(latex), _spouts(latex), "edges 3", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
         [lim[k] for k in sorted(lim) if k.startswith(TWO_LIMITS)]
 
 
 def _advice_edged(latex, s):
     """For measure.mother: the skin with its rubber edges along a cut it gives."""
     def edged(cut):
-        got = _edged(latex, {"point": cut["point"], "normal": cut["normal"], "line": "shape"}, s)
+        got = _edged(latex, {"point": cut["point"], "normal": cut["normal"], "line": "shape", **({"more": cut["more"]} if cut.get("more") else {})}, s)
         if got.get("why"):
             raise RuntimeError(got["why"])
         return bpy.data.objects[got["name"]], got["plan"]["bend"]
@@ -3269,7 +3289,8 @@ def job_advise(inputs=None, peek=False, insert=None):
         m, places = kept["measures"], kept.get("places") or {}
         if kept.get("skin") != round_:
             outer = _advice_outer(latex)
-            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress, edged=_advice_edged(latex, s) if outer else None)
+            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress, edged=_advice_edged(latex, s) if outer else None,
+                                                             original=latex, gaps=_gaps_of(latex))
             m["mother"]["on_skin"] = outer is not None
     else:
         outer = _advice_outer(latex)
@@ -3546,7 +3567,7 @@ def _shell_inputs(latex, args, settings):
                  [[p.get("pull"), p.get("order")] for p in args.get("pieces") or []], args.get("frame")],
         "insert": args.get("insert") or None, "seam_cards": args.get("seam_cards") or [],
         **({"flap_room": {"relief_mm": _flap_relief()}} if _flap_cards(latex, args.get("seam_cards")) else {}),
-        "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
+        "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
         "settings": {k: settings.get(k) for k in keys}}))
 
 
@@ -4910,6 +4931,8 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/hand_shell":
                 hand = data.get("hand") or {}
                 return self._send(200, self._busy(job_hand_save, hand, bool(data.get("open"))) if data.get("save") else self._busy(job_hand_preview, hand))
+            if p == "/api/second_seam":
+                return self._send(200, self._busy(job_second_seam, data["two_piece"]))
             if p == "/api/two_piece":
                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
             if p == "/api/pieces":

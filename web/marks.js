@@ -59,7 +59,8 @@ function openingItems(places, show, size) {
 // the pieces a reason is about: the mother mold's, on what it lies against, or those of a mold on the model itself
 function piecesOf(places, show) {
   const M = show.of ? places[show.of] || {} : places, n = show.n; // of: "mother" or "plaster"
-  return show.two ? { cuts: M.two, overhang: M.two_overhang, freed: M.two_freed, hooks: M.two_hooks } :
+  const k = show.kind || "two"; // a skin in two halves, or in more pieces ("multi")
+  return show.two ? { cuts: M[k], overhang: M[`${k}_overhang`], freed: M[`${k}_freed`], hooks: M[`${k}_hooks`] } :
     { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], hooks: M.hooks?.[n] };
 }
 // the cuts a reason goes on to the Cuts tab with: those that free what hooks too, where there are any
@@ -70,9 +71,9 @@ function seamItems(places, show, size) {
     if (show.main && s?.line) out.push(lineItem([s.line.map(v3)], "Suggested seam", "Main opening", [v3(s.out).setZ(0.25)], size, false, true));
     return [...out, ...openingItems(places, show, size)];
   }
-  const cuts = show.what === "upright" ? (show.bent && places.mother?.upright_bent) || places.upright : cutsOf(places, show) || [];
-  const out = cuts.filter((c) => c.lines.length).map((c, i) => lineItem(c.lines.map((q) => q.map(v3)), show.what === "upright" || cuts.length < 2 ? "Suggested parting line" : `Suggested cut ${i + 1}`,
-    cuts.length < 2 ? "Parting line" : `Cut ${i + 1}`, sideways(v3(c.normal)), size, true));
+  const cuts = show.what === "upright" ? (show.bent && places.mother?.upright_bent) || places.upright : show.what === "seams" ? places.mother?.seam_lines || [] : cutsOf(places, show) || [];
+  const out = cuts.filter((c) => c.lines.length).map((c, i) => lineItem(c.lines.map((q) => q.map(v3)), show.what === "upright" || cuts.length < 2 ? "Suggested parting line" : show.what === "seams" ? `Suggested ${["first", "second", "third"][i]} seam` : `Suggested cut ${i + 1}`,
+    cuts.length < 2 ? "Parting line" : show.what === "seams" ? `Seam ${i + 1}` : `Cut ${i + 1}`, sideways(v3(c.normal)), size, true));
   return show.what === "upright" ? [...out, ...openingItems(places, show, size)] : out;
 }
 
@@ -166,7 +167,7 @@ export function canShow(places, show) {
   if (show.what === "overhang") return !!piecesOf(places, show).overhang?.length;
   if (show.what === "hooks") return !!piecesOf(places, show).hooks?.length;
   if (show.what === "slit") return !!((show.main && places.slit?.line) || show.limbs.length);
-  return !!(show.what === "upright" ? places.upright : cutsOf(places, show))?.some((c) => c.lines.length);
+  return !!(show.what === "upright" ? places.upright : show.what === "seams" ? places.mother?.seam_lines : cutsOf(places, show))?.some((c) => c.lines.length);
 }
 
 // turn the view to look at items from the first one's own side, with all of them in it
