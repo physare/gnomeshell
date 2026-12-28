@@ -352,11 +352,12 @@ def _gap_span(tree, p):
     return None if a[0] is None or b[0] is None else (p[2] - b[3], p[2] + a[3])
 
 
-def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
+def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=(), ends=()):
     """The parting surface that follows the shape. Its report says under "worth"
     whether it is clearly better than the flat cut, which else stays. co, tris: the original. webs: its closed gaps.
     width: how far the flange stands out. foot: how far out and how high the
-    feet reach that hold it, where it stays flat, as it does round the spouts. The
+    feet reach that hold it, where it stays flat, as it does round the spouts and
+    where another seam ends on it (ends: [(a point of that seam, how far to either side of it)]). The
     places marked for seams to keep off (keepoff.now) weigh more than all else. The
     report also has "why", what it is good for, and the figures for both."""
     B = Bend(point, normal, 0, 0, 1, np.zeros((2, 2)))
@@ -432,11 +433,15 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
         for s in spouts:
             c3 = B.R @ np.array([float(v) for v in s["top"]])
             pin |= np.hypot(X - c3[0], Y - c3[1]) < float(s["d"]) / 2 + width + 2 * g
+        for q, wide in ends:
+            pin |= np.abs(X - float(np.array(q, float) @ B.R[0])) <= wide + g
         return pin
     pin = pinned(foot[1])
     E[pin] += 1e6 * (np.abs(zs) > 1e-9)
 
     h = _even(zs[_settle(E, r, BENDS_W * dz)], MOST_SLOPE * g)
+    for q, wide in ends:  # smoothing reaches a step or two into what is pinned, and another flat seam has to stand here
+        h[np.abs(X - float(np.array(q, float) @ B.R[0])) <= wide + g] = 0.0
     total = float(area.sum())
     catch = lambda s: 100 * float(area[~base & (((s > 0) & (ln_[:, 2] < -tol)) | ((s <= 0) & (ln_[:, 2] > tol)))].sum()) / total  # noqa: E731
     if off:

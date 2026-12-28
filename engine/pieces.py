@@ -9,8 +9,9 @@ method has, makes them from a lighter copy of the model so it is quick, and
 works out how they come apart. It runs in a Blender of its own (server.py, piece
 previews), and nothing it makes is ever a file to print.
 
-Some pieces the app doesn't build yet: skins in more than two pieces. Those come
-from the same cuts and carry `approx`, which says so."""
+A piece too big for the printer is there twice: whole, and in the parts the build
+splits it into (printed). A skin with no flange planned for its seams comes from the
+same cuts and carries `approx`, which says so."""
 import contextlib
 import math
 import struct
@@ -31,6 +32,7 @@ import pour
 import room
 import seam
 import skin
+import split
 import web as gapweb
 
 ROUGH, FINE = 14000, 90000   # triangles of the model the pieces are made from: the first look, and the good one
@@ -519,6 +521,7 @@ def _poured(J, latex, say):
     """A poured rubber in its printed box."""
     P = moldbox.plan(latex, J["box"], J["data"], J["settings"], J.get("spouts") or [], J.get("measured"), say)
     parts, looks, rep = moldbox.build(latex, P, preview=True, progress=say)
+    J["box_parts"], J["box_rim"] = {q["name"]: q for q in parts}, P["L"]["box_rim_mm"]
     halves, rubber, out = P["kind"] == "halves", J["method"].split("_")[0], []
     for q in parts:
         role = "bed" if q["kind"] == "bed" else "vent" if q["kind"] == "vent" else "base" if "_BASE" in q["name"] else "wall"
@@ -551,6 +554,7 @@ def _plaster(J, latex, full, say):
         except plaster.Trouble as e:
             raise Trouble(str(e))
     parts, looks, rep = plaster.build(latex, P, True, say)
+    J["box_parts"], J["box_rim"] = {q["name"]: q for q in parts}, P["L"]["box_rim_mm"]
     one, out = len(P["pieces"]) == 1, []
     names = {}
     for q in looks:
@@ -573,6 +577,56 @@ def _plaster(J, latex, full, say):
             out.append(_piece(q["obj"], q["name"], q["label"], "printed", "form", q["pull"], q["order"], shown=False, about="Part of the box the plaster is poured in. It is not part of the finished mold."))
     bad = plaster.faults(P, rep)
     return out + cast, rep["notes"], bad + [plaster.fix(P)] * bool(bad)
+
+
+# ------------------------------------------------------------ in the parts the printer makes
+
+def printed(out, J, say):
+    """What of these pieces is too big for the printer, in the parts the build
+    splits it into, with their pegs: (pieces of the role "print", each "of" the one it is part of,
+    [{"piece", "parts", "pegs", and "strips" over the joints of a box's base}]). It is the build's own split, on the lighter piece
+    shown here, so a cut can lie a little beside the build's, or a small bit go with another part. They move with
+    their piece, and first a little from each other, so the pegs can be seen."""
+    s, vol, more, told = J["settings"], J["printer"], [], []
+    if not s.get("split_big_pieces", True):
+        return more, told
+    for q in out:
+        box = (J.get("box_parts") or {}).get(q["name"])
+        if q["material"] != "printed" or q["role"] != "shell" and box is None:
+            continue
+        o, words = _copy(q["obj"], "ms_look_whole"), lambda q=q: say(f"Splitting {q['label'][0].lower() + q['label'][1:]} to fit your printer")
+        if box is None:
+            got = split.for_printer(o, vol, s, None, words)
+            ms._remove(o)
+            if got is None:
+                continue
+            names = [split_letters(k) for k in range(len(got[0]))]
+            bits, rep = [(b, q["name"] + a, q["label"] + a) for b, a in zip(got[0], names)], {"pegs": got[1].get("pegs", 0)}
+            some = {"parts": len(bits)}
+        else:
+            done, rep = moldbox.split_big([dict(box, obj=o)], vol, s, None, J["box_rim"])
+            if not rep:
+                ms._remove(done[0]["obj"])
+                continue
+            bits, rep = [(b["obj"], b["name"], b["label"]) for b in done], rep[0]
+            some = {k: rep[k] for k in ("parts", "strips") if rep.get(k)}
+        mid = [np.mean([ms._world_tris(b)[0].min(0), ms._world_tris(b)[0].max(0)], 0) for b, _, _ in bits]
+        near = min((float(np.linalg.norm(a - b)) for i, a in enumerate(mid) for b in mid[i + 1:]), default=1.0)
+        k, whole = 2.2 * float(s["peg_len_mm"]) / max(near, 1.0), np.mean(mid, 0)
+        for (b, name, label), m in zip(bits, mid):
+            off = (m - whole) * k
+            far = float(np.linalg.norm(off))
+            more.append(_piece(b, name, label, "printed", "print", q["pull"], q["order"], shown=False, swap=[q["name"]], of=q["name"], only=q.get("only"),
+                               about=f"{q['label']} does not fit the printer, so it is printed in {some['parts']} parts and glued together."))
+            b.name = b.data.name = name
+            more[-1]["moves"] = [dict(v) for v in q.get("moves") or []] + ([{"pull": [float(x) for x in off / far], "start": 0.0, "end": 0.25, "far": round(far, 1)}] if far > 0.1 else [])
+        told.append(dict(some, piece=q["label"], pegs=int(rep.get("pegs") or 0)))
+    return more, told
+
+
+def split_letters(k):
+    """A, B, ... Z, AA: as the build names the parts (server.part_letters)."""
+    return (split_letters(k // 26 - 1) if k > 25 else "") + chr(65 + k % 26)
 
 
 # ------------------------------------------------------------ coming apart
@@ -678,7 +732,8 @@ def make(latex, J, most=FINE, progress=None):
         if hand is None:  # on the model itself, once for the rough look and the good one
             R = J["hand_round"](_fill(J, latex, J["webs"]) if J.get("webs") else latex)
             try:
-                hand = J["hand_made"] = {"P": J["hand_plan"](R), "plan": R["plan"]}
+                with ms.bending(J.get("bend")):
+                    hand = J["hand_made"] = {"P": J["hand_plan"](R), "plan": R["plan"]}
             except handlaid.Trouble as e:
                 raise Trouble(str(e))
     with quick(size / (150.0 if most <= ROUGH else 330.0)), ms.bending(J.get("bend")):

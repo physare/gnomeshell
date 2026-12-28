@@ -24,7 +24,7 @@ import web as gapweb
 # a relief's thin parts leave out its backing.
 # 3 (0.41.1): surface buried where one body of a model is pushed into another no longer counts, and the open base is
 # never counted as hidden.
-# 4 (0.49.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
+# 4 (0.53.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
 # a piece that hooks is first tried with its arrow turned; the filling is what the build does, as often as it does it.
 VERSION = 4
 THIN_RAYS = 4000
@@ -269,13 +269,16 @@ def _several(surface, original, gaps, edged, rim, bend, C, s, draft, most, uprig
     more = [{k: q[k] for k in ("point", "normal", "side")} for q in more]
     firsts = [dict(upright, id=1, parent=None)] + [{"id": k, "parent": "1p" if q["side"] > 0 else "1n", "point": q["point"], "normal": q["normal"]} for k, q in enumerate(more, 2)]
     try:
-        rim = edged(dict(upright, more=more))[0] if edged is not None and rim is not None else None
+        rim, bend = edged(dict(upright, more=more)) if edged is not None and rim is not None else (None, None)
     except RuntimeError as e:  # its flanges can't be made, so it is no use to recommend it
         out["seams"]["no_flange"] = str(e)
         return
     out["seams"].update(held=left, more=more)
-    places["seam_lines"] = _cut_lines(*ms._world_tris(original), firsts)
-    _halved(surface, rim, C, s, draft, max(most, len(firsts) + 1), firsts, None, None, None, None, None, None, kept, lines, fill, out, places, "multi")
+    if bend is not None:
+        out["seams"]["line"] = bend.report
+    with ms.bending(bend):  # the parting line follows the shape here too, but where the other seams end on it
+        places["seam_lines"] = _cut_lines(*ms._world_tris(original), firsts)
+        _halved(surface, rim, C, s, draft, max(most, len(firsts) + 1), firsts, None, None, None, None, None, None, kept, lines, fill, out, places, "multi")
 
 
 def _halved(surface, rim, C, s, draft, most, firsts, cuts, parts, held, left, used, best, kept, lines, fill, out, places, name="two"):
@@ -406,7 +409,9 @@ def _kept_off(K, upright, cuts, out, slit):
     over = {str(k): sorted({i for c in v for i in K.crossed(c["point"], c["normal"], None if not c["parent"] else [_sides(c["parent"], v)])}) for k, v in cuts.items()}
     p, n = np.array(upright["point"], float), np.array(upright["normal"], float)
     more = sorted({i for q in (out["mother"].get("seams") or {}).get("more") or [] for i in K.crossed(q["point"], q["normal"], [[(p, n * q["side"])]])})
-    return {"places": len(K), "upright": line["kept_off"]["bent"] if line.get("worth") and "kept_off" in line else K.crossed(p, n), "more": more,
+    first = lambda R: R["kept_off"]["bent"] if (R or {}).get("worth") and "kept_off" in R else K.crossed(p, n)  # noqa: E731
+    more = sorted({*more, *first((out["mother"].get("seams") or {}).get("line"))})
+    return {"places": len(K), "upright": first(line), "more": more,
             "cuts": over, "slit": bool(slit and slit.get("crosses")), "blocked": K.blocked > 0}
 
 

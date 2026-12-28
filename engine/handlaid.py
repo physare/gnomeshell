@@ -45,8 +45,10 @@ LIMITS = ("hand_", "bandage_shell", "plaster_shell", "fiberglass_layers", "flang
 POINT_R, POINT_H = 2.5, 2.0   # the point on a shim that marks a bolt hole: its radius and height
 NUT = 8.0                     # clear round a bolt hole, for a nut and washer
 SECOND = "Draw the printed flange off its keys and away, then brush the second half of the skin against the edge of the first and let it cure."  # the build sheet has this in full
+REST = "Draw the first flange off its keys and away, then brush the rest of the skin in the order under Skin in pieces and let it cure."  # and for more than two pieces
 CRUMB_MM3 = 500.0             # a loose bit of shell smaller than this is left out
 SHIM_LEAST = 1.0              # a bit of shim smaller than this, cm², is filled with clay instead
+STEEP = 1.02                  # where the parting line follows the shape, keys and bolts go where the surface is this near to square to them: it rises at most 1 mm in 5
 SAMPLES = 2500                # points over a finished piece for the last check
 
 
@@ -104,6 +106,7 @@ class _Map:
         m.F = Matrix((-F.col[0].xyz, F.col[1].xyz, -F.col[2].xyz)).transposed().to_4x4()
         m.F.translation = F.translation
         m.X, m.Y = np.meshgrid(m.xs, m.ys, indexing="ij")
+        m.curve = flange._Lift(m.F, self.curve.bend) if self.curve else self.curve
         return m
 
     def field(self, reach):
@@ -143,6 +146,9 @@ def _map(P, tree, p, n):
     y.normalize()
     m.F = Matrix((y.cross(n), y, n)).transposed().to_4x4()
     m.F.translation = n * Vector(p).dot(n)
+    b = ms.bent(p, n)
+    m.curve = flange._Lift(m.F, b and b[0])  # a skin in two halves can part along a line that follows the shape (bend.py)
+    m.high, m.rise = (b[0].most(), float(np.ptp(b[0].h))) if b else (0.0, 0.0)
     lo, hi = P["lo"], P["hi"]
     box = np.array([[(lo, hi)[i][0], (lo, hi)[j][1], (lo, hi)[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
     F, o = np.array(m.F.to_3x3()), np.array(m.F.translation)
@@ -150,7 +156,7 @@ def _map(P, tree, p, n):
     m.cell = c = max(1.0, float(np.ptp(q[:, :2], axis=0).max()) / 300.0)
     m.xs, m.ys = np.arange(q[:, 0].min() - 2 * c, q[:, 0].max() + 3 * c, c), np.arange((P["z0"] if m.upright else q[:, 1].min()) - 4 * c, q[:, 1].max() + 3 * c, c)
     m.X, m.Y = np.meshgrid(m.xs, m.ys, indexing="ij")
-    pts = np.stack([m.X.ravel(), m.Y.ravel(), np.zeros(m.X.size)], 1) @ F.T + o
+    pts = np.stack([m.X.ravel(), m.Y.ravel(), m.curve.at(m.X.ravel(), m.Y.ravel())], 1) @ F.T + o
     ok = ((pts > lo) & (pts < hi)).all(1)
     sides = []
     for s in (0.05, -0.05):
@@ -214,8 +220,10 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
     """Everything about the mother mold but its solids. outer: the outside of
     the rubber skin, with any flaps and rubber edges on it. clear: how much
     thicker than planned the skin may come out, which the shims stand off for.
-    two: {"point", "normal", "plates"} for a skin in two halves: its parting
-    plane, the way to the half made first, and the printed flange's plates."""
+    two: {"point", "normal", "plates", "pieces"} for a skin in halves or more
+    pieces: its first parting plane, the way to the side brushed first, the plates of
+    the printed flange along it, and how many pieces there are. The flanges of its
+    other seams are off again by the time this is laid up."""
     say = progress or (lambda t: None)
     L, spec = moldbox.limits(data), check(spec, data)
     t, why = thickness(spec["mother"], data)
@@ -332,12 +340,15 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
         # keys: plaster.py's own, in the flange beyond the shell's wall
         room = {"cell": M.cell, "near": np.maximum(0.0, M.skin - t), "room": reach - M.skin, "pts": M.pts, "p": o, "u": F[:, 0], "v": F[:, 1], "gu": M.xs, "gv": M.ys}
         fake = {"fillers": [], "L": {"plaster_dam_mm": shim}, "frame": Matrix.Identity(4), "cav": [*(P["lo"] - 50), *(P["hi"] + 50)]}
-        ks, both = pl._keys_on(fake, room, mask, tree, cells, b, a, n, d1, d2, order[a] == order[b], L["hand_key_mm"], P["keys"])
+        near_square = M.curve.bend.stretch(*M.curve._xy(M.X, M.Y)) <= STEEP if M.curve else np.ones_like(mask)
+        if M.curve and slide:  # a ridge runs straight, so only where the surface is flat
+            near_square = np.abs(M.curve.at(M.X, M.Y)) < 0.3
+        ks, both = pl._keys_on(fake, room, mask & near_square, tree, cells, b, a, n, d1, d2, order[a] == order[b], L["hand_key_mm"], P["keys"])
         if not both:
             loose.append((a, b))
         ks = [dict(q, male=b, female=a) if q["kind"] == "cone" else dict(q, male=b, female=a, long=_way_out(M, q, n)) for q in ks]
         P["keys"] += ks
-        marks = _marks_on(P, M, mask, ks, tree, n)
+        marks = _marks_on(P, M, mask & near_square if M.curve and not slide else mask, ks, tree, n)
         P["bolts"] += [{"at": q, "n": [float(x) for x in n], "male": b, "female": a} for q in marks]
         pair = f"Pieces {min(a, b) + 1} and {max(a, b) + 1}"
         if not ks or (len(ks) < 2 and ks[0]["kind"] == "cone"):
@@ -443,7 +454,16 @@ def _shell(outer, P, say):
                 if not any(abs(float(m @ n)) > 0.99999 and abs(float((a - p) @ n)) < 0.02 for a, m in c):
                     continue
                 rest = [(a - m * 5.0, m) for a, m in c if not (abs(float(m @ n)) > 0.99999 and abs(float((a - p) @ n)) < 0.02)]
-                slab = ms._region(pl._hs(rest + [(p - n * t, n), (p + n * t, -n)]), lo, hi, "ms_look_slab")
+                up = face["M"].curve
+                if up:
+                    q3 = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ up.bend.R.T
+                    slab = up.bend.layer(q3.min(0)[:2], q3.max(0)[:2], -t, t, "ms_look_slab")
+                    if rest:
+                        cut = ms._region(pl._hs(rest), lo, hi, "ms_look_rest")
+                        ms._fast_bool(slab, cut, "INTERSECT")
+                        ms._remove(cut)
+                else:
+                    slab = ms._region(pl._hs(rest + [(p - n * t, n), (p + n * t, -n)]), lo, hi, "ms_look_slab")
                 if len(slab.data.polygons):
                     ms._fast_bool(slab, wide, "INTERSECT")
                     if len(slab.data.polygons):
@@ -481,9 +501,12 @@ def _shims(outer, P, plates, edge, say):
         k = 2.0 * T + 4 * M.cell
         f = np.maximum(M.field(reach), -M.skin - k)
         f = np.where(face["drop"] | M.off, np.maximum(f, 0.5 * M.cell), f)
-        plate = flange._slab(f, M.xs, M.ys, -T, 0.0, "ms_look_plate")
+        far = M.high + T + 5  # along a bent surface it is cut from a thick block, so all that is made along it meets exactly
+        plate = flange._slab(f, M.xs, M.ys, *((-far, far) if M.curve else (-T, 0.0)), "ms_look_plate")
         if plate is None:
             continue
+        if M.curve:
+            M.curve.layer(plate, -T, 0.0)
         # what it stands round, the gap away from it
         for o in [outer] + (plates if face["plates"] else []):
             c = moldbox._copy(o, "ms_look_round", back @ o.matrix_world)
@@ -492,12 +515,17 @@ def _shims(outer, P, plates, edge, say):
                     if v.co.y < z0 + 0.02:
                         v.co.y -= 2 * gap + 1
                 c.data.update()
-            near = ms._band(c, (0, 0, 1), 0.0, T + gap + 3, "ms_look_near") or c
+            near = ms._band(c, (0, 0, 1), 0.0, T + gap + 3 + (1.3 * T + M.high if M.curve else 0.0), "ms_look_near") or c
             co, tris = ms._world_tris(near)
             vox = max(0.25, float(np.ptp(co, axis=0).max()) / 1400.0)
             grown = ms._offset_solid(near, gap, vox, "ms_look_grown", merge=0.02)
             skin._snap(grown, moldbox._tree(co, tris), gap, vox)
             ms._fast_bool(plate, grown, "DIFFERENCE")
+            if o is not outer:  # right through: the flange's plates with the gap can end just where the shim does, which would leave a film
+                for v in grown.data.vertices:
+                    v.co.z -= T / 2
+                grown.data.update()
+                ms._fast_bool(plate, grown, "DIFFERENCE")
             ms._remove(grown)
             if near is not c:
                 ms._remove(near)
@@ -511,8 +539,8 @@ def _shims(outer, P, plates, edge, say):
             x0, x1 = max(x0 + j, M.xs[0] - 9), min(x1 - j, M.xs[-1] + 9)
             y0, y1 = (y0 + j if y0 > M.y0 else M.ys[0] - 9), min(y1 - j, M.ys[-1] + 9)
             own = flange._grow(part.mask, 2) | (flange._grow(part.mask, int(math.ceil(k / M.cell)) + 1) & (M.d <= gap))
-            o = flange._slab(np.where(own, -1.0, 1.0), M.xs, M.ys, -T - 5, 5.0, "ms_look_shim")
-            cut = moldbox._cube((x0, y0, -T - 9), (x1, y1, 9), "ms_look_cut")
+            o = flange._slab(np.where(own, -1.0, 1.0), M.xs, M.ys, -T - 5 - M.high, 5.0 + M.high, "ms_look_shim")
+            cut = moldbox._cube((x0, y0, -T - 9 - M.high), (x1, y1, 9 + M.high), "ms_look_cut")
             ms._fast_bool(o, cut, "INTERSECT")
             ms._remove(cut)
             ms._fast_bool(o, plate, "INTERSECT")
@@ -588,7 +616,7 @@ def _sound(obj):
 def _on(r, face):
     """Whether a key or a bolt is on this face."""
     n = face["n"]
-    return abs(float(np.array(r["n"]) @ n)) > 0.99999 and abs(float((np.array(r["at"]) - np.array(face["M"].F.translation)) @ n)) < 0.02
+    return abs(float(np.array(r["n"]) @ n)) > 0.99999 and abs(float(ms.past_cut([r["at"]], np.array(face["M"].F.translation), n)[0])) < 0.02
 
 
 def build(outer, P, plates=(), progress=None):
@@ -665,6 +693,9 @@ def build(outer, P, plates=(), progress=None):
         _sound(q["obj"])
         q["obj"].name = q["obj"].data.name = q["name"]
     rep["open_parts"] = [q["label"] for q in shims + shells if ms.mend_closed(q["obj"])]
+    curved = [q["label"] for q in shims if any(f["M"].curve and {f["earlier"], f["later"]} == {q["earlier"], q["later"]} for f in P["faces"]) and flange.hangs(*ms._world_tris(q["obj"]), moldbox.lay_down(q))]
+    if curved:
+        rep["notes"].append(f"{_list(curved, 'Shim')} {'follow' if len(curved) > 1 else 'follows'} the shape in a curve, so print {'them' if len(curved) > 1 else 'it'} with supports.")
     say("Checking the pieces against each other")
     trees = {q["name"]: moldbox._tree(*ms._world_tris(q["obj"])) for q in shells}
     trees["skin"] = moldbox._tree(*ms._world_tris(outer))
@@ -806,7 +837,7 @@ def steps(P, rep):
             out.append(f"Take off {_list(q['shims'], 'shim')}." + (f" Drill {P['L']['hand_hole_mm']:g} mm through the flange at each of the {q['bolts']} dimples and plug the holes with clay." if q["bolts"] > 1 else
                        f" Drill {P['L']['hand_hole_mm']:g} mm through the flange at the dimple and plug the hole with clay." if q["bolts"] else ""))
         if i + 1 == P["second"]:
-            out.append(SECOND)
+            out.append(REST if P["two"].get("pieces", 2) > 2 else SECOND)
     n = rep["bolts"]
     out.append((f"Clear the holes and drill on through the flanges behind them. Trim the edges, and bolt the pieces together with {moldbox._count(n, 'bolt')}." if n else "Trim the edges and clamp the flanges together."))
     order = off_order(P, rep)

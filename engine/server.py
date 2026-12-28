@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.49.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.53.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -794,7 +794,7 @@ keepoff.provider = _keep_now
 
 def _follows(two):
     """Whether the parting line is to follow the shape. A layout from before there was a choice has the flat cut."""
-    return bool(two) and two.get("line") == "shape" and not seams.more(two)  # a second seam stands against a flat one
+    return bool(two) and two.get("line") == "shape"
 
 
 def _bend(latex, two, settings, gaps=None):
@@ -805,13 +805,14 @@ def _bend(latex, two, settings, gaps=None):
         return None
     flange.plane(two)
     lim, W = {k: v["value"] for k, v in _advisor_data()["limits"].items()}, float(settings["flange_w_mm"])
-    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS], _keep_key()]), STATE.setdefault("bends", [])
+    ends = seams.ends(two, _skin(latex).get("thickness_mm") or 0, _skin(latex).get("clearance_mm") or 0, _advisor_data())
+    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS], _keep_key(), [[[float(x) for x in p], w] for p, w in ends]]), STATE.setdefault("bends", [])
     B = next((b for k, b in kept if k == key), None)
     if B is None:
         gaps = _gaps_of(latex) if gaps is None else gaps
         progress("Finding a parting line that follows the shape")
         H = float(latex.dimensions.z) + W
-        B = bends.find(*ms.outside(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex))
+        B = bends.find(*ms.outside(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex), ends)
     else:
         kept[:] = [q for q in kept if q[0] != key]  # the last one asked for goes last (_line)
     kept.append((key, B))
@@ -1181,7 +1182,7 @@ def _hand_inputs(latex, hand, settings):
     lim = handlaid.LIMITS + ((TWO_LIMITS,) if two else ()) + ("box_gap",)
     return json.loads(json.dumps({
         "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex), "mother": hand.get("mother"),
-        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {})},
+        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **(dict({"line": "shape"}, **({"keep_off": _keep_key()} if STATE.get("keep_off") else {})) if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {})},
         "settings": {k: settings.get(k) for k in keys}, "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(lim)}}))
 
 
@@ -1207,19 +1208,16 @@ def _hand_round(latex, two, cards, settings, P=None):
         return o
     if two:
         P = P or _two_plan(latex, two, settings, look=False)
-        if P.get("more"):
-            raise RuntimeError("A hand-laid mother mold goes round a skin in two halves for now. Set Skin to Two halves under Skin in pieces on the Mold tab, or choose the printed mother mold.")
-        if P.get("bend") is not None:
-            raise RuntimeError("The shims of a hand-laid mother mold stand along flat cuts. Set Parting line to Flat cut under Skin in pieces on the Mold tab.")
         plates = []
-        for q in flange.build(latex, dict(P, notes=[]), progress):
+        for q in flange.build(latex, dict(P, notes=[]), progress):  # the first seam's: those of the others are off by then
             if q["kind"] == "flange":
                 q["obj"].name = "ms_look_plate"
                 plates.append(q["obj"])
             else:
                 ms._remove(q["obj"])
-        outer = instead(flange.join(outer, dict(P, c=0.0, L=dict(P["L"], flange_squeeze_mm=0.0)), "ms_look_edges"))  # laid right on the rubber: nothing to squeeze
-        out.update(plan=P, two={"point": list(P["point"]), "normal": list(P["normal"]), "plates": plates})
+        bare = lambda S: dict(S, c=0.0, L=dict(S["L"], flange_squeeze_mm=0.0))  # noqa: E731  laid right on the rubber: nothing to squeeze
+        outer = instead(seams.join(outer, dict(bare(P), more=[bare(S) for S in P.get("more") or []]), "ms_look_edges"))
+        out.update(plan=P, two={"point": list(P["point"]), "normal": list(P["normal"]), "plates": plates, "pieces": 2 + len(P.get("more") or [])})
     cards = _flap_cards(latex, cards)
     if cards:
         progress("Adding the seam cards' flaps to the skin")
@@ -1287,8 +1285,9 @@ def _hand_made(latex, hand, settings):
         raise RuntimeError("The model has holes in its surface, so the mother mold cannot be worked out. Press Repair mesh on the Scan tab.")
     R = _hand_round(latex, hand.get("two_piece"), hand.get("seam_cards"), settings)
     try:
-        P = _hand_plan(R, hand.get("mother"), hand.get("pieces"), settings)
-        shims, looks, rep = handlaid.build(R["outer"], P, R["two"]["plates"] if R["two"] else (), progress)
+        with ms.bending(R["plan"] and R["plan"].get("bend")):
+            P = _hand_plan(R, hand.get("mother"), hand.get("pieces"), settings)
+            shims, looks, rep = handlaid.build(R["outer"], P, R["two"]["plates"] if R["two"] else (), progress)
     finally:
         _hand_drop(R)
     info = dict(handlaid.info(P, rep), open_parts=rep["open_parts"], printed=_printed_size([ms._world_tris(q["obj"]) for q in shims]))
@@ -1557,19 +1556,10 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
     if not slices_only and settings.get("split_big_pieces", True):
         vol = _printer(settings)
         for o in list(ms._pieces()):
-            co, _ = ms._world_tris(o)
-            fx, fy = sp._footprint(co[::max(1, len(co) // 20000)], vol=vol)
-            if sp.fits((fx, fy, float(np.ptp(co[:, 2]))), vol)[0]:
+            got = sp.for_printer(o, vol, settings, progress, lambda: progress(f"Splitting {o.name.replace('SHELL_', 'piece ')} to fit your printer"))  # noqa: B023
+            if got is None:
                 continue
-            progress(f"Splitting {o.name.replace('SHELL_', 'piece ')} to fit your printer")
-            cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]), peg_out=float(settings["peg_len_mm"]))
-            if not cuts:
-                continue
-            ms.mend_closed(o)  # a flaw in the piece would carry into every part
-            rep = {}
-            parts = sp.split_closed(o, cuts, vol, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]),
-                                    report=rep, progress=progress)
-            parts.sort(key=lambda q: float(ms._world_tris(q)[0][:, 2].min()))
+            parts, rep = got
             # plain copies: values still tied to the piece would crash once it's removed
             props = {k: (o[k].to_list() if hasattr(o[k], "to_list") else o[k].to_dict() if hasattr(o[k], "to_dict") else o[k])
                      for k in o.keys()}
@@ -2117,7 +2107,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
     progress(f"Setting the {kind} out on the {model}'s plates")
     got = {n: (lab, co, tris) for n, lab, co, tris in parts}
     # a flange that follows the shape needs supports, and nothing else should get them: plates of its own
-    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+", lab) and flange.hangs(co, tris)}
+    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+|Shim \d+|SHIM_\d+", lab) and flange.hangs(co, tris)}
     plan = [pl for some in ([p for p in parts if p[0] not in hung], [p for p in parts if p[0] in hung]) if some for pl in ms.plan_plates([(n, co) for n, _, co, _ in some], W, D, H)]
     big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
     if big:
@@ -3264,7 +3254,7 @@ def _advice_skin(latex, s, lim):
     if not _skin_mm(latex):
         return None
     c = _skin(latex)
-    return [_skin_mm(latex), _spouts(latex), "edges 3", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
+    return [_skin_mm(latex), _spouts(latex), "edges 4", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
         [lim[k] for k in sorted(lim) if k.startswith(TWO_LIMITS)]
 
 
@@ -3636,7 +3626,7 @@ def _shell_inputs(latex, args, settings):
                  [[p.get("pull"), p.get("order")] for p in args.get("pieces") or []], args.get("frame")],
         "insert": args.get("insert") or None, "seam_cards": args.get("seam_cards") or [],
         **({"flap_room": {"relief_mm": _flap_relief()}} if _flap_cards(latex, args.get("seam_cards")) else {}),
-        "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
+        "two_piece": two and {"point": two["point"], "normal": two["normal"], **(dict({"line": "shape"}, **({"keep_off": _keep_key()} if STATE.get("keep_off") else {})) if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
         "settings": {k: settings.get(k) for k in keys}}))
 
 
@@ -4335,7 +4325,7 @@ PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_") + handlaid.
 def _pieces_key(shape, args, spouts, limits):
     s = args["settings"]
     keep = {k: v for k, v in args.items() if k not in ("settings", "scan")}
-    keys = [k for k in SHELL_KEYS if not k.startswith(("test_slice", "split_", "peg_"))] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS + SEAM_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
+    keys = [k for k in SHELL_KEYS if not k.startswith("test_slice")] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS + SEAM_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
     return json.dumps([shape, spouts, keep, {k: s.get(k) for k in keys}, limits], sort_keys=True)
 
 
@@ -4495,18 +4485,33 @@ def _pieces_look(latex, a):
                 continue
             raise
         out = []
-        for q in got["pieces"]:
-            raw, lo, hi = moldpieces.pack(q["obj"])
-            f = f"{rev}-{q['name']}.bin"
-            with open(os.path.join(PREVIEW_DIR, f), "wb") as fh:
-                fh.write(raw)
-            out.append(dict({k: v for k, v in q.items() if k != "obj"}, url=f"/api/preview/{os.path.basename(PREVIEW_DIR)}/{f}",
-                            lo=[round(float(x), 2) for x in lo], hi=[round(float(x), 2) for x in hi]))
+
+        def put(pieces):
+            for q in pieces:
+                raw, lo, hi = moldpieces.pack(q["obj"])
+                f = f"{rev}-{q['name']}.bin"  # noqa: B023
+                with open(os.path.join(PREVIEW_DIR, f), "wb") as fh:
+                    fh.write(raw)
+                out.append(dict({k: v for k, v in q.items() if k != "obj"}, url=f"/api/preview/{os.path.basename(PREVIEW_DIR)}/{f}",  # noqa: B023
+                                lo=[round(float(x), 2) for x in lo], hi=[round(float(x), 2) for x in hi]))
+
+        def look(rev, **more):
+            _write_json(os.path.join(PREVIEW_DIR, "look.json"), dict({"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]}, **more))  # noqa: B023
+            print("@@look", flush=True)
+        put(got["pieces"])
+        look(rev)
+        if last:  # what is too big for the printer, in the parts it is printed in: added once the rest can be seen
+            try:
+                parts, split = moldpieces.printed(got["pieces"], J, progress)
+            except Exception:
+                traceback.print_exc()
+                parts, split = [], []
+            if parts:
+                put(parts)
+                look(rev + 1, split=split)
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
-        print("@@look", flush=True)
     return {"ok": True}
 
 
