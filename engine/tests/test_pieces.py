@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import advisor  # noqa: E402
+import flange  # noqa: E402
 import flap  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import moldbox  # noqa: E402
@@ -33,6 +34,7 @@ import preview_jobs as pj  # noqa: E402
 import seam  # noqa: E402
 import server  # noqa: E402
 import shapes  # noqa: E402
+import skin  # noqa: E402
 
 EVERY = {**shapes.ALL, **shapes.POSED}
 METHODS = tuple(advisor.load_data()["materials"])
@@ -131,6 +133,53 @@ class Striding(Shown):
 class HipArm(Shown):
     def test_every_method(self):
         self.every("hip_arm", [(m, "printed") for m in METHODS])
+
+
+class Base(unittest.TestCase):
+    """A scanned base has dents with steep sides: all of it goes, or a film of rubber stays across the opening."""
+
+    def dented(self):
+        o = shapes.figure()
+        z0 = float(ms._world_tris(o)[0][:, 2].min())
+        n = 0
+        for v in o.data.vertices:
+            if v.co.z < z0 + 0.02 and v.index % 5 == 0:
+                v.co.z += 0.4 if v.index % 2 else 0.25
+                n += 1
+        self.assertGreater(n, 5)
+        o.data.update()
+        return o, z0
+
+    def test_a_dented_base_is_all_lowered(self):
+        o, z0 = self.dented()
+        c = pieces._sunk(o, z0)
+        co, t = ms._world_tris(c)
+        a, b, d = co[t[:, 0]], co[t[:, 1]], co[t[:, 2]]
+        k = np.cross(b - a, d - a)
+        down = (k[:, 2] < -0.2 * np.linalg.norm(k, axis=1)) & (co[t][:, :, 2].max(1) < z0 + 0.5)
+        self.assertTrue(down.any())
+        self.assertLess(co[t[down]][:, :, 2].max(), z0)
+
+    def test_nothing_across_the_opening_of_either_skin(self):
+        """Looked at from below, whole and in two halves: the first thing met inside the base is well up in it."""
+        o, z0 = self.dented()
+        base = BVHTree.FromPolygons(*[x.tolist() for x in ms._world_tris(o)])
+        P = flange.plan(o, {"point": (0, 0, 0), "normal": (0, 1, 0)}, 3.2, 0.5, advisor.load_data(), {"flange_w_mm": 30.0, "flange_t_mm": 3.0, "flange_gap_mm": 0.2, "draft_deg": 2.0})
+        one, _ = skin.make(o, 3.2)
+        pieces._less(one, pieces._sunk(o, z0))
+        for what, skins in (("whole", [one]), ("two halves", [q["obj"] for q in flange.halves(o, P)[0]])):
+            trees = [BVHTree.FromPolygons(*[x.tolist() for x in ms._world_tris(q)]) for q in skins]
+            seen = low = 0
+            lo, hi = np.array(o.bound_box).min(0), np.array(o.bound_box).max(0)
+            for x in np.arange(lo[0], hi[0], 1.5) + 0.013:
+                for y in np.arange(lo[1], hi[1], 1.5) + 0.017:
+                    at = [Vector((x + a, y + b, z0 - 5)) for a, b in ((0, 0), (4, 0), (-4, 0), (0, 4), (0, -4))]
+                    if abs(y) < 1 or any((base.ray_cast(p, Vector((0, 0, 1)))[0] or Vector((0, 0, 99))).z > z0 + 1 for p in at):
+                        continue  # not well inside the base
+                    seen += 1
+                    low += any((q.ray_cast(at[0], Vector((0, 0, 1)))[0] or Vector((0, 0, z0 + 99))).z < z0 + 1 for q in trees)
+            self.assertGreater(seen, 100)
+            self.assertEqual(low, 0, what)
 
 
 class Relief(Shown):
