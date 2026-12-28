@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 46, 0),
+    "version": (0, 47, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -2189,7 +2189,7 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
     with a notch for the cord at the tip of the strips every so often up each
     seam. Returns the solid and the places for alignment bumps."""
     if any(bent(pt, n) for pt, n, _ in planes or []):
-        raise RuntimeError("The strips of a contour shell run along flat cuts. Set Shell style to Box on the Settings tab, or set Parting line to Flat cut under Two-piece skin on the Mold tab.")
+        raise RuntimeError("The strips of a contour shell run along flat cuts. Set Shell style to Box on the Settings tab, or set Parting line to Flat cut under Skin in pieces on the Mold tab.")
     t = p["contour_mm"] * mm
     W = p["strip_w_mm"] * mm
     st = p["strip_t_mm"] * mm

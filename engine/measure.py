@@ -14,6 +14,7 @@ import mold_shell as ms
 import pour
 import room
 import seam
+import seams
 import web as gapweb
 
 # The way the numbers are worked out. Add one whenever a change here gives the same model other numbers: scans are then
@@ -22,7 +23,7 @@ import web as gapweb
 # a relief's thin parts leave out its backing.
 # 3 (0.41.1): surface buried where one body of a model is pushed into another no longer counts, and the open base is
 # never counted as hidden.
-# 4 (0.46.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
+# 4 (0.47.0): stretch, detail, thin parts, air and the plaster search go by the outside of a model made of several bodies;
 # a piece that hooks is first tried with its arrow turned; the filling is what the build does, as often as it does it.
 VERSION = 4
 THIN_RAYS = 4000
@@ -75,18 +76,17 @@ def _cuts(latex_obj, pieces, draft_deg, catching, box=None):
     return curve, cuts, parts
 
 
-def _two_cuts(latex_obj, first, pieces, draft_deg, had, catching):
-    """The mother mold's cuts round a skin in two halves: the cut the halves
-    part along, then more where a piece catches. had: the cuts
+def _two_cuts(latex_obj, firsts, pieces, draft_deg, had, catching):
+    """The mother mold's cuts round a skin in halves or more pieces: the cuts
+    the skin parts along, then more where a piece catches. had: the cuts
     already found on this surface (_cuts), which often start from the same one."""
     most = had and had[max(had)]
-    if most and all(abs(a - b) < 1e-6 for k in ("point", "normal") for a, b in zip(most[0][k], first[k])):
+    if most and len(firsts) == 1 and all(abs(a - b) < 1e-6 for k in ("point", "normal") for a, b in zip(most[0][k], firsts[0][k])):
         return most
-    p, n = list(first["point"]), list(first["normal"])
-    cuts = [dict(first, id=1, parent=None, point=p, normal=n)]
-    if pieces > 2:
-        halves = [{"id": "1p", "hs": [(p, n)]}, {"id": "1n", "hs": [(p, [-x for x in n])]}]
-        cuts += ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2, gain=CUT_GAIN, catching=catching)["cuts"]
+    cuts = [dict(c, point=list(c["point"]), normal=list(c["normal"])) for c in firsts]
+    if pieces > len(cuts) + 1:
+        halves = [{"id": k, "hs": _sides(k, cuts)} for k in _names(cuts)]
+        cuts += ms.suggest_more_cuts(latex_obj, halves, len(cuts) + 1, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2, gain=CUT_GAIN, catching=catching)["cuts"]
     return cuts
 
 
@@ -180,7 +180,7 @@ def _names(cuts):
 
 # ---- the mother mold, on what it lies against
 
-def mother(surface, settings, limits, upright, stretch, catching=None, found=None, others=None, progress=None, edged=None, fill=None):
+def mother(surface, settings, limits, upright, stretch, catching=None, found=None, others=None, progress=None, edged=None, fill=None, original=None, gaps=()):
     """The rigid shell round a brushed skin, judged on the surface it touches:
     the outside of the skin planned on an original, or the scan of a finished
     skin itself. (numbers, places). cuts: what catches, as the Cuts tab counts
@@ -196,7 +196,10 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
     follows the shape (None: flat). It raises RuntimeError where no flange can be made.
     fill: what the build does about a piece that hooks, for these pieces of this
     surface: (surface, pieces, the skin without its edges) to what room.clear
-    did (server._room_done, which keeps it for the build)."""
+    did (server._room_done, which keeps it for the build).
+    original, gaps: the model and its closed gaps, to say whether two halves
+    part in all of them, and which second seam does where they do not ("seams",
+    and "multi": the shell of a skin in that many pieces, as "two" is)."""
     say, s = progress or (lambda t: None), settings or {}
     fill = fill or (lambda o, q, skin: _filled(o, q, skin, say))
     draft, most = float(s.get("draft_deg", 2.0)), int(s.get("auto_max_pieces", 6))
@@ -229,7 +232,7 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
         places["cuts"][str(k)], places["overhang"][str(k)] = lines(v), parts[k]
         if more:
             places["freed"][str(k)], places["freed_parts"][str(k)] = lines(v + more), _freed_parts(C, v, more, parts[k], s)
-    if stretch <= min(lim("slit_latex", 6), lim("slit_urethane", 3), lim("slit_silicone", 4)):
+    if stretch <= min(lim("slit_latex", 6), lim("slit_urethane", 3), lim("slit_silicone", 4)) and len(gaps) < lim("gaps_many", 3):
         return out, places  # no rubber needs two halves
     rim, bend = None, None
     if edged is not None:
@@ -239,21 +242,52 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
         except RuntimeError as e:  # no flange can stand along that cut, so there are no edges to count
             out["no_flange"] = str(e)
     with ms.bending(bend):
-        _halved(surface, rim, C, s, draft, most, upright, cuts, parts, held, left, used, best, kept, lines, fill, out, places)
+        _halved(surface, rim, C, s, draft, most, [dict(upright, id=1, parent=None)], cuts, parts, held, left, used, best, kept, lines, fill, out, places)
         if bend is not None:
             out["two"]["line"], places["upright_bent"] = bend.report, lines([dict(upright, id=1, parent=None)])
+    if original is not None and len(gaps):
+        _several(surface, original, gaps, edged, rim, bend, C, s, draft, most, upright, kept, lines, out, places, say, fill)
     return out, places
 
 
-def _halved(surface, rim, C, s, draft, most, upright, cuts, parts, held, left, used, best, kept, lines, fill, out, places):
-    """mother() for a shell that parts where a skin in two halves does. rim: surface with the
-    rubber edges on. held, left, best: what mother found for each split."""
+def _several(surface, original, gaps, edged, rim, bend, C, s, draft, most, upright, kept, lines, out, places, say, fill):
+    """Whether two halves of a skin part in every closed gap, and the seams that do where they leave one locked."""
+    say("Looking for a second seam where two halves leave a gap locked")
+    two = {"point": upright["point"], "normal": upright["normal"]}
+    got = seams.suggest(original, two, gaps, draft, bend)
+    held = got["held_two"] if got else sum(1 for w in gaps if not seams.freed(BVHTree.FromPolygons(*[x.tolist() for x in ms._world_tris(original)]), two["point"], two["normal"], w, bend))
+    out["seams"] = {"gaps": len(gaps), "held_two": held, "held": held, "more": []}
+    if not got or got["held"] >= held:
+        return
+    more, left = [got], got["held"]
+    if left:  # and one on the other side
+        other = seams.suggest(original, two, gaps, draft, None, (-got["side"],))
+        if other and other["held"] < other["held_flat"]:
+            more.append(other)
+            left -= other["held_flat"] - other["held"]
+    more = [{k: q[k] for k in ("point", "normal", "side")} for q in more]
+    firsts = [dict(upright, id=1, parent=None)] + [{"id": k, "parent": "1p" if q["side"] > 0 else "1n", "point": q["point"], "normal": q["normal"]} for k, q in enumerate(more, 2)]
+    try:
+        rim = edged(dict(upright, more=more))[0] if edged is not None and rim is not None else None
+    except RuntimeError as e:  # its flanges can't be made, so it is no use to recommend it
+        out["seams"]["no_flange"] = str(e)
+        return
+    out["seams"].update(held=left, more=more)
+    places["seam_lines"] = _cut_lines(*ms._world_tris(original), firsts)
+    _halved(surface, rim, C, s, draft, max(most, len(firsts) + 1), firsts, None, None, None, None, None, None, kept, lines, fill, out, places, "multi")
+
+
+def _halved(surface, rim, C, s, draft, most, firsts, cuts, parts, held, left, used, best, kept, lines, fill, out, places, name="two"):
+    """mother() for a shell that parts where a skin in two halves (or more
+    pieces, name: "multi") does. firsts: the skin's own seams as cuts. rim:
+    surface with the rubber edges on. cuts, parts, held, left,
+    used, best: what mother found for surface already."""
     bare, co_tris = None, ms._world_tris(surface)
     if rim is not None:
         bare, surface, kept = surface, rim, {}
         base, C = C, ms.Catching(*ms._world_tris(surface), draft, co_tris)
-    two = _two_cuts(surface, upright, most, draft, cuts if rim is None else None, C)  # none of those found without the edges will do
-    if rim is None and two is cuts.get(used):
+    two = _two_cuts(surface, firsts, most, draft, cuts if rim is None else None, C)  # none of those found without the edges will do
+    if rim is None and cuts and two is cuts.get(used):
         k = str(used)
         if best is None:
             out["hooks"][k], more, places["hooks"][k] = _hooks(surface, C, two, parts[used], held[used], s, kept, fill)
@@ -266,15 +300,15 @@ def _halved(surface, rim, C, s, draft, most, upright, cuts, parts, held, left, u
     h, q, part = _held(surface, C, q, part, s, kept, bare)
     if rim is not None and any(h):
         # rather pieces that all come off: the parting cut alone, or the cuts for the skin without its edges
-        for v in ([dict(upright, id=1, parent=None)], _two_cuts(bare, upright, most, draft, cuts, base)):
+        for v in (firsts, _two_cuts(bare, firsts, most, draft, cuts, base)):
             l2, q2 = _left(C, [_sides(pid, v) for pid in _names(v)], s)
             h2, q2, l2 = _held(surface, C, q2, l2, s, kept, bare)
             if not any(h2):
                 two, part, q, h = v, l2, q2, h2
                 break
     hooks, more, marks = _hooks(surface, C, two, q, h, s, kept, fill, bare)
-    out["two"] = {"cuts": [len(q), part], "hooks": hooks, "edges": rim is not None}
-    places.update(two=lines(two), two_overhang=q, two_freed=lines(two + more) if more else None, two_freed_parts=_freed_parts(C, two, more, q, s), two_hooks=marks)
+    out[name] = {"cuts": [len(q), part], "hooks": hooks, "edges": rim is not None}
+    places.update({name: lines(two), f"{name}_overhang": q, f"{name}_freed": lines(two + more) if more else None, f"{name}_freed_parts": _freed_parts(C, two, more, q, s), f"{name}_hooks": marks})
 
 
 def _hooks(surface, C, cuts, parts, held, box, kept, fill=None, bare=None):
@@ -567,6 +601,8 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
                        "length": round(length, 1), "overhang_pct": round(100 * under / total, 2), "down": bool(n[2] < -0.5)}
     # a relief is judged by its figure, not by the slab it lies on
     relief = back is not None and out["back"]["flat"] >= lim("relief_flat", 0.6) and out["back"]["depth_ratio"] <= lim("relief_height", 0.35)
+    say("Looking for closed gaps")
+    gaps = gapweb.find(latex_obj, progress) if gaps is None else gaps
     say("Trying cuts for the least overhang")
     out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft, catching, s)
     upright = _upright(latex_obj, catching)
@@ -585,13 +621,13 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
     apart = [] if lifts else sm["openings"]
     out["limbs"] = [{"ratio": o["ratio"], "slit": _passes(o, main.get("line"), 0.03 * float(dims.max())), "upright": _opened(o, [upright]), "cuts": {str(k): _opened(o, v) for k, v in cuts.items()}} for o in apart]
     if outer is None:
-        out["mother"], places["mother"] = mother(latex_obj, s, limits, upright, out["stretch"], catching, (out["cuts"], cuts, parts), progress=say, fill=fill)
+        out["mother"], places["mother"] = mother(latex_obj, s, limits, upright, out["stretch"], catching, (out["cuts"], cuts, parts), progress=say, fill=fill, original=latex_obj, gaps=gaps)
         out["hooks"], places["hooks"] = out["mother"]["hooks"], places["mother"]["hooks"]
     else:  # a plaster piece lies on the original itself
         kept, out["hooks"], places["hooks"] = {}, {}, {}
         for k, v in cuts.items():
             out["hooks"][str(k)], _, places["hooks"][str(k)] = _hooks(latex_obj, catching, v, parts[k], ms.held_pieces(latex_obj, parts[k], kept), s, kept)
-        out["mother"], places["mother"] = mother(outer, s, limits, upright, out["stretch"], others=cuts, progress=say, edged=edged, fill=fill)
+        out["mother"], places["mother"] = mother(outer, s, limits, upright, out["stretch"], others=cuts, progress=say, fill=fill, edged=edged, original=latex_obj, gaps=gaps)
     out["mother"]["on_skin"] = outer is not None
     if out["closed"]:
         out["plaster"], places["plaster"] = freecuts.measured(skin_co, skin_tris, limits, back[2] if relief else None, out["lift_pct"], say)
@@ -600,8 +636,6 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
     places["limbs"] = [{k: v for k, v in o.items() if k not in ("tight", "wide")} for o in apart]
     if out["card"]:
         out["wide_at"], out["narrow_at"] = round(sm["top"] - z0, 1), round(sm["narrow_at"] - z0, 1)
-    say("Looking for closed gaps")
-    gaps = gapweb.find(latex_obj, progress) if gaps is None else gaps
     out["gaps_cm2"] = [w["area"] for w in gaps]
     places["gaps"] = [dict(w, loops=q) for w, q in zip(gaps, gapweb.outline(latex_obj, gaps))]
     say("Looking for thin parts")

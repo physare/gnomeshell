@@ -66,7 +66,7 @@
       <label for="tPieces"><input id="tPieces" type="checkbox" checked> Piece colors</label>
       <label for="tPour"><input id="tPour" type="checkbox" checked> Pour collar</label>
       <label for="tSlices"><input id="tSlices" type="checkbox" checked> Test slices<kbd>T</kbd></label>
-      <label for="tTwo" id="tTwoRow" hidden><input id="tTwo" type="checkbox" checked> Two-piece skin</label>
+      <label for="tTwo" id="tTwoRow" hidden><input id="tTwo" type="checkbox" checked> Skin in pieces</label>
       <label for="tHand" id="tHandRow" hidden><input id="tHand" type="checkbox" checked> Hand-laid mother mold</label>
       <label for="tBox" id="tBoxRow" hidden><input id="tBox" type="checkbox" checked> Mold box</label>
       <label for="tSeam"><input id="tSeam" type="checkbox" checked> Seam cards</label>
@@ -467,10 +467,10 @@
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
             <details class="group" id="twoPanel">
-              <summary><span>Two-piece skin</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A brushed skin in two halves. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Keys on the flange make the halves line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
+              <summary><span>Skin in pieces</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A brushed skin in two or more pieces. A printed flange stands against the original along an upright cut, and the first half is brushed over the original and out over the flange. The flange comes off, and the second half is brushed against the first one's edge. Where two halves leave a closed gap locked, a second seam parts one side again, square on the first, with a flange of its own; a third can part the other side. Keys on the flanges make the pieces line up. The mother mold is built with room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Key size and spacing are with Limits below.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
               <div class="group-body">
                 <div class="row-label">Skin</div>
-                <div class="pills" role="group" aria-label="Skin" id="twoOn"><button type="button" data-v="0">One piece</button><button type="button" data-v="1">Two halves</button></div>
+                <div class="pills" role="group" aria-label="Skin" id="twoOn"><button type="button" data-v="1">One piece</button><button type="button" data-v="2">Two halves</button><button type="button" data-v="3">Three pieces</button><button type="button" data-v="4">Four pieces</button></div>
                 <div id="twoBody" class="box-out" hidden>
                   <div id="twoModel" class="box-out" hidden>
                     <ul class="adv-list"><li class="stop"><span>The flange is made against the original, and this model is set as a finished skin.</span></li></ul>
@@ -479,6 +479,12 @@
                   <div class="row-label">Parting cut</div>
                   <div class="pills" role="group" aria-label="Parting cut" id="twoCut"></div>
                   <button type="button" class="btn" id="twoSuggest">Suggest a parting cut</button>
+                  <div id="twoMore" class="box-out" hidden>
+                    <div class="row-label" id="twoMoreLabel">Second seam</div>
+                    <div class="pills" role="group" aria-label="More seams" id="twoMoreCut"></div>
+                    <button type="button" class="btn" id="twoMoreSuggest">Suggest a second seam</button>
+                    <p class="adv-note" id="twoMoreWhy" role="status" hidden></p>
+                  </div>
                   <div class="row-label help-row">Parting line <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Follows the shape: the parting line leaves the flat cut where that takes it round fine detail or the flat side of a thin part, through a closed gap, or leaves less that catches. The flange, both halves and the mother mold follow it, and all of them still come off along one straight pull. Where nothing better is found, the flat cut stays. Flat cut: straight along the parting cut.">?</span></div>
                   <div class="pills" role="group" aria-label="Parting line" id="twoLine"><button type="button" data-v="shape">Follows the shape</button><button type="button" data-v="flat">Flat cut</button></div>
                   <p class="adv-note" id="twoLineWhy" role="status" hidden></p>
