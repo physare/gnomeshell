@@ -914,17 +914,38 @@ def join(outer, P, name="SKIN_FLANGED"):
     return o
 
 
+def _apart(bm):
+    """Where two many-sided faces were split along one and the same line, four
+    triangles share it: two of them are split the other way instead."""
+    for e in [e for e in bm.edges if len(e.link_faces) == 4]:
+        a, c = e.verts
+        f, *rest = e.link_faces
+        g = max(rest, key=lambda q: q.normal.dot(f.normal))
+        third = lambda q: next(v for v in q.verts if v not in (a, c))  # noqa: E731, B023
+        if not any(q.vert is a and q.link_loop_next.vert is c for q in f.loops):
+            f, g = g, f
+        p, q = third(f), third(g)
+        if p is q or bm.edges.get((p, q)) is not None:
+            continue
+        bmesh.ops.delete(bm, geom=[f, g], context="FACES_ONLY")
+        for tri in ((q, c, p), (q, p, a)):
+            bm.faces.new(tri)
+
+
 def _in_order(o, name):
     """The same solid with its triangles in a set order. The booleans give them
     in another one every time, and what catches is judged at spots picked in
     that order: the Cuts tab, the advisor and the build have to pick the same."""
-    co, tris = ms._world_tris(o)
-    tris = np.asarray(tris)
-    first = np.argmin(tris, axis=1)
-    tris = np.stack([tris[np.arange(len(tris)), (first + k) % 3] for k in range(3)], 1)
-    tris = tris[np.lexsort((tris[:, 2], tris[:, 1], tris[:, 0]))]
     me = bpy.data.meshes.new(name)
-    me.from_pydata(np.asarray(co, float).tolist(), [], tris.tolist())
+    faces = [list(p.vertices) for p in o.data.polygons]
+    faces = sorted(f[k:] + f[:k] for f in faces for k in [f.index(min(f))])
+    me.from_pydata([v.co[:] for v in o.data.vertices], [], faces)
+    bm = bmesh.new()  # not the triangles Blender shows many-sided faces with: two of those can share a line inside
+    bm.from_mesh(me)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    _apart(bm)
+    bm.to_mesh(me)
+    bm.free()
     me.update()
     ms._remove(o)
     return ms._new_obj(name, me)
