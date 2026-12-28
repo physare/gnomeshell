@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.45.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.46.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -429,7 +429,7 @@ function overNote(T) {
   const where = worst >= 0 && badBy[worst] > 0.25 * T.bad && T.pieces.length > 1 ? ` Most of it is on piece ${worst + 1}.` : "";
   const held = (heldNow || []).map((h, i) => h && { n: i + 1, d: h.depth_mm, at: h.behind || "model" }).filter(Boolean), one = held.length === 1;
   const at = held.every((h) => h.at === "edge") ? "the rubber edge" : held.every((h) => h.at === "model") ? "the model" : "the model and the rubber edge"; // as mold_shell.behind says it
-  const edge = pct === null || !S.two?.on ? "" : edgesOn() ? " The rubber edges of the two-piece skin are counted." : EDGES.wait ? " The rubber edges of the two-piece skin are still being worked out, so they are not counted yet." :
+  const edge = pct === null || !S.two?.on ? "" : edgesOn() ? " The rubber edges of the skin are counted." : EDGES.wait ? " The rubber edges of the skin are still being worked out, so they are not counted yet." :
     EDGES.why ? ` The rubber edges are not counted, because no flange can be made along the parting cut. ${EDGES.why}` : "";
   $("#overNote").textContent = (pct === null ? "Add a cut to see what would catch." :
     held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ").replace(/, (\d+)$/, " and $1")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind ${at}. ` +
@@ -979,6 +979,7 @@ function applySlice(r, beforePct) {
 $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
   if (!S.T || !latexTri) throw new Error("Load a scan first.");
   const beforePct = S.cuts.length ? 100 * S.T.bad / outTri.whole : null;
+  if (twoMore().length && skinIs()) throw new Error("Slice automatically works from one parting cut. Set Skin to Two halves on the Mold tab first, or use Suggest cuts, which keeps every seam.");
   const parting = S.two?.on && skinIs() ? twoPick()?.c : null; // a two-piece skin parts there, so every layout has to
   let first = parting || S.cuts[0] ? { ...(parting || S.cuts[0]), parent: null } : null;
   if (!first) {
@@ -1037,7 +1038,7 @@ let optRun = null;
 async function optimize(id, fields) {
   if (optRun) return;
   const c = cutById(id); if (!c) return;
-  if (edgesOn() && twoPick()?.c.id === id) { EDGES.key = ""; edgesOut(null); } // the rubber edges stand along this very cut: they are worked out again once it has its place
+  if (edgesOn() && [twoPick()?.c.id, ...(S.two.more || [])].includes(id)) { EDGES.key = ""; edgesOut(null); } // the rubber edges stand along this very cut: they are worked out again once it has its place
   const i = cutIndex(id);
   mark(null);
   const total = outTri.whole;
@@ -3485,7 +3486,7 @@ const ADV_FACTS = {
   thickness_mm: ["Typical thickness", "mm"], coats: ["Coats", ""], cure: ["Cure", ""], softens_c: ["Softens at", "°C"], layer_mm: ["One layer", "mm"], glass_pct: ["Glass by weight", "%"], resin_g_cc: ["Resin density", "g/cm³"],
 };
 const ADV_SHORT = { latex: "latex", urethane_brush: "urethane", silicone_brush: "silicone", urethane_pour: "urethane", silicone_pour: "silicone", plaster_piece: "plaster" };
-const ADV_LINKS = { box: "Mold box", two: "Two-piece skin", skin: "Planned skin", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
+const ADV_LINKS = { box: "Mold box", two: "Skin in pieces", skin: "Planned skin", cuts: "Cuts", seam: "Seam card", webs: "Gap webs", vents: "Air vents" };
 const advChip = (v) => `<span class="chip${ADV_VERDICT[v][1]}">${ADV_VERDICT[v][0]}</span>`;
 function advSource(id, text) {
   const s = ADV.r.sources[id];
@@ -3594,7 +3595,7 @@ function advMeasured(r) {
     ["Surface", `${(m.area_mm2 / 100).toFixed(0)} cm²`], [r.insert_mm3 ? "Cast weight, around the insert" : "Cast weight", r.cast_kg == null ? "unknown" : advKg(r.cast_kg)],
     ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
   if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
-  const M = m.mother, own = r.methods[0].seam.id === "two_piece" && r.methods[0].mothers.length ? M.two : null, cut = own ? own.cuts : M.cuts.at(-1), hooks = own ? own.hooks : M.hooks[cut[0]];
+  const M = m.mother, own = r.methods[0].mothers.length ? M[{ two_piece: "two", multi_piece: "multi" }[r.methods[0].seam.id]] || null : null, cut = own ? own.cuts : M.cuts.at(-1), hooks = own ? own.hooks : M.hooks[cut[0]];
   if (M.on_skin) rows.push([`Overhang on the planned skin${own?.edges ? " with its rubber edges" : ""}, ${cut[0]} pieces`, pc(cut[1])]);
   rows.push(["Mother mold pieces that hook", hooks.length ? `${hooks.length} of ${cut[0]}, up to ${Math.max(...hooks.map((h) => h.depth_mm))} mm` : "none"]);
   rows.push(["Stretch to come off whole", `${m.stretch.toFixed(1)}×`], ["Closed gaps", m.gaps_cm2.length ? `${m.gaps_cm2.length} (${m.gaps_cm2.map((g) => `${g} cm²`).join(", ")})` : "none"],
@@ -3644,7 +3645,8 @@ function carryTo(key) { // the tool a finding goes on to, or null
   const id = key.split("|")[0], s = showOf(key); if (!s) return null;
   if (s.what === "gaps") return "Gap webs";
   if (s.what === "cuts" || s.what === "hooks") return "Cuts";
-  if (s.what === "upright") return isPour(id) ? "Mold box" : "Two-piece skin";
+  if (s.what === "seams") return "Skin in pieces";
+  if (s.what === "upright") return isPour(id) ? "Mold box" : "Skin in pieces";
   if (s.what === "slit") return isPour(id) ? "Mold box" : s.main || s.limbs.some((k) => ADV.r.places.limbs[k]?.card) ? "Seam card" : null;
   return null;
 }
@@ -3653,12 +3655,12 @@ function advPlace(key) { // under the picked reason: each place, and the way on 
   const list = MARKS.items, to = carryTo(key), s = showOf(key);
   const rows = list.length > 1 ? list.map((x, i) => `<button type="button" class="gap-row" data-markitem="${i}" aria-pressed="${ADV.sel.i === i}"><i class="sw" style="background:${x.tone}" aria-hidden="true"></i><span>${x.label}</span><span class="mono faint">${x.note == null ? "" : `${Math.round(x.note)} mm up`}</span></button>`).join("") : "";
   const name = s.what === "gaps" && list.length > 1 ? `Open gap ${(ADV.sel.i ?? 0) + 1} in Gap webs` : `Open in ${to}`;
-  return `<div class="adv-place">${rows}${to ? `<button type="button" class="btn sm" data-carry>${name}</button>` : ""}${to === "Two-piece skin" && s.limbs.some((k) => ADV.r.places.limbs[k]?.card) ? `<button type="button" class="btn sm" data-carry="apart">${s.limbs.length > 1 ? "Open the separate openings" : "Open the separate opening"} in Seam card</button>` : ""}</div>`;
+  return `<div class="adv-place">${rows}${to ? `<button type="button" class="btn sm" data-carry>${name}</button>` : ""}${to === "Skin in pieces" && s.limbs?.some((k) => ADV.r.places.limbs[k]?.card) ? `<button type="button" class="btn sm" data-carry="apart">${s.limbs.length > 1 ? "Open the separate openings" : "Open the separate opening"} in Seam card</button>` : ""}</div>`;
 }
 function advMarks() { // drawn again whenever the advice or the pick changes
   const r = ADV.r, P = r?.places, sel = ADV.sel, first = r?.methods[0];
   $("#tMarksRow").hidden = !P;
-  const show = sel && P ? showOf(sel.key) : null, rim = show?.two && r.measures.mother?.two?.edges && ["overhang", "hooks"].includes(show.what) ? { point: P.upright[0].point, normal: P.upright[0].normal, line: "shape" } : null;
+  const show = sel && P ? showOf(sel.key) : null, rim = show?.two && r.measures.mother?.[show.kind || "two"]?.edges && ["overhang", "hooks"].includes(show.what) ? { point: P.upright[0].point, normal: P.upright[0].normal, line: "shape", ...(show.more ? { more: show.more } : {}) } : null;
   const edged = rim && EDGES.off.find((x) => x.key === edgeKey(rim) && x.mesh);
   if (rim && !edged) edgesOf(rim).then((x) => { if (x?.mesh && ADV.sel === sel && ADV.r === r) advMarks(); }); // the mother mold was judged with the rubber edges on: drawn again on them once they are here
   const key = P ? `${edged ? "edges|" : ""}${sel ? JSON.stringify(show) : "all|" + JSON.stringify(first.seam_show)}` : "";
@@ -3715,7 +3717,7 @@ function advGap(i) { // a gap's number pressed in the view: the reason that coun
 const limbCard = (o) => ({ ...o.card });
 function advScanPanel(name) { showTab("scan"); const d = $(`details[data-pnl="${name}"]`); d.open = true; setTimeout(() => d.scrollIntoView({ block: "start" }), 60); }
 async function advCarry(apart) { // on to the tool, with this finding in it. apart: only the separate parts' openings, as seam cards
-  const { key, i } = ADV.sel, x = ADV.r.methods.find((m) => m.id === key.split("|")[0]), s = showOf(key), P = ADV.r.places, to = apart ? "Seam card" : carryTo(key);
+  const { key, i } = ADV.sel, x = ADV.r.methods.find((m) => m.id === key.split("|")[0]), s = showOf(key), P = ADV.r.places, more = s.what === "seams" ? ADV.r.measures.mother.seams.more : [], to = apart ? "Seam card" : carryTo(key);
   ADV.sel = null; refresh({ keepHandle: true });
   if (to === "Gap webs") {
     const g = P.gaps[i ?? 0];
@@ -3732,14 +3734,15 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (none) toast(`A flat card cannot follow ${none > 1 ? `${none} of the openings, so they have` : `${own.length > 1 || s.main ? "one of the openings" : "this opening"}, so it has`} to be cut by hand.`);
     if (apart) return;
   } else if (to === "Mold box") { advRender(); boxFrom(x.id); }
-  else if (to === "Two-piece skin") {
+  else if (to === "Skin in pieces") {
     advRender(); twoShowPanel();
     const k = S.scan.skin;
     if (!skinIs() || k.material !== x.id) await skinSet({ model: "original", material: x.id, thickness_mm: x.amount.thickness_mm });
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
-    S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
-  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null, s.two && ADV.r.measures.mother.two?.edges && skinIs()); showTab("cuts"); }
+    S.two = { ...twoDefaults(), ...S.two, on: true, more: [] };
+    more.forEach(twoSeamAt); // kept from before: a change of the skin clears the advice autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
+  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null, s.two && ADV.r.measures.mother[s.kind || "two"]?.edges && skinIs() ? s.more || [] : null); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
 function advCuts(list, parts, two) { // two: they are for a two-piece skin, so its rubber edges count. parts: the way each piece comes off, for its arrow; the suggested cuts in place of the ones there; Ctrl+Z brings those back
@@ -3747,11 +3750,11 @@ function advCuts(list, parts, two) { // two: they are for a two-piece skin, so i
   mark(null);
   S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
-  if (two && S.cuts.length) S.two = { ...twoDefaults(), ...S.two, on: true, cut: S.cuts[0].id, line: "shape" }; // as the advisor counted them
+  if (two && S.cuts.length) S.two = { ...twoDefaults(), ...S.two, on: true, cut: S.cuts[0].id, line: "shape", more: S.cuts.slice(1, 1 + two.length).map((c) => c.id) }; // as the advisor counted them
   renderCuts(); refresh();
   if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
   autosaveSoon();
-  toast(`Put in the ${advPlural(list.length, "suggested cut")}${two ? " and turned on the two-piece skin" : ""}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
+  toast(`Put in the ${advPlural(list.length, "suggested cut")}${two ? ` and set the skin to ${["two halves", "three pieces", "four pieces"][two.length]}` : ""}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
 // ---- the preview of a method's finished pieces (pieces.js draws it, engine/pieces.py makes them)
 // What to show for a method: what is set up here, and the advisor's suggestion for what isn't. Nothing is changed or saved.
@@ -3768,16 +3771,17 @@ function piecesArgs(id, pick) {
   const mother = brushed ? (x.mothers.find((m) => m.id === pick.mother) || x.mothers[0]).id : null;
   const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
   const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
-  const seam = ownTwo ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: mother === "printed" && !contourStyle() ? "shape" : "flat" } : null;
+  const several = !ownTwo && !cardsOn && brushed && x.seam.id === "multi_piece" && M.multi ? ADV.r.measures.mother.seams.more : null; // more pieces, as the advisor found them
+  const seam = ownTwo || several ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: mother === "printed" && !contourStyle() && !several ? "shape" : "flat", ...(several ? { more: several } : {}) } : null;
   const cards = seam !== "slit" || !brushed ? [] : cardsOn ? seamSpecs() :
     [...(show.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...(show.limbs || []).map((i) => P.limbs[i]).filter((o) => o?.card).map(limbCard).map(cardSpec)];
   // the cuts: the person's own once there are any, unless they don't part the shell where the skin parts
   const rigid = id === "plaster_piece", whole = rigid && seam === "one_piece", needs = (brushed || rigid) && !whole;
   const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
-  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && M.two?.length ? M.two : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
+  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, sug = several ? "multi" : "two", list = two ? (!ownTwo && M[sug]?.length ? M[sug] : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
   const parts = rigid && needs && from === "suggested" ? plasterParts(x) : null;
-  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list, two && !ownTwo ? M.two_overhang : null);
+  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list, two && !ownTwo ? M[`${sug}_overhang`] : null);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
   const pieces = parts ? plasterPieces(parts) : a.pieces.map(({ slice, ...p }) => p);
@@ -4295,15 +4299,28 @@ async function showBoxBuild(res) {
 // this shows them round the original. The cuts go on working from the planned
 // skin itself: the room for the edges is added by the engine when it builds.
 var TWO = { r: null, key: null, seq: 0, stage: 1 }; // var: the render loop and showScan run before this line
-const twoDefaults = () => ({ on: false, cut: null, line: "shape" });
+const twoDefaults = () => ({ on: false, cut: null, line: "shape", more: [] }); // more: the cuts that part one side again
 const twoKept = (v) => (v?.on && !v.line ? { ...v, line: "flat" } : v); // from before the parting line could follow the shape
 function twoOn() { return !!(TWO?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tTwo").checked && !insViewOn() && !boxOn() && !handOn()); }
 // the cut the halves part along: the one picked, else the first that runs right through and stands upright, else one that leans (it says so)
 const twoCuts = () => boxCuts().filter((x) => x.c.kind !== "level");
 const twoPick = () => { const c = twoCuts(); return c.find((x) => x.c.id === S.two?.cut) || c.find((x) => Math.abs(x.inf.n.z) < 0.01) || c[0] || null; };
+// a cut that can be a second seam: upright, square on the parting cut, and right through one side of it. side: 1 or -1
+function twoSeams() {
+  const p = twoPick(); if (!p || !S.T) return [];
+  return S.cuts.map((c, i) => ({ c, i, inf: S.T.info[i] })).filter((x) => x.inf?.valid && x.c.kind !== "level" && x.inf.scopeHs.length === 1 && x.inf.scopeHs[0].cut === p.c.id && Math.abs(x.inf.n.z) < 0.01 && Math.abs(x.inf.n.dot(p.inf.n)) < 0.035)
+    .map((x) => ({ ...x, side: x.inf.scopeHs[0].n.dot(p.inf.n) > 0 ? 1 : -1 }));
+}
+function twoMore() { // the ones picked, at most one for each side
+  const got = [], all = twoSeams();
+  for (const id of S.two?.more || []) { const x = all.find((q) => q.c.id === id); if (x && !got.some((q) => q.side === x.side)) got.push(x); }
+  return got;
+}
+const twoCount = () => (S.two?.on ? 2 + twoMore().length : 1);
+const seamSpec = (x) => ({ point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), side: x.side });
 function twoSpec() { // what a build gets, or null
   const x = S.two?.on && S.scan && skinIs() ? twoPick() : null;
-  return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" || contourStyle() ? "flat" : "shape" } : null; // the strips of a contour shell run along flat cuts
+  return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" || contourStyle() ? "flat" : "shape", ...(twoMore().length ? { more: twoMore().map(seamSpec) } : {}) } : null; // the strips of a contour shell run along flat cuts
 }
 const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
   ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k])]);
@@ -4388,10 +4405,11 @@ function twoOpen() { // worked out again if anything it depends on changed
   if (!twoFresh()) twoAsk();
 }
 function twoTrouble() { // why it can't be made yet, in the app's own words
-  if (!skinIs()) return "Set the loaded model to original for a two-piece skin.";
+  if (!skinIs()) return "Set the loaded model to original for a skin in pieces.";
   const x = twoPick();
   if (!x) return "Pick an upright cut for the two halves to part along, or press Suggest a parting cut.";
   const lean = Math.round(Math.asin(Math.min(1, Math.abs(x.inf.n.z))) * 180 / Math.PI * 10) / 10;
+  if ((S.two.more?.length || 0) > twoMore().length) return `${S.two.more.length > 1 ? "One of the other seams" : "The second seam"} is not there any more, or does not run square through one side of cut ${x.i + 1}. Press Suggest ${S.two.more.length > 1 ? "both seams" : "a second seam"}, or pick another cut.`;
   return lean > 0.6 ? `Cut ${x.i + 1} leans ${lean}°. The flange has to stand upright on the bench, so set the cut's tilt to 0 or press Suggest a parting cut.` : null;
 }
 async function twoAsk() {
@@ -4418,13 +4436,14 @@ async function twoAsk() {
 }
 function twoFrame(r) { // from the side of the first half, a little round and up
   frameGroup(groups.two);
-  const n = new V3(...r.normal), d = camera.position.distanceTo(orbit.target);
+  const n = new V3(...r.normal).multiplyScalar(r.pieces > 2 ? -1 : 1), d = camera.position.distanceTo(orbit.target);
   camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.6).setZ(0.35).normalize(), d * 0.94 * Math.max(1, 1 / camera.aspect)); orbit.update();
 }
+const skinCol = (name) => ({ SKIN_HALF_2: "#957dcb", SKIN_HALF_3: "#84ab58", SKIN_HALF_4: "#c9b45a" })[name]; // the first is TWO_LOOK's own
 const TWO_LOOK = { flange: ["#c9b27a", 1], foot: ["#5fa497", 1], clip: ["#e6e08a", 1], half: ["#4f9be0", 0.42] };
 function twoMesh(p, g) {
   const [col, op] = TWO_LOOK[p.kind];
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.name === "SKIN_HALF_2" ? "#957dcb" : col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: skinCol(p.name) || col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
   if (p.kind === "half") { Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); m.renderOrder = 2; } // it lies right on the original
   Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op });
   return m;
@@ -4437,30 +4456,45 @@ function twoVis() { // every frame, like the rest of the scene list
   if (!TWO) return;
   const on = groups.two.visible = twoOn();
   if (!on) return;
-  const st = TWO.stage;
+  const st = TWO.stage, stage = TWO.r?.stages?.[st - 1];
+  if (stage) { groups.two.children.forEach((m) => { m.visible = stage.show.includes(m.userData.name); }); return; }
   groups.two.children.forEach((m) => { const u = m.userData; m.visible = u.kind === "half" ? (u.name === "SKIN_HALF_1" ? st > 1 : st > 2) : st < 3; });
 }
 function twoNumbers(r) {
   const rows = [], a = r.amount, some = (n, w, ws) => `${n} ${n === 1 ? w : ws || w + "s"}`;
-  if (a) rows.push([r.material === "Brushed latex" ? "Latex to brush, both halves" : "Rubber to brush, both halves", boxMix(a)], ["Of that, the flanges", boxMix(r.edges)], ["Waste included", `${+r.waste_pct}%`]);
+  if (a) rows.push([r.material === "Brushed latex" ? `Latex to brush, ${r.pieces > 2 ? "all pieces" : "both halves"}` : `Rubber to brush, ${r.pieces > 2 ? "all pieces" : "both halves"}`, boxMix(a)], ["Of that, the flanges", boxMix(r.edges)], ["Waste included", `${+r.waste_pct}%`]);
+  if (r.pieces > 2) rows.push(["Pieces of the skin", `${r.pieces}, parted by ${r.seams.length} seams`]);
   rows.push(["Printed parts", [some(r.parts, "flange part"), r.feet && some(r.feet, "foot", "feet"), r.clips && some(r.clips, "clip")].filter(Boolean).join(", ")]);
   rows.push(["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across, ${r.key_h_mm} mm tall` : "none"], ["Rubber edges squeezed by", `${r.squeeze_mm} mm each`]);
   if (r.fill_mm) rows.push(["Gap to fill with clay", `up to ${r.fill_mm} mm`]);
-  rows.push(["Overhang at the seam", `${r.overhang_pct}%`]);
-  if (r.gaps) { const free = r.gaps.filter((g) => g.free).length, held = r.gaps.length - free; rows.push(["Closed gaps", r.gaps.length ? [free && `${free} freed by the seam`, held && `${held} not freed`].filter(Boolean).join(", ") : "none"]); }
+  rows.push([r.pieces > 2 ? "Overhang at the seams" : "Overhang at the seam", `${r.overhang_pct}%`]);
+  if (r.gaps) { const free = r.gaps.filter((g) => g.free).length, held = r.gaps.length - free; rows.push(["Closed gaps", r.gaps.length ? [free && `${free} freed by the seam${r.pieces > 2 ? "s" : ""}`, held && `${held} not freed`].filter(Boolean).join(", ") : "none"]); }
   return rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 }
 function twoAcross() { // pieces from other cuts that would be pulled back over their own rubber edge
-  const T = S.T, x = twoPick(); if (!T || !x || T.pieces.length < 3) return [];
+  const T = S.T, x = twoPick(); if (!T || !x || T.pieces.length < 3 || twoMore().length) return [];
   return T.pieces.map((P, i) => [i + 1, T.pull[i].dot(x.inf.n) * (P.cells.every((ci) => T.cells[ci].hs.some((h) => h.cut === x.c.id && h.n.dot(x.inf.n) > 0)) ? 1 : -1)]).filter(([, d]) => d < -0.02).map(([k]) => k);
 }
 function twoRender() {
   if (!TWO || !S.two || !S.scan) return;
   const on = S.two.on, r = TWO.r, orig = skinIs(), pick = on ? twoPick() : null, fresh = twoFresh();
   const press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
-  press("twoOn", on ? 1 : 0); press("twoStage", TWO.stage); press("twoLine", S.two.line);
+  const n = on ? Math.max(twoCount(), 2 + Math.min(2, S.two.more?.length || 0)) : 1, more = on ? twoMore() : [];
+  if ($("#twoStage").dataset.of !== (r?.stages ? JSON.stringify(r.stages.map((q) => q.label)) : "")) { // its steps, for more than two pieces
+    $("#twoStage").dataset.of = r?.stages ? JSON.stringify(r.stages.map((q) => q.label)) : "";
+    $("#twoStage").innerHTML = (r?.stages?.map((q) => q.label) || ["Flange", "First half", "Both halves"]).map((t, i) => `<button type="button" data-v="${i + 1}">${t}</button>`).join("");
+    if (TWO.stage > (r?.stages?.length || 3)) TWO.stage = 1;
+  }
+  press("twoOn", n); press("twoStage", TWO.stage); press("twoLine", S.two.line);
+  $("#twoMore").hidden = n < 3; $("#twoMoreLabel").textContent = n > 3 ? "Seams besides the parting cut" : "Second seam";
+  $("#twoMoreSuggest").textContent = n > 3 ? "Suggest both seams" : "Suggest a second seam";
+  if (n > 2) $("#twoMoreCut").innerHTML = twoSeams().map((x) => `<button type="button" data-v="${x.c.id}" aria-pressed="${more.some((q) => q.c.id === x.c.id)}">Cut ${x.i + 1}</button>`).join("") || '<span class="faint small">No cut runs square through one side</span>';
+  $$("#twoLine button").forEach((b) => { b.disabled = n > 2 && b.dataset.v === "shape"; });
+  if (n > 2) press("twoLine", "flat");
+  { const g = TWO.said, t = n > 2 && g && more.some((q) => q.c.id === g.id) ? g.text : ""; $("#twoMoreWhy").textContent = t; $("#twoMoreWhy").hidden = !t; }
   $("#twoBody").hidden = !on;
-  $("#twoSum").textContent = on ? (fresh && r.amount ? `two halves · ${advL(r.amount.l)}` : "two halves") : "";
+  const said_ = ["", "", "two halves", "three pieces", "four pieces"][twoCount()] || "";
+  $("#twoSum").textContent = on ? (fresh && r.amount ? `${said_} · ${advL(r.amount.l)}` : said_) : "";
   if (!on) return;
   $("#twoModel").hidden = orig;
   $("#twoCut").innerHTML = twoCuts().map((x) => `<button type="button" data-v="${x.c.id}">Cut ${x.i + 1}</button>`).join("") || '<span class="faint small">No upright cut</span>';
@@ -4470,7 +4504,7 @@ function twoRender() {
   $("#twoShow").hidden = !orig || fresh; $("#twoShow").disabled = !!twoTrouble();
   $("#twoShow").textContent = r ? "Show the flange again" : "Show the flange";
   $("#twoOut").hidden = !fresh;
-  const said = S.two.line !== "flat" && contourStyle() ? "The strips of a contour shell run along flat cuts, so the flat cut is used." : (fresh && r.line?.text) || "";
+  const said = n > 2 ? "With more than two pieces the parting line stays on the flat cut, so the other seams stand square on it." : S.two.line !== "flat" && contourStyle() ? "The strips of a contour shell run along flat cuts, so the flat cut is used." : (fresh && r.line?.text) || "";
   $("#twoLineWhy").textContent = said; $("#twoLineWhy").hidden = !said;
   if (!fresh) return;
   $("#twoKv").innerHTML = twoNumbers(r);
@@ -4485,6 +4519,7 @@ async function twoSuggestCut(marked, given) { // the upright cut that leaves the
   await withBusy("Finding the best parting cut", async () => {
     const sg = given || await api("/api/suggest", { max_tilt: 0 });
     if (!marked) mark(null);
+    const seams = S.two?.more?.length || 0; if (seams) { twoDrop(S.two.more); S.two = { ...S.two, more: [] }; }
     const old = twoPick()?.c || (S.cuts.length && S.cuts[0].auto ? S.cuts[0] : null), i = old ? cutIndex(old.id) : -1;
     const { c, point } = cutFromSuggestion(sg, old?.id);
     if (i >= 0) S.cuts[i] = c; else S.cuts.push(c);
@@ -4494,25 +4529,66 @@ async function twoSuggestCut(marked, given) { // the upright cut that leaves the
   });
   twoRender();
 }
-async function twoTurn(on) {
-  if (!S.scan || !!S.two?.on === on) return;
-  mark(null); S.two = { ...twoDefaults(), ...S.two, on };
+async function twoTurn(n) { // how many pieces the skin has: 1, 2, 3 or 4
+  if (!S.scan || twoCount() === n && (S.two.more?.length || 0) === Math.max(0, n - 2)) return;
+  const on = n > 1;
+  mark(null);
+  if (n < 3 && S.two?.on) twoDrop(S.two.more?.slice(0) || []);
+  S.two = { ...twoDefaults(), ...S.two, on, more: n > 2 ? S.two?.more || [] : [] };
   if (!on) { TWO.want = false; twoClear(); }
   autosaveSoon();
   if (on && (!twoPick() || Math.abs(twoPick().inf.n.z) > 0.01)) await twoSuggestCut(true);
   if (on && twoPick()) S.two.cut = twoPick().c.id; // it stays this one, wherever it's moved
+  if (n > 2 && skinIs()) {
+    if (n === 3 && twoMore().length > 1) { twoDrop([twoMore()[1].c.id]); S.two.more = [twoMore()[0].c.id]; }
+    if (twoMore().length < n - 2) await twoSuggestMore(n - 2, true);
+  }
   twoRender(); renderOutliner(); refresh({ keepHandle: true });
   if (on && skinIs()) twoAsk();
 }
-async function twoFrom(x) { // from the advisor: the original with this skin on it, in two halves
+function twoDrop(ids) { // a seam that was suggested goes with its cut; one laid by hand stays on the Cuts tab
+  for (const id of ids) { const i = cutIndex(id); if (i >= 0 && S.cuts[i].auto) removeCut(i, { cascade: false }); }
+  if (ids.length) { renderCuts(); refresh({ keepHandle: true }); }
+}
+async function twoSuggestMore(count, marked) { // the seams that free the most, in place of the ones suggested before
+  await withBusy("Finding the best second seam", async () => {
+    if (!marked) mark(null);
+    twoDrop(S.two.more || []); S.two = { ...S.two, more: [] };
+    refresh({ keepHandle: true });
+    let last = null;
+    for (let k = 0; k < count; k++) {
+      const got = last = await api("/api/second_seam", { two_piece: twoSpec() });
+      twoSeamAt(got);
+    }
+    const free = last.held_two - last.held, piece = (v) => `${v}% of the surface still catches`;
+    TWO.said = last && { id: S.two.more.at(-1), text: count > 1 ? null : last.held_two ? (free ? `It frees ${free === last.held_two ? (free > 1 ? `all ${free} closed gaps` : "the closed gap") : `${free} of ${last.held_two} closed gaps`} that two halves leave locked.` :
+      `Two halves leave ${advPlural(last.held_two, "closed gap")} locked, and a second seam does not free ${last.held_two > 1 ? "them" : "it"} either. Fill ${last.held_two > 1 ? "them" : "it"} with a gap web on the Scan tab.`) :
+      `Two halves already part in every closed gap, so a second seam is not needed for that. ${piece(last.catch_pct)} with it, ${last.catch_two}% with two halves.` };
+    renderCuts(); refresh({ keepHandle: true }); autosaveSoon();
+  });
+}
+function twoSeamAt(q) { // put a suggested seam on the Cuts tab, through its own side of the parting cut
+  const p = twoPick(), side = q.side * p.inf.n.dot(new V3(...twoSpec().normal)) > 0 ? "p" : "n";
+  const c = newCut(`0.${p.c.id}${side}`, canonical(new V3(...q.normal)), 0.5); c.auto = true;
+  placeFromPoint(c, new V3(...q.point)); refresh({ keepHandle: true });
+  S.two = { ...S.two, more: [...(S.two.more || []), c.id] };
+}
+async function twoFrom(x) { // from the advisor: the original with this skin on it, in the pieces it advised
+  if (x.seam_show?.what === "seams" && !twoMore().length) { ADV.sel = { key: `${x.id}|seam`, i: null }; await advCarry(); return; }
   twoShowPanel();
   const k = S.scan.skin;
   if (!skinIs() || k.material !== x.id) await skinSet({ model: "original", material: x.id, thickness_mm: x.amount.thickness_mm });
   if (!skinIs()) return;
-  if (S.two?.on) twoAsk(); else await twoTurn(true);
+  if (S.two?.on) twoAsk(); else await twoTurn(2);
   twoShowPanel();
 }
-$("#twoOn").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) twoTurn(v === "1"); });
+$("#twoOn").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) twoTurn(+v); });
+$("#twoMoreCut").addEventListener("click", (e) => { // pressed again it is let go; on a side that has one it takes its place
+  const v = +e.target.dataset?.v, x = twoSeams().find((q) => q.c.id === v); if (!x) return;
+  mark(null); const now = twoMore().filter((q) => q.side !== x.side || q.c.id === v).map((q) => q.c.id);
+  S.two = { ...S.two, more: now.includes(v) ? (now.length > 1 ? now.filter((k) => k !== v) : now) : [...now, v] }; autosaveSoon(); twoRender(); refresh({ keepHandle: true }); if (TWO.r) twoAsk();
+});
+$("#twoMoreSuggest").onclick = async () => { await twoSuggestMore(Math.max(1, S.two.more?.length || 1)); if (skinIs()) twoAsk(); };
 $("#twoOrig").onclick = async () => { await skinSet({ model: "original" }); twoRender(); if (skinIs()) twoAsk(); };
 $("#twoCut").addEventListener("click", (e) => { const v = +e.target.dataset?.v; if (!v || v === twoPick()?.c.id) return; mark(null); S.two = { ...S.two, cut: v }; autosaveSoon(); twoRender(); refresh({ keepHandle: true }); if (TWO.r) twoAsk(); });
 $("#twoLine").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (!v || v === S.two.line) return; mark(null); S.two = { ...S.two, line: v }; autosaveSoon(); twoRender(); refresh({ keepHandle: true }); if (TWO.r) twoAsk(); });
@@ -5315,7 +5391,7 @@ async function showBuild(res) {
     const g = await loadSTL(p.url);
     const kind = p.kind || (p.test ? "test" : p.holder ? "holder" : "piece");
     const [col, op] = look[kind] || [null, 1];
-    const mat = new THREE.MeshStandardMaterial({ color: kind === "test" ? COL.slice : p.name === "SKIN_HALF_2" ? "#957dcb" : col ? new THREE.Color(col) : new THREE.Color(pieceColor(k++)), roughness: 0.6, side: THREE.DoubleSide,
+    const mat = new THREE.MeshStandardMaterial({ color: kind === "test" ? COL.slice : skinCol(p.name) ? skinCol(p.name) : col ? new THREE.Color(col) : new THREE.Color(pieceColor(k++)), roughness: 0.6, side: THREE.DoubleSide,
       transparent: op < 1, opacity: op, depthWrite: op >= 1 });
     const m = new THREE.Mesh(g, mat); m.userData.pull = new V3(...p.pull); m.userData.name = p.name; m.userData.kind = kind; m.userData.label = p.label; m.userData.op = op;
     if (op < 1) m.renderOrder = 2;
@@ -6728,14 +6804,14 @@ function insPegsAt(x0, y0, x1, y1, spots, minTheta = 0) {
 // of the pocket) and the latex, in mm. Below 0 the slot breaks into the latex.
 function insSlotRoom(T, bc, spot, R, theta) {
   const holeR = INS.foot_r + INS.fit, z0 = T.boxLo[2], a = Math.atan2(spot[1] - bc[1], spot[0] - bc[0]);
-  const edge = twoFresh() ? TWO.r.base : null;
+  const edges = twoFresh() ? TWO.r.bases || (TWO.r.base ? [{ ...TWO.r.base, normal: TWO.n.toArray(), point: TWO.n.clone().multiplyScalar(TWO.d).toArray() }] : []) : [];
   let least = Infinity;
   for (let k = 0; k <= 8; k++) {
     const t = a - theta / 2 + theta * k / 8, x = bc[0] + R * Math.cos(t), y = bc[1] + R * Math.sin(t);
     for (const dz of [5, 9.5]) least = Math.min(least, -latexDistance(frameToWorld(T, x, y, z0 + dz)).d - skinMM() - holeR);
-    if (edge) { // and the two rubber edges at the bench
+    for (const edge of edges) { // and the rubber edges at the bench
       const q = frameToWorld(T, x, y, z0), a2 = q.x * edge.along[0] + q.y * edge.along[1], off = Math.max(0, edge.span[0] - a2, a2 - edge.span[1]);
-      least = Math.min(least, Math.hypot(off, Math.max(0, Math.abs(q.dot(TWO.n) - TWO.d) - edge.half)) - holeR);
+      least = Math.min(least, Math.hypot(off, Math.max(0, Math.abs(q.clone().sub(new V3(...edge.point)).dot(new V3(...edge.normal))) - edge.half)) - holeR);
     }
   }
   return least;
@@ -7548,7 +7624,7 @@ const CUT_ROWS = [
   { id: "tPour", name: "Pour collar", kind: "pour", box: true },
   { id: "tSlices", name: "Test slices", kind: "test", box: true },
   { id: "tSeam", name: "Seam cards", kind: "seam", box: true },
-  { id: "tTwo", name: "Two-piece skin", kind: "seam", box: true },
+  { id: "tTwo", name: "Skin in pieces", kind: "seam", box: true },
   { id: "tHand", name: "Hand-laid mother mold", kind: "seam", box: true },
   { id: "tBox", name: "Mold box", kind: "holder", box: true },
   { id: "tMarks", name: "Mold findings", kind: "cut", box: true },
@@ -7587,7 +7663,7 @@ function builtTree() {
   if (ins.length) tree.push({ id: "insert", name: "Silicone insert", folder: true, kids: ins });
   const seams = parts.filter((u) => u.kind === "seam").map((u) => leaf(u, "seam"));
   const two = parts.filter((u) => TWO_LOOK[u.kind]);
-  if (two.length) tree.push({ id: "twoparts", name: "Two-piece skin", folder: true, kids: two.map((u) => leaf(u, u.kind === "half" ? "pour" : "seam")) });
+  if (two.length) tree.push({ id: "twoparts", name: "Skin in pieces", folder: true, kids: two.map((u) => leaf(u, u.kind === "half" ? "pour" : "seam")) });
   if (seams.length) tree.push({ id: "seams", name: "Seam cards", folder: true, kids: seams });
   const box = parts.filter((u) => ["box", "bed", "vent", "filler", "dam"].includes(u.kind)), rub = parts.filter((u) => u.kind === "rubber"), plaster = parts.filter((u) => u.kind === "plaster");
   if (box.length) tree.push({ id: "moldbox", name: "Mold box", folder: true, kids: box.map((u) => leaf(u, "holder")) });

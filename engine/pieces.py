@@ -20,7 +20,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 import advisor
-import flange
+import seams as skinseams
 import flap
 import handlaid
 import insert as ins
@@ -272,7 +272,7 @@ def _webbed(J, latex, say):
 
 
 def _flange_plan(J, o, webs, say):
-    return flange.plan(o, J["two"], float(J["thickness_mm"]), float(J["clearance_mm"]), J["data"], J["settings"], J.get("spouts") or [], J["printer"], webs, say, J.get("bend"))
+    return skinseams.made(o, J["two"], float(J["thickness_mm"]), float(J["clearance_mm"]), J["data"], J["settings"], J.get("spouts") or [], J["printer"], webs, say, J.get("bend"))
 
 
 def _fill(J, latex, webs):
@@ -333,8 +333,8 @@ def _brushed(J, latex, say, voxel):
     if seams == "two_piece":
         P = dict(hand["plan"], notes=list(hand["plan"]["notes"])) if hand else J["flange"]
         notes += P["notes"] + ([J["line_words"]] if J.get("line_words") else [])
-        parts = flange.build(latex, P, say)
-        both, _ = flange.halves(latex, P, spouts, say)
+        parts = skinseams.build(latex, P, say)
+        both, _ = skinseams.skins(latex, P, spouts, say)
         if rubbed:
             say("Adding the seam cards' flaps")
             _flaps_on_halves(both, latex, rubbed, made, P, size, z0)
@@ -348,7 +348,7 @@ def _brushed(J, latex, say, voxel):
             ext = ms.make_pour_extension(outer, float(s["pour_extend_mm"]), float(s.get("pour_flare_deg") or 0))
         if not hand:
             say("Making room for both rubber edges in the mother mold")
-            two = flange.join(ext or outer, P, "ms_look_flanged")
+            two = skinseams.join(ext or outer, P, "ms_look_flanged")
     else:
         if not done:
             body, _ = skin.make(latex, t, spouts, "ms_tmp_skin", grid=min(voxel, max(0.35, t / 2.0)))
