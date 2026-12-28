@@ -30,6 +30,7 @@ from mathutils import Vector
 
 import flange as fl
 import insert as ins
+import keepoff
 import mold_shell as ms
 import moldbox as mb
 import skin
@@ -185,7 +186,9 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
     {"point", "normal", "side", "held": how many gaps stay locked with it,
     "held_two": and with two halves ("held_flat": with their parting line flat), "catch_pct": what still catches with each
     piece taken straight from its seams, "catch_two"}, or None when no place
-    for one was found. bend: the parting line of the two halves it is held
+    for one was found. With places marked for seams to keep off (keepoff.now) also
+    "kept_off": {"crossed": those it could not keep off, "held": the least gaps
+    that stay locked when it need not}. bend: the parting line of the two halves it is held
     against. With more seams the first one stays flat."""
     from mathutils.bvhtree import BVHTree
     p0, n0 = fl.plane(two)
@@ -200,9 +203,9 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
     flat = [w for w in webs if not freed(tree, p0, n0, w)] if bend is not None else locked
     at, along, over = (C.cen - np.array(p0)) @ np.array(n0), C.cen @ np.array(m), lambda f, d: C.over(f & ~base, np.array(d))
     halves = {s: over(at * s > 0, n0 * s) for s in (1, -1)}
-    best = None
+    best, K, least = None, keepoff.now(), None
     for s in sides:
-        mine = at * s > 0
+        mine, K_ = at * s > 0, K and K.within([[(p0[:], (n0 * s)[:])]])
         if not mine.any() or not C.area[mine].sum():
             continue
         pts = co[(co - np.array(p0)) @ np.array(n0) * s > 0] @ np.array(m)
@@ -210,21 +213,24 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
         share = np.cumsum(C.area[mine][order])
         tries = [float(along[mine][order][min(np.searchsorted(share, t / 100 * share[-1]), len(order) - 1)]) for t in TRIES]
         here = [w for w in flat if (Vector(w["point"]) - p0).dot(n0) * s > 0]
-        tries += [Vector(w["point"]).dot(m) for w in here]
+        tries += [Vector(w["point"]).dot(m) for w in here] + (K_.beside(m) if K_ else [])
         for b in tries:
             if not pts.min() + END_LEAST < b < pts.max() - END_LEAST:
                 continue
             q = p0 + m * (b - p0.dot(m))
             held = len(flat) - sum(freed(tree, q, m, w) for w in here)
             left = halves[-s] + sum(over(mine & ((along - b) * t > 0), (n0 * s + m * t).normalized()) for t in (1, -1))
-            score = (held, left)
+            bad = float(K_.cut(m, b)[0]) if K_ else 0.0
+            score = (bad > 0, held, left + bad * keepoff.CROSS_PCT / 100 * C.whole if bad else left, left)
+            least = held if least is None else min(least, held)
             if best is None or score < best[0]:
                 best = (score, q, s)
     if best is None:
         return None
-    (held, left), q, s = best
+    (_, held, _, left), q, s = best
+    kept = {"kept_off": {"crossed": K.crossed(q, m, [[(p0[:], (n0 * s)[:])]]), "held": least}} if K else {}
     pct = lambda x: round(100 * x / C.whole, 1)  # noqa: E731
-    return {"point": [float(x) for x in q], "normal": [float(x) for x in m], "side": s, "held": held, "held_flat": len(flat), "held_two": len(locked), "catch_pct": pct(left), "catch_two": pct(sum(halves.values()))}
+    return {"point": [float(x) for x in q], "normal": [float(x) for x in m], "side": s, "held": held, "held_flat": len(flat), "held_two": len(locked), "catch_pct": pct(left), "catch_two": pct(sum(halves.values())), **kept}
 
 
 # ------------------------------------------------------------ solids

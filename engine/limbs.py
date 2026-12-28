@@ -16,11 +16,13 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+import keepoff
 import mold_shell as ms
 
 CELLS = 150.0    # the size of the model in cells of the even mesh this works on
 RING_CELLS = 3.0  # rings are this many cells apart
 LEAST_LONG = 0.06  # a part shorter than this share of the model's size is a detail, not a limb
+OVER = 100.0  # an opening across a place marked for seams to keep off comes after every other
 LEAST_RATIO = 1.15  # the rings are measured to within about this: less than it is not a finding
 
 
@@ -221,7 +223,7 @@ def _card(R, mesh, tree, join, tight, wide, cuts=(), every=None):
     down = np.array((0.0, 0.0, -1.0)) + t * t[2]
     down = np.array((1.0, 0.0, 0.0)) - t * t[0] if np.linalg.norm(down) < 0.3 else down
     down = down / np.linalg.norm(down)
-    side, best = np.cross(t, down), None
+    side, best, K = np.cross(t, down), None, keepoff.now()
     size = lambda x: float(np.linalg.norm(np.diff(x, axis=0), axis=1).sum())  # noqa: E731
     rings = [np.array(R.ring(k)) for k in (tight, wide)]
     ways = [(M, t, down * math.cos(math.radians(a)) + side * math.sin(math.radians(a))) for a in range(0, 360, 30)]
@@ -246,7 +248,7 @@ def _card(R, mesh, tree, join, tight, wide, cuts=(), every=None):
             continue  # it goes off somewhere else, or misses a ring it has to open
         nrm = np.array([tree.find_nearest(Vector(x))[1] for x in line])
         shut = float(np.mean([tree.ray_cast(Vector(x) + Vector(o), Vector(o), 50.0)[0] is not None for x in line[2:-2:2]] or [0]))
-        score = 0.6 * float(nrm[:, 2].mean()) + 2.0 * shut  # rather underneath than on show, with room for the card to stand out
+        score = 0.6 * float(nrm[:, 2].mean()) + 2.0 * shut + (OVER if K and K.hit(line) else 0.0)  # rather underneath than on show, with room for the card to stand out
         card = {"point": [round(float(x), 2) for x in hit[0]], "out": [round(float(x), 5) for x in o],
                 "along": [round(float(x), 5) for x in t], "back": round(half, 1), "ahead": round(half, 1)}
         if every is not None:
@@ -265,7 +267,7 @@ def _line(R, mesh, tree, inside, join, tight, wide):
         return got
     ends = np.nonzero(R.node == wide)[0]
     mid = R.co[ends].mean(0)
-    best = None
+    best, K = None, keepoff.now()
     q = R.co[ends] - mid
     _, _, V = np.linalg.svd(q, full_matrices=False)
     turn = np.arctan2(q @ V[1], q @ V[0])
@@ -281,7 +283,7 @@ def _line(R, mesh, tree, inside, join, tight, wide):
         st = st / np.maximum(np.linalg.norm(st, axis=1), 1e-9)[:, None]
         bend = float(np.arccos(np.clip((st[1:] * st[:-1]).sum(1), -1, 1)).sum())
         hits = [tree.find_nearest(Vector(x)) for x in p]
-        score = bend + 0.6 * float(np.mean([h[1].z for h in hits]))
+        score = bend + 0.6 * float(np.mean([h[1].z for h in hits])) + (OVER if K and K.hit([h[0] for h in hits]) else 0.0)
         if best is None or score < best[0]:
             best = (score, hits)
     return None if best is None else ([list(h[0]) for h in best[1]], [list(h[1]) for h in best[1]], None)

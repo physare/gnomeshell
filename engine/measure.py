@@ -9,6 +9,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 import freecuts
+import keepoff
 import mold_shell as ms
 import pour
 import room
@@ -308,9 +309,12 @@ def _freeing(C, H, hs, pull, first, box):
         return None
     at, faces = H.cen[pick[held]], np.all([ms.past_cut(C.cen, p, n) >= 0 for p, n in hs], axis=0)
     P, whole, natural = C._search, float(C.area[faces].sum()), sum((np.array(n, float) for _, n in hs), np.zeros(3))
-    tries = []
+    tries, K = [], keepoff.now()
+    K = K and K.within([hs])
     for n in [np.array([math.cos(a), math.sin(a), 0.0]) for a in np.radians(np.arange(0, 180, 15))] + [np.array([0.0, 0.0, 1.0])]:
         for d in np.percentile(at @ n, (5, 50, 95)):
+            if K and K.cut(n, d)[0]:
+                continue
             side, got = C.cen @ n >= d, []
             for m, w in ((faces & side, n), (faces & ~side, -n)):
                 if C.area[m].sum() < FREE_SHARE * whole:
@@ -328,6 +332,17 @@ def _freeing(C, H, hs, pull, first, box):
             continue
         return {"point": point, "normal": [float(x) for x in n]}
     return None
+
+
+def _kept_off(K, upright, cuts, out, slit):
+    """How the suggestions get on with the places marked for seams to keep off:
+    how many there are, and which of them each still crosses."""
+    line = ((out["mother"].get("two") or {}).get("line") or {})
+    over = {str(k): sorted({i for c in v for i in K.crossed(c["point"], c["normal"], None if not c["parent"] else [_sides(c["parent"], v)])}) for k, v in cuts.items()}
+    p, n = np.array(upright["point"], float), np.array(upright["normal"], float)
+    more = sorted({i for q in (out["mother"].get("seams") or {}).get("more") or [] for i in K.crossed(q["point"], q["normal"], [[(p, n * q["side"])]])})
+    return {"places": len(K), "upright": line["kept_off"]["bent"] if line.get("worth") and "kept_off" in line else K.crossed(p, n), "more": more,
+            "cuts": over, "slit": bool(slit and slit.get("crosses")), "blocked": K.blocked > 0}
 
 
 def _cut_lines(co, tris, cuts):
@@ -562,6 +577,8 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
             out["hooks"][str(k)], _, places["hooks"][str(k)] = _hooks(latex_obj, catching, v, parts[k], s, kept, False)
         out["mother"], places["mother"] = mother(outer, s, limits, upright, out["stretch"], others=cuts, progress=say, edged=edged, original=latex_obj, gaps=gaps)
     out["mother"]["on_skin"] = outer is not None
+    if keepoff.now():
+        out["kept_off"] = _kept_off(keepoff.now(), upright, cuts, out, main if main["needed"] and not lifts else None)
     if out["closed"]:
         out["plaster"], places["plaster"] = freecuts.measured(co, tris, limits, back[2] if relief else None, out["lift_pct"], say)
     out["limbs_seen"] = sm["limbs_seen"]

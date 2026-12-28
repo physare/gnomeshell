@@ -8,16 +8,18 @@ import { MARK, markItems, canShow, cutsOf, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
 import { moveWeb, moveSplit, still } from "./follow.js";
+import { crossing, discPart, placesAt, saidPlaces } from "./keepoff.js";
 import { askFirst, longList, dayText } from "./ui.js";
 import { readPhoto, viewPhotos, PHOTO_TYPES } from "./photos.js";
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.47.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.48.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
+  if (body && !raw && S.scan) body = { ...body, keep_off: S.spare || [] }; // the places marked for seams to keep off go with everything that is asked
   const opts = body === undefined ? {} : {
     method: "POST",
     body: raw ? body : JSON.stringify(body),
@@ -92,7 +94,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(300, -40
 const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-400, 300, 200); scene.add(fill);
 const grid = new THREE.GridHelper(400, 40, 0x3a4045, 0x2a2f33); grid.rotation.x = Math.PI / 2; scene.add(grid);
 
-const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group(), boxSpot: new THREE.Group(), two: new THREE.Group(), hand: new THREE.Group(), marks: new THREE.Group() };
+const groups = { latex: new THREE.Group(), planes: new THREE.Group(), regions: new THREE.Group(), arrows: new THREE.Group(), pour: new THREE.Group(), pieces: new THREE.Group(), slices: new THREE.Group(), plates: new THREE.Group(), slicePlan: new THREE.Group(), insert: new THREE.Group(), sizer: new THREE.Group(), base: new THREE.Group(), printer: new THREE.Group(), spout: new THREE.Group(), air: new THREE.Group(), seam: new THREE.Group(), web: new THREE.Group(), mask: new THREE.Group(), skin: new THREE.Group(), box: new THREE.Group(), boxSpot: new THREE.Group(), two: new THREE.Group(), hand: new THREE.Group(), marks: new THREE.Group(), spare: new THREE.Group() };
 Object.values(groups).forEach((g) => scene.add(g));
 const handle = new THREE.Object3D(); scene.add(handle);
 // The open cut gets both at once: an arrow along its normal slides it, two
@@ -185,7 +187,7 @@ async function loadSTL(url) {
 // ------------------------------------------------------------ undo / redo
 const H = { undo: [], redo: [], key: null, t: 0 };
 let sliceApplying = false; // putting a sliced layout in place keeps its alternatives showing
-const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, box: S.box, two: S.two, hand: S.hand, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg() });
+const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, active: S.active, insert: S.insert, box: S.box, two: S.two, hand: S.hand, spare: S.spare, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg() });
 // call before changing the layout; a run of changes with the same key (one
 // slider drag) is one step back
 // the overhang right now, so the readout in the view can show what a change did
@@ -202,7 +204,7 @@ function restore(str) {
   const o = JSON.parse(str);
   S.cuts = o.cuts; S.nextId = o.nextId; S.joins = o.joins; S.pulls = o.pulls; S.active = o.active;
   if (o.insert) { S.insert = { ...insDefaults(), ...o.insert }; insFill(); }
-  boxTake(o.box); twoTake(o.two); handTake(o.hand);
+  spareTake(o.spare); boxTake(o.box); twoTake(o.two); handTake(o.hand);
   S.sliceAt = o.slice_at ?? null;
   S.sliceTurn = sliceDeg(o.slice_turn);
   S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
@@ -325,7 +327,9 @@ function compute(cuts = S.cuts, joins = S.joins, pulls = S.pulls) {
   countCatching(T, outTri, tol());
   const { order, locked } = removalOrder(T, T.adj, T.pull);
   T.order = order; T.locked = locked;
-  T.cost = T.bad + locked.length * 0.05 * outTri.whole;
+  T.crossed = S.spare?.length ? T.info.map((inf) => (inf.valid ? crossing(spareMarks(), inf, opts().bend) : [0, []])) : [];
+  T.miss = T.crossed.reduce((a, [v]) => a + v, 0); // how much of the marked places the cuts run across
+  T.cost = T.bad + locked.length * 0.05 * outTri.whole + (T.miss ? (1 + T.miss) * outTri.whole : 0);
   return T;
 }
 function refresh(o = {}) {
@@ -356,7 +360,7 @@ function refresh(o = {}) {
 }
 // the Scan tab is about the model itself: the shell's cuts, pieces, arrows and slice line wait on the Cuts tab
 function scanTabQuiet() {
-  const quiet = (curTab() === "scan" || curTab() === "mask" || boxOn() || twoOn() || handOn() || ADV?.sel) && S.step === "cut"; // nor while a mold finding is picked
+  const quiet = (curTab() === "scan" || curTab() === "mask" || boxOn() || twoOn() || handOn() || ADV?.sel || SPARE?.picking) && S.step === "cut"; // nor while a mold finding is picked, or a place is being marked
   labelBox.hidden = quiet;
   if (!quiet) return;
   groups.planes.visible = groups.regions.visible = groups.arrows.visible = groups.slicePlan.visible = false;
@@ -441,7 +445,7 @@ function overNote(T) {
     "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.") + (heldKey && !heldNow && !held.length ? " Still checking whether a piece hooks." : "") + edge;
 }
 function meter(T) {
-  drawLabels(T); autosaveSoon();
+  drawLabels(T); autosaveSoon(); spareSay();
   const bad = T.bad, badBy = T.badBy;
   const pct = S.cuts.length ? (100 * bad / outTri.whole) : null;
   const m = $("#meter");
@@ -938,6 +942,7 @@ $("#bestCut").onclick = () => withBusy("Finding the best first cut", async () =>
   placeFromPoint(c, point); c.auto = true;
   S.active = c.id; S.selCuts = new Set([c.id]); renderCuts(); refresh();
   if (was === JSON.stringify([c.kind, c.az, c.tilt, +c.pos.toFixed(3)])) toast(`Cut 1 is already the best first cut (${slicePct(100 * compute([{ ...c, parent: null }], [], {}).bad / outTri.whole)} overhang on its own).`, true);
+  spareSuggested(sg, "cut");
 });
 // ------------------------------------------------------------ slice it for me
 // Overhang (as a % of the latex) one more piece has to save to be worth it.
@@ -951,7 +956,7 @@ function sliceCtx(first) {
     minFrac: clamp(num(S.settings.min_piece_pct, 7), 1, 45) / 100,
     maxPieces: Math.round(clamp(num(S.settings.auto_max_pieces, 6), 2, 16)),
     maxTilt: num(S.settings.max_tilt_deg, 30),
-    penalty: SLICE_PENALTY,
+    penalty: SLICE_PENALTY, marked: spareMarks(),
     compute: (cuts, joins) => { S.cuts = cuts; S.joins = joins; S.pulls = {}; return compute(); },
     nextId: () => S.nextId++,
     say: async (t) => { $("#busySub").textContent = t; await nextFrame(); },
@@ -974,7 +979,7 @@ function applySlice(r, beforePct) {
   S.active = null; S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
   renderCuts(); refresh();
   $$("#sliceAlts button").forEach((b) => b.classList.toggle("on", b._r === r));
-  toast(`${r.pieces} pieces: ${sliceHow(r)}. Overhang ${beforePct != null ? slicePct(beforePct) + " → " : ""}${slicePct(100 * S.T.bad / outTri.whole)}, smallest piece ${Math.round(100 * r.minShare)}% of the shell.`, true);
+  toast(`${r.pieces} pieces: ${sliceHow(r)}. Overhang ${beforePct != null ? slicePct(beforePct) + " → " : ""}${slicePct(100 * S.T.bad / outTri.whole)}, smallest piece ${Math.round(100 * r.minShare)}% of the shell.${r.miss ? ` No layout that was tried keeps off every marked place: ${spareCrossed()}` : ""}`, !r.miss);
 }
 $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
   if (!S.T || !latexTri) throw new Error("Load a scan first.");
@@ -1019,13 +1024,13 @@ $("#autoCuts").onclick = () => withBusy("Looking for more cuts", async () => {
   try { steps = await suggestMore(ctx, { cuts: S.cuts, joins: S.joins }); } finally { S.cuts = ctx.saved.cuts; S.joins = ctx.saved.joins; S.pulls = ctx.saved.pulls; }
   const now = steps[0], score = (r) => r.over + SUGGEST_PENALTY * r.pieces + (r.locked > now.locked ? 1000 : 0);
   const best = steps.reduce((a, r) => (score(r) < score(a) ? r : a), now);
-  if (best === now) { refresh(); toast(`No cut that helps enough${now.pieces >= ctx.maxPieces ? ` (already ${now.pieces} pieces, the most Maximum pieces allows)` : ""}. Overhang is ${now.over.toFixed(1)}%.`, true); return; }
+  if (best === now) { refresh(); toast(`No cut that helps enough${now.pieces >= ctx.maxPieces ? ` (already ${now.pieces} pieces, the most Maximum pieces allows)` : ""}. Overhang is ${now.over.toFixed(1)}%.${steps.blocked ? " A cut that helps would cross a marked place." : ""}`, !steps.blocked); return; }
   mark(null);
   const added = best.cuts.length - now.cuts.length;
   S.cuts = best.cuts.map((c) => ({ ...c }));
   S.active = S.cuts[S.cuts.length - 1].id; S.selCuts = new Set([S.active]);
   renderCuts(); refresh();
-  toast(`Added ${added} cut${added > 1 ? "s" : ""}. Overhang ${now.over.toFixed(1)}% → ${best.over.toFixed(1)}%.`, true);
+  toast(`Added ${added} cut${added > 1 ? "s" : ""}. Overhang ${now.over.toFixed(1)}% → ${best.over.toFixed(1)}%.${steps.blocked ? " One more would help, but it would cross a marked place." : ""}`, true);
 });
 ["tOver", "tPlanes", "tPieces"].forEach((id) => $("#" + id).onchange = () => refresh());
 $("#tPour").onchange = () => { groups.pour.visible = $("#tPour").checked; };
@@ -1374,7 +1379,7 @@ function setMode(m) {
 let drag = null, down = null, hoverT = null;
 canvas.addEventListener("pointerdown", (e) => {
   down = null; closeMenu();
-  if (SEAM.picking || WEB.picking || SPOUT.picking || BOX.picking || splitHandleAt(e) || maskTab()) return; // their own click handlers deal with it
+  if (SEAM.picking || WEB.picking || SPOUT.picking || BOX.picking || SPARE.picking || splitHandleAt(e) || maskTab()) return; // their own click handlers deal with it
   const kh = e.button === 0 && !e.shiftKey ? keepAt(e) : null;
   if (kh) { keepStart(e, kh); e.stopImmediatePropagation(); return; }
   if (KEEP?.on && (keepRot.axis || keepRot.dragging)) return; // the keep box's rings take it
@@ -1399,7 +1404,7 @@ canvas.addEventListener("pointerdown", (e) => {
   down = { x: e.clientX, y: e.clientY, button: 0 };
 }, true);
 canvas.addEventListener("pointermove", (e) => {
-  if (maskTab()) return; // the paint mask brush has its own
+  if (maskTab() || SPARE.picking) return; // the paint mask brush has its own, and so has the one that marks places
   if (cutLine) { cutLineMove(e); return; }
   if (KEEP.drag) { keepMove(e); return; }
   if (sizeDrag) { sizerMove(e); return; }
@@ -1845,13 +1850,13 @@ async function updatePour() {
 // ------------------------------------------------------------ layouts
 // The cuts you're working on are kept for each scan as you go, and come back
 // when you open the scan again. You can also save layouts by name.
-const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, box: S.box, two: S.two, hand: S.hand, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg(), pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
+const layoutNow = () => ({ cuts: S.cuts, nextId: S.nextId, joins: S.joins, pulls: S.pulls, insert: S.insert, box: S.box, two: S.two, hand: S.hand, spare: S.spare, slice_at: S.sliceAt ?? null, slice_turn: sliceDeg(), pieces: S.T ? S.T.pieces.length : 0, dims: S.scan && S.scan.size });
 let autoT = null, autoLast = "";
 function autosaveSoon() {
   if (!S.scan || S.step !== "cut") return;
   clearTimeout(autoT);
   autoT = setTimeout(() => {
-    const L = layoutNow(), key = JSON.stringify([L.cuts, L.joins, L.pulls, L.insert, L.slice_at, L.box, L.two]);
+    const L = layoutNow(), key = JSON.stringify([L.cuts, L.joins, L.pulls, L.insert, L.slice_at, L.box, L.two, L.spare]);
     if (key === autoLast) return;
     autoLast = key;
     api("/api/layouts", { op: "auto", layout: L }).catch(() => {});
@@ -1863,6 +1868,7 @@ function applyLayout(L) {
   S.active = S.cuts.length ? S.cuts[S.cuts.length - 1].id : null;
   S.selCuts = new Set(S.active != null ? [S.active] : []); S.selSegs.clear(); S.selPieces.clear();
   if (L.insert) { S.insert = { ...insDefaults(), ...L.insert }; insFill(); }
+  if (L.spare) spareTake(L.spare); // a layout saved before there were any leaves the ones there are
   boxTake(L.box); twoTake(L.two); handTake(L.hand);
   S.sliceAt = L.slice_at ?? null;
   S.sliceTurn = sliceDeg(L.slice_turn);
@@ -1988,7 +1994,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   S.scan = info;
   if (AIR && AIR.r) airReset(); // the red map was for the scan as it was
   advReset(); // so was the mold advice
-  boxReset(keepCuts); twoReset(keepCuts); handReset(keepCuts);
+  spareReset(keepCuts); boxReset(keepCuts); twoReset(keepCuts); handReset(keepCuts);
   resScan();
   CAST = info.cast; castSeq++; castShown();
   $("#fileName").textContent = info.file || info.name;
@@ -2016,6 +2022,8 @@ async function showScan(info, keepCuts, restore, quiet) {
   latexTri = prepTriangles(g.attributes.position.array, new Set(info.buried));
   latexBins = binFaces(latexTri);
   await skinLoad();
+  SPARE.parts.clear(); SPARE.key = ""; // what was worked out before was for the model as it stood
+  spareDraw(); spareRender();
   maskNewMesh(info);
   pullCache = {};
   grid.position.set(0, 0, 0);
@@ -3441,7 +3449,7 @@ function skinSet(v) {
     try { r = await api("/api/prep", { op: "skin", value: want }); } catch (e) { skinFill(); throw e; }
     const planes = new Map(S.cuts.map((c, i) => [c.id, S.T?.info[i]?.valid ? S.T.info[i].d : null]));
     S.scan.skin = r.skin; CAST = r.cast; castSeq++; showCast();
-    await skinLoad();
+    await skinLoad(); spareDraw();
     pullCache = {};
     if (S.cuts.length) refit(planes);
     renderCuts(); refresh(); updatePour(); renderOutliner(); scanMarked();
@@ -4044,7 +4052,7 @@ function boxSpec() {
 // and sized since, so undo, saved layouts and opening the scan again all find it in its place
 const scanFrame = () => new THREE.Matrix4().set(...(S.scan?.frame || [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]).flat());
 const spotOnModel = (p) => new V3(...p).applyMatrix4(scanFrame());
-const boxKey = () => JSON.stringify([boxSpec(), ADV.opt?.limits.filter((l) => (isPlaster(S.box?.method || "") ? /^(box|relief|plaster_[wkcd])/ : /^(box|block|relief)/).test(l.id)).map((l) => l.value), S.settings?.pour_d_mm, S.settings?.vent_d_mm, S.settings?.vent_min_mm3, S.settings?.bed_mm, S.settings?.bed_d_mm, S.settings?.bed_h_mm]);
+const boxKey = () => JSON.stringify([boxSpec(), ADV.opt?.limits.filter((l) => (isPlaster(S.box?.method || "") ? /^(box|relief|plaster_[wkcd])/ : /^(box|block|relief)/).test(l.id)).map((l) => l.value), S.settings?.pour_d_mm, S.settings?.vent_d_mm, S.settings?.vent_min_mm3, S.settings?.bed_mm, S.settings?.bed_d_mm, S.settings?.bed_h_mm, boxSpec().parting ? 0 : S.spare]);
 function boxTake(b) { // undo, a saved layout, or a scan opened again
   S.box = { ...boxDefaults(), ...b };
   boxRender();
@@ -4324,6 +4332,178 @@ async function showBoxBuild(res) {
   renderOutliner();
 }
 
+// ------------------------------------------------------------ places seams keep off
+// Marked by hand on the model, with a click or by brushing over it: a face, or
+// whatever else must not have a seam. They are part of the layout and stay where
+// they are on the scan as loaded (as the pour opening does), so turning, sizing,
+// undo and opening the scan again find them in place. Every request takes them to
+// the engine (api), and what the screen looks for itself goes by spareMarks().
+var SPARE = { picking: false, stroke: null, parts: new Map(), key: "", marks: [] }; // var: the render loop and showScan run before this line
+const spareNow = () => placesAt(S.spare || [], S.scan?.frame || [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]);
+const sparePart = (tri, kind, d, off) => { // each disc is worked out once for each surface
+  const key = `${kind}|${off}|${d.map((v) => v.toFixed(2)).join()}`;
+  if (!SPARE.parts.has(key)) { if (SPARE.parts.size > 3000) SPARE.parts.clear(); SPARE.parts.set(key, discPart(tri, d, off)); }
+  return SPARE.parts.get(key);
+};
+function spareMarks() { // [{id, pts, area}] on the model itself, as crossing() takes them
+  if (!S.spare?.length || !latexTri) return [];
+  const key = JSON.stringify([S.spare, S.scan?.frame]);
+  if (SPARE.key !== key) {
+    SPARE.key = key;
+    SPARE.marks = spareNow().map((q) => {
+      const parts = q.discs.map((d) => sparePart(latexTri, "model", d, 0)), all = parts.reduce((n, p) => n + p.pts.length / 3, 0), step = Math.max(1, Math.floor(all / 4000)), pts = [];
+      parts.forEach((p) => { for (let i = 0; i < p.pts.length; i += 3 * step) pts.push(p.pts[i], p.pts[i + 1], p.pts[i + 2]); });
+      return { id: q.id, pts: Float32Array.from(pts), area: spareArea(q, parts) };
+    });
+  }
+  return SPARE.marks;
+}
+function spareArea(q, parts) { // discs along a stroke lie over one another: a triangle counts for the first disc it is in
+  let a = 0;
+  parts.forEach((p, k) => {
+    const n = p.pts.length / 3; if (!n) return;
+    let own = 0;
+    for (let i = 0; i < p.pts.length; i += 3) if (!q.discs.slice(0, k).some((d) => (p.pts[i] - d[0]) ** 2 + (p.pts[i + 1] - d[1]) ** 2 + (p.pts[i + 2] - d[2]) ** 2 < d[6] ** 2)) own++;
+    a += p.area * own / n;
+  });
+  return a;
+}
+const spareOff = () => (outMesh && outMesh !== latexMesh ? (+S.scan?.skin?.thickness_mm || 0) + (+S.scan?.skin?.clearance_mm || 0) : 0);
+function spareDraw() { // the marks on the model, and on the planned skin where that covers it
+  const g = groups.spare; if (!g) return;
+  dispose(g); g.clear();
+  $("#tSpareRow").hidden = !S.spare?.length;
+  if (!S.spare?.length || !latexTri) return;
+  const off = spareOff();
+  for (const [kind, tri, by] of [["model", latexTri, 0], ...(off ? [["skin", EDGES?.plain?.tri || outTri, off]] : [])]) {
+    const parts = spareNow().flatMap((q) => q.discs.map((d) => sparePart(tri, kind === "model" ? kind : outMesh.uuid, d, by).pos)), all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let k = 0; parts.forEach((p) => { all.set(p, k); k += p.length; });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(all, 3)); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: "#4fb3bf", roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    m.userData.kind = kind; m.renderOrder = 1; g.add(m);
+  }
+}
+function spareVis() { // every frame, like the rest of the scene list
+  const g = groups.spare; if (!g?.children.length) return;
+  g.visible = S.step === "cut" && curTab() !== "mask" && !insViewOn() && ($("#tSpare").checked || SPARE.picking);
+  const skin = !!(outMesh && outMesh !== latexMesh && groups.skin.visible && outMesh.visible);
+  g.children.forEach((m) => { m.visible = (m.userData.kind === "skin") === skin; m.scale.copy(groups.latex.scale); });
+}
+const spareCrossed = () => { // "Cut 1 crosses place 2. Cut 3 crosses places 1 and 2."
+  const T = S.T; if (!T?.crossed?.length) return "";
+  return T.crossed.map(([, ids], i) => (ids.length ? `Cut ${i + 1} crosses ${saidPlaces(ids)}.` : "")).filter(Boolean).join(" ");
+};
+function spareSay() { // under the list: which cuts run across what is marked
+  const box = $("#spareWhy"); if (!box) return;
+  const has = S.spare?.length && S.cuts.length, said = has ? spareCrossed() : "", wait = has && EDGES?.wait && S.two?.line !== "flat" && twoMore().length === 0;
+  const html = !has ? "" : wait ? `<li><span>The parting line is being worked out.</span></li>` : said ? `<li class="less"><span>${said} Find best first cut, Slice automatically and Suggest a parting cut look for cuts that keep off.</span></li>` :
+    `<li class="good"><span>Every cut keeps off ${S.spare.length > 1 ? "the marked places" : "the marked place"}.</span></li>`;
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+function spareSuggested(sg, what) { // a suggested cut that could not keep off, or that costs something
+  const k = sg?.kept_off; if (!k) return;
+  if (k.crossed.length) toast(`No ${what} that was tried keeps off every marked place. This one crosses ${saidPlaces(k.crossed)}.`);
+  else if (sg.overhang_pct - k.free_pct >= 0.5) toast(`This cut keeps off the marked ${S.spare.length > 1 ? "places" : "place"}. It leaves ${slicePct(sg.overhang_pct)} overhang. The best cut without the mark${S.spare.length > 1 ? "s" : ""} leaves ${slicePct(k.free_pct)}.`, true);
+}
+function spareRender() {
+  const n = S.spare?.length || 0, on = SPARE.picking;
+  $("#spareSum").textContent = n ? `${n} marked` : "";
+  $("#sparePick").textContent = on ? "Done" : n ? "Mark another place" : "Mark a place"; $("#sparePick").setAttribute("aria-pressed", String(on));
+  $("#spareHow").hidden = !on;
+  $("#spareList").innerHTML = spareMarks().map((q) => `<div class="spare-row"><span>Place ${q.id}</span><span class="mono faint">${(q.area / 100).toFixed(q.area < 1000 ? 1 : 0)} cm²</span><button type="button" class="btn sm" data-spare="${q.id}" aria-label="Remove place ${q.id}">Remove</button></div>`).join("") +
+    (n > 1 ? `<button type="button" class="btn sm" id="spareNone">Remove all</button>` : "");
+  spareSay();
+}
+function spareTake(v) { // undo, a saved layout, or a scan opened again
+  const was = JSON.stringify(S.spare || []);
+  S.spare = JSON.parse(JSON.stringify(v || []));
+  if (JSON.stringify(S.spare) !== was) spareChanged(true);
+}
+function spareReset(keep) { // the model changed: turned and sized it keeps its places, another scan brings its own
+  sparePick(false);
+  if (!keep || !S.spare) S.spare = JSON.parse(JSON.stringify(S.scan?.layouts?.auto?.spare || []));
+}
+function spareChanged(quiet) { // what was worked out with other places is put right
+  spareDraw(); spareRender();
+  if (ADV?.r) { ADV.again = S.scan?.name; if (!SPARE.picking) advReset(); else SPARE.advice = true; }
+  if (quiet) return;
+  if (S.T) refresh({ keepHandle: true });
+  if (!SPARE.picking) spareAfter();
+}
+function spareAfter() { // a flange or a box shown for the places as they were is worked out again
+  if (SPARE.advice) { SPARE.advice = false; ADV.again = S.scan?.name; advReset(); }
+  boxRender(); twoRender(); boxOpen(); twoOpen();
+}
+function sparePick(on) {
+  if (SPARE.picking === on) return;
+  SPARE.picking = on; SPARE.stroke = null; canvas.style.cursor = on ? "crosshair" : ""; maskRing(null, null);
+  if (on && innerWidth < 760) scrollTo(0, 0);
+  if (!latexMesh) return;
+  spareRender(); if (S.T) refresh({ keepHandle: true });
+  if (!on) spareAfter();
+}
+const spareSize = () => clamp(+$("#spare_mm").value || 30, 2, 1000);
+function spareHit(xy) { // the place on the model under the pointer, through the planned skin where that covers it
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(xy[0] / r.width * 2 - 1, -(xy[1] / r.height) * 2 + 1), camera);
+  const at = ray.intersectObject(latexMesh, false)[0]; if (at) return at;
+  const off = spareOff(), over = off && ray.intersectObject(outMesh, false)[0]; // past the edge of the original, but on its skin
+  if (!over) return null;
+  const n = over.face.normal.clone().negate(), back = new THREE.Raycaster(over.point.clone(), n, 0, 4 * off);
+  back.layers.enableAll();
+  return back.intersectObject(latexMesh, false)[0] || null;
+}
+function spareAdd(hit) {
+  const r = spareSize() / 2, k = SPARE.stroke, p = hit.point, last = k.last;
+  if (last && last.distanceTo(p) < 0.4 * r) return;
+  let q = S.spare.find((x) => x.id === k.id);
+  if (q && q.discs.length >= 400) return;
+  const inv = scanFrame().invert(), n = hit.face.normal.clone(), at = p.clone().applyMatrix4(inv), f = Math.cbrt(Math.abs(inv.determinant()));
+  if (n.dot(ray.ray.direction) > 0) n.negate(); // a face the wrong way round in the file
+  n.transformDirection(inv);
+  if (!q) S.spare = [...S.spare, q = { id: k.id, discs: [] }];
+  q.discs.push([...at.toArray(), ...n.toArray(), r * f].map((v) => +v.toFixed(4)));
+  k.last = p.clone();
+  spareDraw();
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (!SPARE.picking || !latexMesh || e.button !== 0 || e.shiftKey) return;
+  const xy = screenXY(e), hit = spareHit(xy);
+  if (!hit) return; // beside the model: turn the view as usual
+  e.stopImmediatePropagation(); e.preventDefault();
+  const p = hit.point, on = spareNow().find((q) => q.discs.some((d) => (d[0] - p.x) ** 2 + (d[1] - p.y) ** 2 + (d[2] - p.z) ** 2 < d[6] ** 2)); // from within a place that place grows
+  if (!on && (S.spare || []).length >= 20) { toast("There can be 20 marked places at most. Remove one first."); return; }
+  orbit.enabled = false; canvas.setPointerCapture(e.pointerId);
+  mark(null);
+  S.spare = JSON.parse(JSON.stringify(S.spare || []));
+  SPARE.stroke = { id: on ? on.id : Math.max(0, ...S.spare.map((q) => q.id)) + 1, xy, last: null };
+  spareAdd(hit); spareRing(xy, hit);
+}, true);
+function spareRing(xy, hit) { const was = [MASK.size, MASK.brush]; MASK.size = spareSize() / 2; MASK.brush = "add"; maskRing(xy, hit); [MASK.size, MASK.brush] = was; }
+canvas.addEventListener("pointermove", (e) => {
+  if (!SPARE.picking || !latexMesh) return;
+  const xy = screenXY(e), k = SPARE.stroke;
+  if (!k) { if (!e.buttons) spareRing(xy, spareHit(xy)); return; }
+  const steps = Math.max(1, Math.ceil(Math.hypot(xy[0] - k.xy[0], xy[1] - k.xy[1]) / 6)); // a quick stroke leaves no gaps
+  let hit = null;
+  for (let s = 1; s <= steps; s++) { hit = spareHit([k.xy[0] + (xy[0] - k.xy[0]) * s / steps, k.xy[1] + (xy[1] - k.xy[1]) * s / steps]); if (hit) spareAdd(hit); }
+  k.xy = xy; spareRing(xy, hit);
+}, true);
+const spareEnd = (e) => { if (!SPARE.stroke) return; SPARE.stroke = null; orbit.enabled = true; canvas.releasePointerCapture?.(e.pointerId); e.stopImmediatePropagation(); spareChanged(); };
+canvas.addEventListener("pointerup", spareEnd, true);
+canvas.addEventListener("pointercancel", spareEnd, true);
+canvas.addEventListener("pointerleave", () => { if (SPARE.picking && !SPARE.stroke) maskRing(null, null); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && SPARE.picking) { sparePick(false); e.stopImmediatePropagation(); } }, true);
+$("#sparePick").onclick = () => sparePick(!SPARE.picking);
+$("#spareList").addEventListener("click", (e) => {
+  const id = +e.target.dataset?.spare, all = e.target.id === "spareNone"; if (!id && !all) return;
+  mark(null); S.spare = all ? [] : S.spare.filter((q) => q.id !== id); spareChanged();
+});
+function sparePlace(t) { // one panel, on the two tabs it matters on
+  if (SPARE.picking && t !== "cuts" && t !== "mold") sparePick(false);
+  const slot = $(`[data-spare-slot="${t}"]`); if (slot) slot.append($("#sparePanel"));
+}
+
 // ------------------------------------------------------------ two-piece skin
 // A skin brushed in two halves against a printed flange. The choice is part of
 // the layout; the engine works out the flange, both halves and the rubber, and
@@ -4354,7 +4534,7 @@ function twoSpec() { // what a build gets, or null
   return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" || contourStyle() ? "flat" : "shape", ...(twoMore().length ? { more: twoMore().map(seamSpec) } : {}) } : null; // the strips of a contour shell run along flat cuts
 }
 const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
-  ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k])]);
+  ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k]), spec?.line === "shape" && !spec.more ? S.spare : 0]);
 // ---- the rubber edges on the Cuts tab
 // With the two-piece skin on, what catches is counted on the skin with its
 // edges and keys, the surface the engine carves the shell round. The engine
@@ -4557,6 +4737,7 @@ async function twoSuggestCut(marked, given) { // the upright cut that leaves the
     placeFromPoint(c, point); c.auto = true;
     S.two = { ...S.two, cut: c.id }; S.active = c.id; S.selCuts = new Set([c.id]);
     renderCuts(); refresh(); autosaveSoon();
+    if (!given) spareSuggested(sg, "upright cut");
   });
   twoRender();
 }
@@ -4591,10 +4772,13 @@ async function twoSuggestMore(count, marked) { // the seams that free the most, 
       const got = last = await api("/api/second_seam", { two_piece: twoSpec() });
       twoSeamAt(got);
     }
+    const K = last.kept_off, kept = !K ? "" : K.crossed.length ? ` No place for this seam keeps off ${saidPlaces(K.crossed)}, so it crosses ${K.crossed.length > 1 ? "them" : "it"}.` :
+      K.held < last.held ? ` Another seam would free ${advPlural(last.held - K.held, "more gap")}, but it would cross a marked place.` : "";
     const free = last.held_two - last.held, piece = (v) => `${v}% of the surface still catches`;
     TWO.said = last && { id: S.two.more.at(-1), text: count > 1 ? null : last.held_two ? (free ? `It frees ${free === last.held_two ? (free > 1 ? `all ${free} closed gaps` : "the closed gap") : `${free} of ${last.held_two} closed gaps`} that two halves leave locked.` :
       `Two halves leave ${advPlural(last.held_two, "closed gap")} locked, and a second seam does not free ${last.held_two > 1 ? "them" : "it"} either. Fill ${last.held_two > 1 ? "them" : "it"} with a gap web on the Scan tab.`) :
       `Two halves already part in every closed gap, so a second seam is not needed for that. ${piece(last.catch_pct)} with it, ${last.catch_two}% with two halves.` };
+    if (TWO.said && kept) TWO.said.text = (TWO.said.text || "") + kept;
     renderCuts(); refresh({ keepHandle: true }); autosaveSoon();
   });
 }
@@ -5071,6 +5255,7 @@ function showTab(t) {
   tabScroll[was] = sc.scrollTop;
   pane.dataset.tab = t;
   $$("#ptabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+  sparePlace(t);
   sc.scrollTop = tabScroll[t] || 0;
   if (t !== "scan" && KEEP?.on) keepOff();
   drawSizer();
@@ -7641,7 +7826,7 @@ var HID = new Set();
 var OL = { open: new Set(["shell", "split", "insert", "cut-scan", "cut-guides"]), closed: new Set(), sel: null };
 function applyHidden() {
   if (!HID) return;
-  skinVis(); boxVis(); twoVis(); handVis(); marksVis();
+  skinVis(); boxVis(); twoVis(); handVis(); marksVis(); spareVis();
   if (HID.has("latex") && S.step === "cut") groups.latex.visible = false;
   for (const g of [groups.pieces, groups.slices]) g.children.forEach((m) => { m.visible = !HID.has(m.userData.name) && !boxHides(m.userData) && !twoHides(m.userData); });
   groups.plates.children.forEach((pl) => pl.children.forEach((m) => { if (m.userData.name) m.visible = !HID.has(m.userData.name); }));
