@@ -16,6 +16,7 @@ import math
 import numpy as np
 from mathutils import Vector
 
+import keepoff
 import mold_shell as ms
 import plaster
 
@@ -58,6 +59,7 @@ class Search:
     def __init__(self, pull, floor, t, seed=1):
         """pull: plaster._Pull of the model (what is inside it, how deep a piece may catch)."""
         self.pull, self.floor = pull, floor
+        self.keep = keepoff.now()  # the places marked for seams to keep off: no cut is tried across one
         self.order = np.random.default_rng(seed).permutation(len(pull.pts))[:SPOTS]
         k = self.order[:FIRST]
         self.ways, self.turns = _ways(pull.nrm, np.ones(len(pull.nrm))), _turns()
@@ -107,7 +109,7 @@ class Search:
         if key in self.kept:
             return self.kept[key]
         ok, idx = self.open_(hs), np.nonzero(mask)[0]
-        total = self.w.sum()
+        total, K = self.w.sum(), self.keep and self.keep.within([hs])
         corners = np.array([[(self.lo, self.hi)[b >> i & 1][i] for i in range(3)] for b in range(8)])
 
         def facing(n):
@@ -131,6 +133,8 @@ class Search:
             for p, m in hs:
                 if abs(float(m @ n)) > 0.9:
                     good &= np.abs(mid - float(p @ n)) > THIN_MM
+            if K:
+                good &= K.cut(n, mid) == 0
             if not good.any():
                 return None
             cost = np.where(good, cost, np.inf)

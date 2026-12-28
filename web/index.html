@@ -70,6 +70,7 @@
       <label for="tHand" id="tHandRow" hidden><input id="tHand" type="checkbox" checked> Hand-laid mother mold</label>
       <label for="tBox" id="tBoxRow" hidden><input id="tBox" type="checkbox" checked> Mold box</label>
       <label for="tSeam"><input id="tSeam" type="checkbox" checked> Seam cards</label>
+      <label for="tSpare" id="tSpareRow" hidden><input id="tSpare" type="checkbox" checked> Marked places</label>
       <label for="tMarks" id="tMarksRow" hidden><input id="tMarks" type="checkbox" checked> Mold findings</label>
       <label for="tMaskArea"><input id="tMaskArea" type="checkbox" checked> Paint mask area</label>
       <label for="tMask"><input id="tMask" type="checkbox" checked> Built paint mask</label>
@@ -467,6 +468,7 @@
             <button type="button" class="btn slice-go" id="advGo">Recommend a mold</button>
             <div id="advOut" aria-live="polite"></div>
             <h2>Mold design</h2>
+            <div data-spare-slot="mold"></div>
             <details class="group" id="twoPanel">
               <summary><span>Skin in pieces</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="A brushed skin in two or more pieces. A printed flange stands against the original along an upright cut. Brush the first half over the original and onto the flange, remove the flange, then brush the second half against the edge of the first. If two halves leave a closed gap locked, a second seam divides one side again, at a right angle to the first, with its own flange. A third seam can divide the other side. Keys on the flanges align the pieces. The mother mold has room for both edges and clamps them shut. Move or turn the parting cut on the Cuts tab. Set key size and spacing under Limits.">?</span><span class="sum-meta mono" id="twoSum"></span></summary>
               <div class="group-body">
@@ -619,6 +621,19 @@
           <div data-in="cuts" class="multisplit" id="multiSplit" hidden></div>
           <div data-in="cuts" id="pieces" class="pieces"></div>
           <div data-in="cuts" class="lockwarn" id="lockWarn" role="status" hidden></div>
+
+          <div data-in="cuts" data-spare-slot="cuts">
+            <details class="group" id="sparePanel">
+              <summary><span>Keep seams off</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Mark a place that no seam should cross, such as a face. Suggested cuts, a parting line that follows the shape, further seams and suggested seam cards keep 3 mm away from it, and a message says so when they cannot. Cuts placed by hand stay where they are. The marks stay in place when the model is turned or sized, and are saved with the layout.">?</span><span class="sum-meta mono" id="spareSum"></span></summary>
+              <div class="group-body">
+                <div class="fields"><label for="spare_mm">Brush size (mm)<input id="spare_mm" type="number" step="any" min="2" max="1000" value="30"></label></div>
+                <button type="button" class="btn slice-go" id="sparePick" aria-pressed="false">Mark a place</button>
+                <p class="adv-note" id="spareHow" role="status" hidden>Click the model, or drag over it. Drag beside the model to turn the view.</p>
+                <div id="spareList" class="spare-list"></div>
+                <ul class="adv-list" id="spareWhy" role="status"></ul>
+              </div>
+            </details>
+          </div>
 
           <details class="group" id="layoutsBox" data-in="cuts">
             <summary><span>Saved layouts</span><span class="help" tabindex="0" role="button" aria-label="Help" data-tip="The cuts you are working on are also kept as you go, and come back when you open this scan again.">?</span><span class="sum-meta mono" id="layoutsSum"></span></summary>

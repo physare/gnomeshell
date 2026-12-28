@@ -56,6 +56,7 @@ import handlaid  # noqa: E402
 import photoscan  # noqa: E402
 import marker_sheet  # noqa: E402
 import cleanup as scanclean  # noqa: E402
+import keepoff  # noqa: E402
 import paint_mask  # noqa: E402
 import measure  # noqa: E402
 import advisor  # noqa: E402
@@ -75,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.47.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.49.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -578,7 +579,7 @@ def _job_load(stl_bytes, filename, resave=True, prepared=False, quick=False):
         prep = {"loaded_dims": [round(x, 2) for x in latex.dimensions]}
         _write_json(os.path.join(folder, "prep.json"), prep)
     # how the model was turned, sized and moved since the scan was loaded: what is placed on it is kept in the loaded scan's own place
-    STATE["frame"] = _frame_of(prep) if use_prep else Matrix.Identity(4)
+    STATE["frame"], STATE["keep_off"] = _frame_of(prep) if use_prep else Matrix.Identity(4), []
     if grow != 1 and use_prep:
         STATE["frame"] = Matrix.Scale(grow, 4) @ STATE["frame"]
         _frame_keep()
@@ -758,10 +759,37 @@ def _two_key(latex, two, settings):
     lim = {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith("flange_") or k == "thin_skin_overhang"}
     keys = FLANGE_KEYS + ("pour_extend_mm", "pour_flare_deg", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg")
     lim.update({k: v["value"] for k, v in _advisor_data()["limits"].items() if _follows(two) and k in BEND_LIMITS})
-    return json.dumps([_shape_key(latex), _spouts(latex), _skin(latex), two["point"], two["normal"], _follows(two), seams.more(two), lim, {k: settings.get(k) for k in keys}])
+    return json.dumps([_shape_key(latex), _spouts(latex), _skin(latex), two["point"], two["normal"], _follows(two), seams.more(two), lim, {k: settings.get(k) for k in keys}, _keep_key() if _follows(two) else []])
 
 
 BEND_LIMITS = ("detail_mm", "thin_mm")
+
+
+# Places marked by hand for seams to keep off (keepoff.py). The screen keeps them
+# with the layout, in the loaded scan's own place, and sends them along with what
+# it asks for; every search on the model that is loaded finds them through keepoff.now.
+def _keep_places():
+    """The marked places on the model as it stands now."""
+    return keepoff.moved(STATE.get("keep_off") or [], STATE.get("frame") or Matrix.Identity(4))
+
+
+def _keep_key():
+    """What was worked out with other marked places is not the same."""
+    return [[round(v, 2) for v in d] for q in _keep_places() for d in [[q["id"]], *q["discs"]]]
+
+
+def _keep_now():
+    if not STATE.get("keep_off") or not STATE.get("latex") or STATE["latex"] not in bpy.data.objects:
+        return None
+    latex = bpy.data.objects[STATE["latex"]]
+    key = [latex.data.as_pointer(), len(latex.data.vertices), [tuple(c) for c in latex.bound_box], [tuple(r) for r in latex.matrix_world], _keep_key()]  # cheap: it is asked often
+    had = STATE.get("keep_made") or {}
+    if had.get("key") != key:
+        STATE["keep_made"] = had = {"key": key, "K": keepoff.KeepOff(*ms._world_tris(latex), _keep_places())}
+    return had["K"]
+
+
+keepoff.provider = _keep_now
 
 
 def _follows(two):
@@ -777,15 +805,17 @@ def _bend(latex, two, settings, gaps=None):
         return None
     flange.plane(two)
     lim, W = {k: v["value"] for k, v in _advisor_data()["limits"].items()}, float(settings["flange_w_mm"])
-    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS]]), STATE.setdefault("bends", [])
+    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS], _keep_key()]), STATE.setdefault("bends", [])
     B = next((b for k, b in kept if k == key), None)
     if B is None:
         gaps = _gaps_of(latex) if gaps is None else gaps
         progress("Finding a parting line that follows the shape")
         H = float(latex.dimensions.z) + W
         B = bends.find(*ms.outside(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex))
-        kept.append((key, B))
-        del kept[:-4]
+    else:
+        kept[:] = [q for q in kept if q[0] != key]  # the last one asked for goes last (_line)
+    kept.append((key, B))
+    del kept[:-4]
     return B if B.report["worth"] else None
 
 
@@ -2864,7 +2894,7 @@ def job_suggest(max_tilt):
     latex = _latex()
     progress("Finding the best cut")
     res = ms.suggest_cut(_outer_or_scan(latex)[0], max_tilt_deg=float(max_tilt), verbose=False)
-    return {"point": list(res["point"]), "normal": list(res["normal"]), "overhang_pct": round(res["overhang_pct"], 2)}
+    return {"point": list(res["point"]), "normal": list(res["normal"]), "overhang_pct": round(res["overhang_pct"], 2), "kept_off": res.get("kept_off")}
 
 
 def job_held(pieces, two=None):
@@ -3224,6 +3254,7 @@ def _printed_now(latex, s, data):
 
 def _advice_key(latex, s, lim):
     return ["places 8", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+        _keep_key() + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "plaster_catch_mm", "plaster_pieces", "box_seat_mm", "slit_latex", "slit_urethane", "slit_silicone", "gaps_many")]
 
 
@@ -3720,14 +3751,50 @@ def job_sheet(v):
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     data = advisor.with_products(data, advice["picks"])
+    sid = v.get("id") if v.get("id") in SHEETS else uuid.uuid4().hex[:12]  # the same sheet again, once its pictures are made
+    old, compared = SHEETS.get(sid) or {}, v.get("compare") or {}
     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
+               rev=old.get("rev", 0) + 1, pending=bool(v.get("pending")), progress=None, at=time.time(), photo=_sheet_photo(STATE["name"], method),
+               compare={"data": compared["data"]} if str(compared.get("data") or "").startswith("data:image/") else None,
                picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
                pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None, pieces_mother=v.get("pieces_mother"))
-    sid = uuid.uuid4().hex[:12]
     SHEETS[sid] = out
     for k in list(SHEETS)[:-30]:
         del SHEETS[k]
     return {"id": sid}
+
+
+def _sheet_photo(name, method):
+    """The photo of the newest result recorded for this scan with this method: {"data", "date"}, or None."""
+    try:
+        store = _results()
+        for r in sorted(store.read()["results"], key=lambda r: r["created"], reverse=True):
+            if r.get("scan") == name and r["result"]["method"] == method and r.get("photos"):
+                path = store.photo(r["id"], r["photos"][0]["id"])
+                if path:
+                    with open(path, "rb") as f:
+                        return {"data": "data:image/jpeg;base64," + base64.b64encode(f.read()).decode("ascii"), "date": r["created"]}
+    except (RuntimeError, OSError):
+        pass  # the results can't be read: the sheet does without
+    return None
+
+
+def sheet_progress(v):
+    """What the app's window says about the pictures it is still making for a sheet."""
+    d = SHEETS.get(v.get("id"))
+    if d:
+        d.update(progress=str(v.get("text") or "")[:300] or None, pending=not v.get("done"), at=time.time())
+    return {"ok": bool(d)}
+
+
+def sheet_state(sid):
+    d = SHEETS.get(sid)
+    return {"gone": True} if not d else {"rev": d["rev"], "pending": d["pending"], "progress": d["progress"], "quiet_s": round(time.time() - d["at"])}
+
+
+def sheet_data(sid):
+    d = SHEETS.get(sid)
+    return dict({k: x for k, x in d.items() if k != "folder"}, id=sid) if d else {"gone": True}
 
 
 def _hand_now(latex, v, args, s, method, built):
@@ -3754,9 +3821,7 @@ def sheet_page(sid):
     """The sheet's page with its contents in it, so it is whole as soon as it opens."""
     with open(os.path.join(WEB, "sheet.html"), encoding="utf-8") as f:
         page = f.read()
-    d = SHEETS.get(sid)
-    d = {k: x for k, x in d.items() if k != "folder"} if d else {"gone": True}
-    return page.replace("/*SHEET*/null", json.dumps(dict(d, id=sid)).replace("<", "\\u003c"))
+    return page.replace("/*SHEET*/null", json.dumps(dict(sheet_data(sid), id=sid)).replace("<", "\\u003c"))
 
 
 def sheet_pdf(v):
@@ -3773,7 +3838,7 @@ def sheet_pdf(v):
     with tempfile.TemporaryDirectory(prefix="gnomesheet_", ignore_cleanup_errors=True) as tmp:
         made = os.path.join(tmp, "sheet.pdf")
         cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer", f"--user-data-dir={os.path.join(tmp, 'profile')}",
-               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}"]
+               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}{'' if v.get('pictures', True) else '&pics=0'}"]
         if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
             cmd.insert(1, "--no-sandbox")
         try:
@@ -4226,6 +4291,7 @@ def worker_main(job_path):
         if job.get("spouts"):
             latex["spouts"] = json.dumps(job["spouts"])
         latex["skin"] = json.dumps(job.get("skin") or {})
+        STATE["keep_off"] = (a.get("look") or a).get("keep_off") or []  # as they lie on the scan this works from
         if a.get("look"):
             res = _pieces_look(latex, a["look"])
         elif a.get("send") == "shell":
@@ -4302,7 +4368,7 @@ def pieces_start(args):
     s = load_settings()
     s.update({k: v for k, v in (args.get("settings") or {}).items() if k in s})
     check_settings(s)
-    args = dict(args, settings={k: v for k, v in s.items() if k != "gnomework_token"})
+    args = dict(args, settings={k: v for k, v in s.items() if k != "gnomework_token"}, keep_off=_keep_places())
     shape, path, spouts = run_job(job_pieces_scan)  # it waits its turn instead of turning away what is pressed next
     key = _pieces_key(shape, args, spouts, {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(PIECES_LIMITS)})
     with PIECES["lock"]:
@@ -4831,6 +4897,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, builds_list())
         if p == "/api/pieces":
             return self._send(200, pieces_state(int(self.path.partition("?id=")[2] or 0)))
+        if p == "/api/sheet_state":
+            return self._send(200, sheet_state(self.path.partition("?id=")[2]))
+        if p == "/api/sheet_data":
+            return self._send(200, sheet_data(self.path.partition("?id=")[2]))
         if p == "/api/tabs":
             return self._send(200, tabs_load())
         if p == "/api/info":
@@ -4891,6 +4961,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = self._busy(job_load, body, unquote(self.headers.get("X-Filename", "scan.stl")))
                 return self._send(200, res)
             data = json.loads(body or b"{}")
+            if isinstance(data, dict) and "keep_off" in data:  # what is marked on the model shown, for whatever is asked for with it
+                STATE["keep_off"] = keepoff.clean(data.pop("keep_off"))
             if p == "/api/update_check":
                 return self._send(200, update_check(bool(data.get("force"))))
             if p == "/api/update_install":
@@ -4973,7 +5045,7 @@ class Handler(BaseHTTPRequestHandler):
                 snap = lambda path: self._busy(job_snapshot, path)  # noqa: E731
                 return self._send(200, build_enqueue({"cuts": data["cuts"], "settings": settings, "pieces": data.get("pieces"),
                                                       "frame": data.get("frame"), "slices_only": bool(data.get("slices_only")),
-                                                      "insert": data.get("insert"), "seam_cards": data.get("seam_cards"), "two_piece": data.get("two_piece") or None, "box": data.get("box") or None,
+                                                      "insert": data.get("insert"), "seam_cards": data.get("seam_cards"), "two_piece": data.get("two_piece") or None, "box": data.get("box") or None, "keep_off": _keep_places(),
                                                       "send": data.get("send") if data.get("send") in ("shell", "parts", "box", "flange", "shims") else "test" if data.get("send") else False}, snap))
             if p == "/api/mold_box":
                 return self._send(200, self._busy(job_box_preview, data.get("box") or {}))
@@ -4986,6 +5058,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
             if p == "/api/pieces":
                 return self._send(200, pieces_stop() if data.get("stop") else pieces_start(data))
+            if p == "/api/sheet_progress":
+                return self._send(200, sheet_progress(data))
             if p == "/api/pieces_picture":
                 return self._send(200, pieces_picture(data))
             if p == "/api/build_cancel":

@@ -14,6 +14,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+import keepoff
 import limbs
 import mold_shell as ms
 import split as sp
@@ -544,7 +545,10 @@ def suggest(latex_obj, stretch=1.5, rings=None):
     bottom opening; if it has to stretch over a part well bigger round than
     the narrowest part below it (a head over a neck, shoulders over a narrow
     stand), it needs one. The card goes up the plainest side, from the bottom
-    to that bigger part. rings: the model's limbs.Rings, when they're at hand."""
+    to that bigger part, and clear of the places marked for seams to keep off
+    (keepoff.now) where any side is ("crosses": none was).
+    rings: the model's limbs.Rings, when they're at hand."""
+    K = keepoff.now()
     co, tris = ms.outside(latex_obj)
     z0, z1, best, top, low = _tightest(co, tris)
     H = z1 - z0
@@ -562,15 +566,20 @@ def suggest(latex_obj, stretch=1.5, rings=None):
     # the plainest one that runs all the way down: a side that looks into a gap is no use
     scores.sort()
     rough, th = scores[0]
-    line = None
+    line, over = None, None
     for rough_, th_ in scores:
         if rough_ < 1e9 and (line := _up_the_side(co, tris, (cx, cy), (math.cos(th_), math.sin(th_)), top)) is not None:
+            if K and K.hit(line):  # the next plainest may stay clear
+                over, line = over or (line, rough_, th_), None
+                continue
             rough, th = rough_, th_
             break
+    if line is None and over:
+        line, rough, th = over
     d, pt = _beside(co, (cx, cy), th, (z0 + top) / 2)
     more = limbs.openings(latex_obj, None if line is None else thin_line(line, H / 60), rings=rings)
     return {"needed": True, "ratio": max([round(best, 2)] + [o["ratio"] for o in more or []]), "body": round(best, 2), "line": None if line is None else as_list(thin_line(line, H / 150)),
-            "openings": more or [], "limbs_seen": more is not None, "point": [float(x) for x in pt], "out": [d.x, d.y, 0.0],
+            "openings": more or [], "limbs_seen": more is not None, "point": [float(x) for x in pt], "out": [d.x, d.y, 0.0], "crosses": over is not None and line is over[0],
             "top": round(top + 0.15 * (z1 - z0) * 0, 1), "narrow_at": round(low, 1)}
 
 
@@ -586,6 +595,7 @@ def spots(latex_obj, cuts, stretch=1.5, width=50.0, thick=0.56, gap=0.0):
     arm when another side is as plain. A place for the main card
     brings the "openings" that are left with it."""
     co, tris = ms.outside(latex_obj)
+    K = keepoff.now()
     z0, z1, best, top, _ = _tightest(co, tris)
     kw = {"width": width, "thick": thick, "gap": gap}
     R = limbs.Rings(latex_obj)
@@ -623,4 +633,6 @@ def spots(latex_obj, cuts, stretch=1.5, width=50.0, thick=0.56, gap=0.0):
         if look is not None:
             size = len(look["face"]) * look["cell_mm2"] / 100
             out.append({"card": card, "score": round(rough * size, 1), "look": look, "line": as_list(thin_line(line, H / 150)), "openings": left(thin_line(line, H / 60))})
+    if K:  # rather one that stays clear of what is marked
+        out = [q for q in out if not K.hit(q["line"])] or out
     return {"spots": out, "openings": None}

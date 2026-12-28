@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 47, 0),
+    "version": (0, 49, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -56,6 +56,11 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
+
+try:
+    import keepoff
+except ImportError:  # this file on its own, as a Blender add-on
+    keepoff = None
 
 INCH = 25.4
 DEFAULTS = dict(
@@ -503,8 +508,13 @@ class Catching:
 
 def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True, catching=None):
     """Find the flat cut with the least overhang and place it as CUT_auto.
-    catching: this model's Catching, when there is one already.
-    Returns dict(point, normal, overhang_pct, object)."""
+    catching: this model's Catching, when there is one already. Where places are
+    marked for seams to keep off (keepoff.now), the cuts that stay clear of them
+    come first, however much they catch.
+    Returns dict(point, normal, overhang_pct, object, and with marked places
+    kept_off: {"crossed": the places it could not keep off, "free_pct": what
+    catches with the best cut that need not})."""
+    K = keepoff and keepoff.now()
     max_tilt = DEFAULTS["max_tilt_deg"] if max_tilt_deg is None else max_tilt_deg
     co, tris = _world_tris(latex_obj)
     cen, nrm, area = _tri_data(co, tris)
@@ -537,25 +547,38 @@ def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True, catchi
         up, down = [(proj[k], s_area[k]) for k in wrong]
         at = p_cen @ n
         hid_up, hid_down = at[C.held(n)], at[C.held(-n)]
-        for d in np.percentile(proj, np.linspace(30, 70, 9)):
+        ds = np.percentile(proj, np.linspace(30, 70, 9))
+        if K:  # just past each place too, where the cut still runs well through the model
+            lo, hi = np.percentile(proj, (15, 85))
+            ds = np.concatenate([ds, [d for d in K.beside(n) if lo < d < hi]])
+        miss = K.cut(n, ds) if K else np.zeros(len(ds))
+        for d, bad in zip(ds, miss):
             s = float(up[1][up[0] > d].sum() + down[1][down[0] <= d].sum()) + C.spot * int((hid_up > d).sum() + (hid_down <= d).sum())
             # small nudges toward level cuts through the middle
             s_adj = s + total_area * (abs(tilt) * 2e-5)
-            out.append((s_adj, s, n, float(d)))
+            out.append((s_adj, s, n, float(d), float(bad)))
         return out
     C.held_all([])
     cands = [c for some in side_by_side(tried, [(tilt, az) for tilt in tilts for az in range(0, 180, 5)]) for c in some]
-    cands.sort(key=lambda c: c[0])
+    cross = lambda c: (c[4] > 0, c[0] + (c[4] * keepoff.CROSS_PCT / 100 * total_area if c[4] else 0.0))  # noqa: E731
+    cands.sort(key=cross)
 
     # the best few again, on every triangle
-    best = None
-    for s_adj, s, n, d in cands[:12]:
-        side = cen @ n - d > 0
-        raw = C.over(side, n) + C.over(~side, -n)
-        score = s_adj - s + raw
-        if best is None or score < best[0]:
-            best = (score, raw, n, d)
-    _, raw, n, d = best
+    def closest(some):
+        best = None
+        for s_adj, s, n, d, bad in some:
+            side = cen @ n - d > 0
+            raw = C.over(side, n) + C.over(~side, -n)
+            score = s_adj - s + raw
+            rank = cross((score, raw, n, d, bad))
+            if best is None or rank < best[0]:
+                best = (rank, raw, n, d)
+        return best
+    _, raw, n, d = closest(cands[:12])
+    kept = {}
+    if K:
+        any_ = closest([(*c[:4], 0.0) for c in sorted(cands, key=lambda c: c[0])[:4]])
+        kept = {"kept_off": {"crossed": K.crossed(n * d, n), "free_pct": round(float(100.0 * min(raw, any_[1]) / total_area), 2)}}
 
     nv = Vector(n)
     # point on the plane closest to the scan's centre
@@ -567,7 +590,7 @@ def suggest_cut(latex_obj, max_tilt_deg=None, sample=60000, verbose=True, catchi
     if verbose:
         print(f"[mold shell] suggested cut: normal {tuple(round(x, 3) for x in n)}, "
               f"overhang {pct:.2f}% of surface")
-    return dict(point=point, normal=nv, overhang_pct=pct, object=obj)
+    return dict(point=point, normal=nv, overhang_pct=pct, object=obj, **kept)
 
 
 # ------------------------------------------- piece-by-piece splitting
@@ -849,7 +872,10 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
     Each new cut splits one piece, upright (any turn) or level. The kept side
     of a cut (normal side) becomes "<piece id>.<cut id>p", the other side
     "<piece id>.<cut id>n". Returns dict(cuts=[{id, parent, point, normal}],
-    before_pct, after_pct, pulls={piece id: the way it comes off})."""
+    before_pct, after_pct, pulls={piece id: the way it comes off}, blocked: how
+    many pieces stay whole because every cut that helps enough would cross a
+    place marked for seams to keep off)."""
+    K, blocked = keepoff and keepoff.now(), 0
     co, tris = _world_tris(latex_obj)
     cen, nrm, area = _tri_data(co, tris)
     total = float(area.sum())
@@ -872,7 +898,7 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         hs = [h for c in cells for h in c]
         nat = sum((b for _, b in hs), np.zeros(3)) / len(cells)
         over, d = search.best(m, nat, held=search.held(ms_))
-        leaves.append({"id": pc["id"], "hs": hs, "mask": m, "spots": ms_, "nat": nat, "over": over, "pull": d, "stuck": False})
+        leaves.append({"id": pc["id"], "hs": hs, "cells": cells, "mask": m, "spots": ms_, "nat": nat, "over": over, "pull": d, "stuck": False})
     before = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
 
     # upright cuts every 15 degrees plus the box's own axes, and level cuts
@@ -892,11 +918,17 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         L = max(live, key=lambda l: l["over"])
         m, ms_ = L["mask"], L["spots"]
         la, held = float(area[m].sum()), search.held(ms_)
+        K_ = K and K.within(L["cells"])
 
-        def tried(n, m=m, ms_=ms_, L=L, la=la, held=held):
-            """The best place for a cut that faces this way."""
-            along, at, best = cen @ n, spots @ n, None
-            for dval in np.percentile(along[m], np.linspace(12.5, 87.5, 7)):
+        def tried(n, m=m, ms_=ms_, L=L, la=la, held=held, K_=K_):
+            """The best place for a cut that faces this way, and how much is left with the best of
+            those that cross a marked place, which are left out."""
+            along, at, best, over = cen @ n, spots @ n, None, None
+            ds = np.percentile(along[m], np.linspace(12.5, 87.5, 7))
+            if K_:
+                ds = np.concatenate([ds, [d for d in K_.beside(n) if ds[0] < d < ds[-1]]])
+            miss = K_.cut(n, ds) if K_ else np.zeros(len(ds))
+            for dval, bad in zip(ds, miss):
                 side = (along - dval) >= 0
                 mp, mn = m & side, m & ~side
                 ap, an = float(area[mp].sum()), float(area[mn].sum())
@@ -911,13 +943,20 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
                     sc += 0.004 * total
                 if any(abs(n @ hn) > 0.95 for _, hn in L["hs"]):
                     sc += 0.004 * total
+                if bad:
+                    over = sc if over is None else min(over, sc)
+                    continue
                 if best is None or sc < best[0]:
                     best = (sc, n, float(dval), mp, mn, op, on, dp, dn)
-            return best
+            return best, over
+        got = side_by_side(tried, normals) if np.count_nonzero(m) >= 50 else []
         # of equally good ones the first counts, as they stand in the list
-        best = min((b for b in (side_by_side(tried, normals) if np.count_nonzero(m) >= 50 else ()) if b), key=lambda b: b[0], default=None)
-        if best is None or L["over"] - best[0] < max(0.003 * total, gain * L["over"]):
+        best = min((b for b, _ in got if b), key=lambda b: b[0], default=None)
+        over = min((o for _, o in got if o is not None), default=None)
+        enough = max(0.003 * total, gain * L["over"])
+        if best is None or L["over"] - best[0] < enough:
             L["stuck"] = True
+            blocked += over is not None and L["over"] - over >= enough
             continue
         sc, n, dval, mp, mn, op, on, dp, dn = best
         c = cen[m].mean(0)
@@ -925,11 +964,13 @@ def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, f
         right = spots @ n >= dval
         cuts.append({"id": cid, "parent": L["id"], "point": point.tolist(), "normal": n.tolist()})
         leaves.remove(L)
-        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "mask": mp, "spots": ms_ & right, "nat": L["nat"] + n, "over": op, "pull": dp, "stuck": False})
-        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "mask": mn, "spots": ms_ & ~right, "nat": L["nat"] - n, "over": on, "pull": dn, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}p", "hs": L["hs"] + [(point, n)], "cells": [c + [(point, n)] for c in L["cells"]], "mask": mp, "spots": ms_ & right, "nat": L["nat"] + n, "over": op, "pull": dp, "stuck": False})
+        leaves.append({"id": f"{L['id']}.{cid}n", "hs": L["hs"] + [(point, -n)], "cells": [c + [(point, -n)] for c in L["cells"]], "mask": mn, "spots": ms_ & ~right, "nat": L["nat"] - n, "over": on, "pull": dn, "stuck": False})
         cid += 1
     after = sum(l["over"] for l in leaves if np.isfinite(l["over"]))
-    return {"cuts": cuts, "before_pct": round(100 * before / total, 2), "after_pct": round(100 * after / total, 2),
+    if K:
+        K.blocked += blocked
+    return {"cuts": cuts, "blocked": int(blocked), "before_pct": round(100 * before / total, 2), "after_pct": round(100 * after / total, 2),
             "pulls": {l["id"]: [float(x) for x in l["pull"]] for l in leaves}}
 
 

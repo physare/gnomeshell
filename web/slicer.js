@@ -13,6 +13,7 @@
 import * as THREE from "three";
 import { evaluate, polyVerts, cutNormal, angles, canonical } from "./tree.js";
 import { catchingOf } from "./hidden.js";
+import { closedTo } from "./keepoff.js";
 
 const V3 = THREE.Vector3;
 
@@ -66,7 +67,7 @@ function perp(s, az) {
 
 // The best layers square to s (and each layer's split) for the faces and shell
 // points picked by o.faceMask / o.voxMask (all when absent).
-// o: {tol, minFrac, lambda, step, splitTurns, splitBins, sphere, wt}
+// o: {tol, minFrac, lambda, step, splitTurns, splitBins, sphere, wt, marked}. marked: places that no cut may cross
 export function layerPlan(tri, vox, boxVerts, s, o) { return layerTables(tri, vox, boxVerts, s, o)(o.lambda); }
 // The tables behind layerPlan, built once; returns plan(lambda).
 // o.wt: area each face stands for (a sample of the faces on a big scan), else its own.
@@ -138,6 +139,17 @@ export function layerTables(tri, vox, boxVerts, s, o) {
     }
   };
   for (let m = 0; m < M; m++) { pref(V, m * W); for (let k = 0; k < K; k++) pref(G, (m * K + k) * W); }
+  // the marked places: no layer ends across one or near it, and no split within a layer that has some of one runs there
+  const marked = o.marked || [], shut = new Uint8Array(N + 1);
+  const M_ = marked.map((p) => {
+    const at = new Uint32Array(N + 1), no = new Uint8Array(M * Q); // how much of it lies below each layer's end; the splits it rules out
+    for (let k = 0; k < p.pts.length; k += 3) at[Math.max(0, Math.min(N - 1, Math.floor((s.x * p.pts[k] + s.y * p.pts[k + 1] + s.z * p.pts[k + 2] - sa) / gs))) + 1]++;
+    for (let i = 1; i <= N; i++) at[i] += at[i - 1];
+    for (let m = 0; m < M; m++) for (const [a, b] of closedTo([p], ns[m])) for (let q = 1; q < Q; q++) { const d = nr[m][0] + (nr[m][1] - nr[m][0]) * q / Q; if (d > a && d < b) no[m * Q + q] = 1; }
+    return { at, no };
+  });
+  for (const [a, b] of closedTo(marked, s)) for (let i = 1; i < N; i++) if (sa + i * gs > a && sa + i * gs < b) shut[i] = 1;
+  const over = (i, j, m, q) => M_.some((p) => p.no[m * Q + q] && p.at[j] > p.at[i]);
   const rect = (A, off, i, j, q0, q1) => A[off + j * (Q + 1) + q1] - A[off + i * (Q + 1) + q1] - A[off + j * (Q + 1) + q0] + A[off + i * (Q + 1) + q0];
   // a half that doesn't lean into the other half can come off first
   const free = ns.map((n) => [D.map((d) => d.dot(n) >= -0.05), D.map((d) => d.dot(n) <= 0.05)]);
@@ -154,7 +166,7 @@ export function layerTables(tri, vox, boxVerts, s, o) {
       whole = { over: ov, pieces: 1 };
     }
     for (let m = 0; m < M; m++) for (let q = 1; q < Q; q++) {
-      if (rect(V, m * W, i, j, q, Q) < minVox || rect(V, m * W, i, j, 0, q) < minVox) continue;
+      if (rect(V, m * W, i, j, q, Q) < minVox || rect(V, m * W, i, j, 0, q) < minVox || (M_.length && over(i, j, m, q))) continue;
       let op = Infinity, on = Infinity, opF = Infinity, onF = Infinity;
       const ok = free[m];
       for (let k = 0; k < K; k++) {
@@ -190,7 +202,7 @@ export function layerTables(tri, vox, boxVerts, s, o) {
   const f = new Float64Array(N + 1).fill(Infinity), from = new Int32Array(N + 1).fill(-1), pick = new Array(N + 1);
   f[i0] = 0;
   for (let j = i0 + 1; j <= i1; j++) for (let i = i0; i < j; i++) {
-    if (!Number.isFinite(f[i])) continue;
+    if (!Number.isFinite(f[i]) || (j < i1 && shut[j])) continue;
     const L = layer(i, j);
     if (f[i] + L.cost < f[j]) { f[j] = f[i] + L.cost; from[j] = i; pick[j] = L; }
   }
@@ -242,7 +254,7 @@ export function candidates(ctx, vox, lambdas = [0.0015, 0.004, 0.01]) {
   const n1 = cutNormal(ctx.first);
   if (Math.abs(n1.dot(F.ey)) < 0.999 && Math.abs(n1.z) < 0.999) dirs["along the first cut"] = n1.clone();
   const out = [];
-  const o = { tol: ctx.tol, minFrac: ctx.minFrac, wt: ctx.wt };
+  const o = { tol: ctx.tol, minFrac: ctx.minFrac, wt: ctx.wt, marked: ctx.marked };
   // layers through the whole shell
   for (const [name, s] of Object.entries(dirs)) {
     const plan = layerTables(ctx.tri, vox, boxVerts, s, o);
@@ -263,7 +275,7 @@ export function candidates(ctx, vox, lambdas = [0.0015, 0.004, 0.01]) {
     // the best plan at each piece cost, over every direction
     const best = lambdas.map(() => null);
     for (const s of Object.values(dirs)) {
-      const t = layerTables(ctx.tri, vox, boxVerts, s, { ...o, faceMask: fm, voxMask: vm });
+      const t = layerTables(ctx.tri, vox, boxVerts, s, { ...o, faceMask: fm, voxMask: vm, marked: markedIn(ctx.marked, [C]) });
       lambdas.forEach((lambda, li) => { const P = t(lambda); if (P && (!best[li] || P.cost < best[li].cost)) best[li] = P; });
     }
     return { id: C.id, best };
@@ -359,8 +371,9 @@ function splitNormals(F, maxTilt) {
 }
 // The best plane from `normals` to split a piece in two: each half pulled its
 // own best way, and one of them able to come off without leaning into the other.
-// Both halves keep at least minVox shell points. Returns {best, whole}.
-function bestSplit(tri, cb, faces, pts, verts, normals, minVox, Q = 20) {
+// Both halves keep at least minVox shell points. marked: the marked places in
+// the piece, which no split may cross. Returns {best, whole, over: what the best of those left out for them would leave}.
+function bestSplit(tri, cb, faces, pts, verts, normals, minVox, marked = [], Q = 20) {
   const { D, K, W, bits, wt } = cb;
   if (wt) faces = Int32Array.from(faces).filter((f) => wt[f] > 0);
   const area = wt || tri.area;
@@ -372,8 +385,9 @@ function bestSplit(tri, cb, faces, pts, verts, normals, minVox, Q = 20) {
   let whole = Infinity;
   for (let k = 0; k < K; k++) if (tot[k] < whole) whole = tot[k];
   const vt = pts.length / 3;
-  let best = null;
+  let best = null, over = Infinity;
   for (const n of normals) {
+    const shut = closedTo(marked, n);
     let lo = Infinity, hi = -Infinity;
     for (const v of verts) { const t = n.dot(v); if (t < lo) lo = t; if (t > hi) hi = t; }
     if (!(hi - lo > 1e-6)) continue;
@@ -400,10 +414,15 @@ function bestSplit(tri, cb, faces, pts, verts, normals, minVox, Q = 20) {
         if (fn[k] && b < onF) onF = b;
       }
       const cost = Math.min(opF + on, op + onF);
+      if (shut.length) { const d = lo + (hi - lo) * q / Q; if (shut.some(([a, b]) => d > a && d < b)) { over = Math.min(over, cost); continue; } }
       if (!best || cost < best.cost) best = { n, d: lo + (hi - lo) * q / Q, cost };
     }
   }
-  return { best, whole };
+  return { best, whole, over };
+}
+// the marked places, with only what lies in these blocks
+function markedIn(marked, cells) {
+  return (marked || []).map((q) => ({ id: q.id, pts: pointsIn(q.pts, cells) })).filter((q) => q.pts.length);
 }
 function pointsIn(P, cells) {
   const hs = cells.map((C) => C.hs.map((h) => [h.n.x, h.n.y, h.n.z, h.d]));
@@ -430,7 +449,7 @@ export function placeAt(ctx, cuts, c, point) {
 }
 // From a starting layout, keep splitting the piece with the most overhang the
 // best way, while a split takes off at least 0.2% of the latex. Returns each
-// layout on the way: [{cuts, T}].
+// layout on the way: [{cuts, T}], and with it blocked: whether a piece stays whole because what would help crosses a marked place.
 export async function splitWorst(ctx, start, cb, vox) {
   const total = ctx.tri.total, cuts = start.cuts.map((c) => ({ ...c })), joins = start.joins || [];
   const out = [], stuck = new Set();
@@ -445,8 +464,8 @@ export async function splitWorst(ctx, start, cb, vox) {
       const P = T.pieces[i], cells = P.cells.map((ci) => T.cells[ci]), key = cells.map((L) => L.id).join();
       if (stuck.has(key)) continue;
       const pts = pointsIn(vox.pts, cells), verts = cells.flatMap((L) => polyVerts(L.poly));
-      const { best, whole } = bestSplit(ctx.tri, cb, P.faces, pts, verts, ctx.normals, ctx.minVox);
-      if (!best || whole - best.cost < 0.002 * total) { stuck.add(key); continue; }
+      const { best, whole, over } = bestSplit(ctx.tri, cb, P.faces, pts, verts, ctx.normals, ctx.minVox, markedIn(ctx.marked, cells));
+      if (!best || whole - best.cost < 0.002 * total) { stuck.add(key); if (whole - over >= 0.002 * total) out.blocked = true; continue; }
       const parent = cells.length === 1 ? cells[0].id : cells.map((L) => L.id);
       const c0 = cells[0].centroid;
       if (!ctx.placeAt(cuts, ctx.mk(parent, best.n), c0.clone().addScaledVector(best.n, best.d - best.n.dot(c0)))) { stuck.add(key); continue; }
@@ -462,7 +481,7 @@ export async function splitWorst(ctx, start, cb, vox) {
 // Every way above, each scored by the app's own overhang check, best first.
 // ctx: {tri, verts, opts, tol, first, centre, minFrac, maxPieces, maxTilt,
 //       penalty (overhang % one more piece must save), compute(cuts, joins) → T,
-//       nextId(), say(text) (async)}
+//       nextId(), say(text) (async), marked: [{id, pts}] places no cut may cross}
 function prepare(ctx) {
   const T0 = evaluate([ctx.first], ctx.tri, ctx.verts, ctx.opts), F = T0.frame;
   const vox = shellVoxels(ctx.tri, T0);
@@ -482,7 +501,8 @@ export async function suggestMore(ctx, start) {
   await ctx.say?.("Mapping the shell");
   const { env, vox, cb } = prepare(ctx);
   const total = ctx.tri.total;
-  return (await splitWorst(env, start, cb, vox)).map((st) => ({ cuts: st.cuts, pieces: st.T.pieces.length, over: 100 * st.T.bad / ctx.tri.whole, locked: st.T.locked.length }));
+  const got = await splitWorst(env, start, cb, vox);
+  return Object.assign(got.map((st) => ({ cuts: st.cuts, pieces: st.T.pieces.length, over: 100 * st.T.bad / ctx.tri.whole, locked: st.T.locked.length })), { blocked: !!got.blocked });
 }
 export async function sliceShell(ctx) {
   const total = ctx.tri.total;
@@ -500,10 +520,10 @@ export async function sliceShell(ctx) {
   for (const L of layouts) {
     const T = L.T || ctx.compute(L.cuts, []);
     const shares = pieceShares(T, vox);
-    const r = { how: L.how, cuts: L.cuts, pieces: T.pieces.length, over: 100 * T.bad / ctx.tri.whole, locked: T.locked.length, minShare: Math.min(...shares) };
+    const r = { how: L.how, cuts: L.cuts, pieces: T.pieces.length, over: 100 * T.bad / ctx.tri.whole, locked: T.locked.length, minShare: Math.min(...shares), miss: T.miss || 0 };
     r.ok = !r.locked && r.minShare >= ctx.minFrac - 0.005 && r.pieces <= ctx.maxPieces;
-    r.score = r.over + ctx.penalty * r.pieces + (r.ok ? 0 : 1000);
-    const k = `${r.pieces}|${r.over.toFixed(2)}`;
+    r.score = r.over + ctx.penalty * r.pieces + (r.ok ? 0 : 1000) + (r.miss ? 100 + 10 * r.miss : 0); // one that keeps off what is marked goes before every other
+    const k = `${r.pieces}|${r.over.toFixed(2)}|${r.miss.toFixed(2)}`;
     if (!seen.has(k) || seen.get(k).score > r.score) seen.set(k, r);
   }
   return [...seen.values()].sort((a, b) => a.score - b.score);

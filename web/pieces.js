@@ -500,12 +500,45 @@ export function initPieces(root, ctx) {
     } catch (e) { if (seq !== p.seq) return; p.state = "failed"; p.bad = e.message; }
     if (p.state === "done" && !(p === Q && Q.method === P.method)) keepShot(p);
     say(p);
+    if (two && p.state === "done" && other.state === "done" && Q.method !== P.method) keepCompared();
   }
-  function keepShot(p) { // for the build sheet: the pieces a little apart, seen at their best
+  const shotOf = (studio, mold, args, look) => ({ key: ctx.sheetKey(args), mother: args.mother, count: look.pieces.filter((q) => q.role === "shell").length, hand: look.hand,
+    data: withKey(studio.shoot([mold], 1300, 720, { s: 0.7 }), "", matsOf([{ mold }], 0.7), 1.7).toDataURL("image/jpeg", 0.9) });
+  function uncut(draw) { // for the build sheet: the pieces a little apart, seen at their best, whole
     const cut = view.cut; view.cut = { way: "off", at: 0.5 };
-    const count = p.took.look.pieces.filter((q) => q.role === "shell").length;
-    try { shots[p.method] = { key: ctx.sheetKey(p.args), mother: p.args.mother, count, hand: p.took.look.hand, data: withKey(view.shoot([p.mold], 1300, 720, { s: 0.7 }), "", matsOf([p], 0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
+    try { draw(); } catch (e) { /* the sheet does without */ }
     view.cut = cut; view.apply();
+  }
+  const keepShot = (p) => uncut(() => { shots[p.method] = shotOf(view, p.mold, p.args, p.took.look); });
+  let compared = null; // the last two methods compared on this scan, for their build sheets
+  const keepCompared = () => uncut(() => {
+    const c = withKey(view.shoot([P.mold, Q.mold], 900, 800, { s: 0.7 }), "", matsOf(panes, 0.7), 1, panes.map((p) => p.title));
+    compared = { of: panes.map((p) => ({ method: p.method, choice: p.choice[p.method] || {}, key: ctx.sheetKey(p.args) })), data: c.toDataURL("image/jpeg", 0.9) };
+  });
+  // the comparison this method was part of, if both molds are still what it shows
+  function comparison(method) {
+    try { return compared?.of.some((q) => q.method === method) && compared.of.every((q) => ctx.sheetKey(ctx.args(q.method, q.choice)) === q.key) ? { data: compared.data } : null; } catch (e) { return null; }
+  }
+  // the picture of a method's pieces without opening the preview: worked out in the
+  // background like the preview, and drawn on a canvas nobody sees. say: progress
+  async function picture(method, say) {
+    const wait = () => new Promise((r) => setTimeout(r, 350));
+    while (P.on && open_().some((q) => q.state === "running" || q.state === "waiting")) { say("Waiting for the preview"); await wait(); } // one Blender at a time
+    const args = ctx.args(method, choiceOf(method));
+    if (shots[method]?.key === ctx.sheetKey(args)) return shots[method];
+    let j = await ctx.api("/api/pieces", args.body);
+    while (j.state === "running") { say(j.progress || "Working"); await wait(); j = await ctx.api(`/api/pieces?id=${j.id}`); }
+    if (j.state !== "done") throw new Error(j.error || "It was stopped before it finished.");
+    say("Drawing the picture");
+    const geo = await Promise.all(j.look.pieces.map(readPiece));
+    const host = document.createElement("div"), canvas = document.createElement("canvas");
+    host.style.cssText = "position:fixed;left:-10000px;top:0;width:650px;height:360px"; host.appendChild(canvas); document.body.appendChild(host);
+    let studio = null, mold = null;
+    try {
+      studio = new Studio(canvas); mold = new Mold(studio); studio.molds = [mold]; studio.rects = [{ x: 0, y: 0, w: 650, h: 360 }];
+      mold.put(geo, j.look.size, j.look.air);
+      return (shots[method] = shotOf(studio, mold, args, j.look));
+    } finally { mold?.clear(); studio?.orbit.dispose(); studio?.renderer.dispose(); studio?.renderer.forceContextLoss(); host.remove(); }
   }
   function stop(p) { p.seq++; clearTimeout(p.timer); if (p.state === "running") ctx.api("/api/pieces", { stop: true }).catch(() => {}); p.state = ""; }
   function drop(p) { stop(p); Object.assign(p, { look: null, args: null, stale: false, bad: null, seen: null }); if (p.mold) { p.mold.clear(); p.mold.picked = null; } }
@@ -529,7 +562,7 @@ export function initPieces(root, ctx) {
     single(); stop(P);
     P.on = true; P.method = method; root.hidden = false; document.body.classList.add("pv-on"); start();
     view.s = 0; view.cut = { way: "off", at: 0.5 }; $("#pvApart").value = 0; $("#pvApartV").textContent = "0%"; $("#pvCutAt").value = 50; $("#pvCutAt").hidden = true; press("#pvCut", "off");
-    if (P.scan !== ctx.scan()) { P.choice = {}; Q.choice = {}; Object.keys(shots).forEach((k) => delete shots[k]); } // tried out on another scan
+    if (P.scan !== ctx.scan()) { P.choice = {}; Q.choice = {}; Object.keys(shots).forEach((k) => delete shots[k]); compared = null; } // tried out on another scan
     P.scan = ctx.scan(); ask(P, true); ctx.opened();
   }
   // anything it was made from may change while it's open: made again by itself, or marked as out of date
@@ -586,5 +619,5 @@ export function initPieces(root, ctx) {
   }, true);
 
   const choiceOf = (m) => (two && Q.method === m && P.method !== m ? Q : P).choice[m] || {};
-  return { P, Q, open, close, choiceOf, get on() { return P.on; }, get two() { return two; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (shots[m]?.key === key ? shots[m] : null) };
+  return { P, Q, open, close, choiceOf, get on() { return P.on; }, get two() { return two; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (shots[m]?.key === key ? shots[m] : null), picture, comparison };
 }

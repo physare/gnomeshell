@@ -24,6 +24,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+import keepoff
 import mold_shell as ms
 
 # All judgment, until a skin is brushed against one.
@@ -34,13 +35,16 @@ NEAR = 4.0              # mm to either side of the seam where detail counts as c
 SKIM = 1.5              # and a thin part's flat side: less, or the middle of the part, which is where the seam should run, would count
 DETAIL_W, THIN_W = 3.0, 3.0  # how much worse than plain surface that catches: a mm2 of detail, or of a thin part's side, at the seam
 BENDS_W = 0.35          # and a mm of rise between two spots, so it stays flat where nothing is gained
+KEEP_W = 30.0           # a mm2 of a place marked by hand for the seam to keep off: ten times fine detail
 OFF_W = 0.02            # and a mm away from the flat cut at one spot
 GAP_W = 25.0            # and a mm that the seam misses a closed gap by, at one spot
 ROUNDS = 70
 WORTH_MM = 20.0         # mm less of the seam over detail or a thin side
 WORTH_PCT = 0.5         # or this much less of the surface that catches, in % of it
 MORE_PCT = 1.5          # but never more than this much more of it, whatever the seam goes round
+KEPT_PCT = 8.0          # to get past a place marked by hand it may be this much more
 SAMPLES = 300_000
+FOOT_LEAST = 25.0       # mm: to get past a marked place the feet may be this low instead of up to 80 mm
 HAIR = 0.5              # mm: a cut this close beside the parting cut is that cut, grown or shrunk a little by whoever asks
 
 
@@ -277,11 +281,50 @@ def _even(h, most):
             f(g[:, :-1], g[:, 1:] + s, out=g[:, :-1])
         if abs(lo.sum() - hi.sum() - was) < 1e-9:
             break
-    h = (lo + hi) / 2
+    return _soft((lo + hi) / 2)
+
+
+def _soft(h):
     for ax in (0, 1):
         q = np.pad(h, [(2, 2) if k == ax else (0, 0) for k in (0, 1)], mode="edge")
         cut = lambda a, b: q[a:b if b else None] if ax == 0 else q[:, a:b if b else None]  # noqa: E731, B023
         h = (cut(0, -4) + 4 * cut(1, -3) + 6 * cut(2, -2) + 4 * cut(3, -1) + cut(4, 0)) / 16
+    return h
+
+
+def _past(h, off, R, d, x0, y0, g, most, pin, cost):
+    """h moved just past every marked place it still runs over, to the side most
+    of the place lies on already, no steeper than allowed. A place it cannot get
+    past without moving what is pinned, or only with KEPT_PCT more that catches
+    (cost(h), in %), stays as it was."""
+    dear = cost(np.zeros_like(h)) + KEPT_PCT
+    for p in off.pts:
+        q = p @ R.T - np.array([0, 0, d])
+        B = Bend((0, 0, 0), (0, 1, 0), x0, y0, g, h)
+        s = q[:, 2] - B.at(q[:, 0], q[:, 1])
+        if not len(p) or s.min() > 0.3 or s.max() < -0.3:
+            continue
+        for way in (1, -1) if (s > 0).mean() < 0.5 else (-1, 1):  # 1: h goes over the place, which then lies below it
+            need = np.full(h.shape, -np.inf)
+            i, j = (np.floor((q[:, a] - o) / g).astype(int) for a, o in ((0, x0), (1, y0)))
+            for a in (0, 1):
+                for b in (0, 1):
+                    np.maximum.at(need, (np.clip(i + a, 0, h.shape[0] - 1), np.clip(j + b, 0, h.shape[1] - 1)), way * q[:, 2] + keepoff.CLEAR)
+            up = way * h
+            for smooth in (True, False):  # the crease it leaves is smoothed once, and what that took is put back
+                up = np.maximum(up, need)
+                for _ in range(sum(h.shape)):
+                    was = up.sum()
+                    for x in (up, up.T):
+                        np.maximum(x[1:], x[:-1] - most, out=x[1:])
+                        np.maximum(x[:-1], x[1:] - most, out=x[:-1])
+                    if up.sum() - was < 1e-9:
+                        break
+                if smooth:
+                    up = np.where(pin, up, _soft(up))
+            if np.abs(way * up - h)[pin].max(initial=0.0) < 0.05 and np.abs(up).max() <= MOST_OFF and cost(way * up) <= dear:
+                h = way * up
+                break
     return h
 
 
@@ -314,6 +357,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     whether it is clearly better than the flat cut, which else stays. co, tris: the original. webs: its closed gaps.
     width: how far the flange stands out. foot: how far out and how high the
     feet reach that hold it, where it stays flat, as it does round the spouts. The
+    places marked for seams to keep off (keepoff.now) weigh more than all else. The
     report also has "why", what it is good for, and the figures for both."""
     B = Bend(point, normal, 0, 0, 1, np.zeros((2, 2)))
     co, tris = np.asarray(co, float), np.asarray(tris)
@@ -330,6 +374,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     cen = lc[tris].mean(1)
     base = (ln_[:, 1] < -0.98) & (cen[:, 1] < y0 + 0.01 * H + 0.2) | inside
     detail &= ~base
+    off = keepoff.now()
     thin = _thin_sides(lc, tris, cen, ln_, np.array([0, 0, 1.0]), float(L["thin_mm"])) & ~base
 
     g = max(SPACING, float(max(np.ptp(lc[:, 0]), H)) / 90.0)
@@ -360,7 +405,8 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     # taken along +z what faces down and lies above the seam catches; along -z what faces up and lies below it
     E = (down.sum(-1, keepdims=True) - np.cumsum(down, -1)) + (np.cumsum(up, -1) - up)
     at = np.arange(nz)
-    for near, r_ in ((grid(detail[k], each * DETAIL_W, True), NEAR), (grid(thin[k], each * THIN_W * NEAR / SKIM, True), SKIM)):
+    marks = [(grid(off.on((p + np.array([0, 0, B.d])) @ B.R, nrm[k]), each * KEEP_W, True), keepoff.CLEAR + 1.05 * g)] if off else []  # smoothing (_even) takes about a step off the top of a narrow rise
+    for near, r_ in (*marks, (grid(detail[k], each * DETAIL_W, True), NEAR), (grid(thin[k], each * THIN_W * NEAR / SKIM, True), SKIM)):
         c, w = np.cumsum(np.pad(near, ((0, 0), (0, 0), (1, 0))), -1), max(1, int(round(r_ / dz)))
         E += c[..., np.minimum(at + w + 1, nz)] - c[..., np.maximum(at - w, 0)]
     E += OFF_W * np.abs(zs)
@@ -378,23 +424,28 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
             E[(np.abs(X - c3[0]) <= 1.6 * g) & (np.abs(Y - c3[1]) <= 1.6 * g)] += GAP_W * np.maximum(0, np.abs(zs - mid) - half)
     # flat at the bench, where the halves stand and the insert locks, and where the feet hold the flange
     low = lc[(lc[:, 1] < y0 + max(6.0, 0.03 * H))]
-    pin = Y <= y0 + 3 * g
-    if foot[1] > 0:
-        out = width - foot[0] - 2 * g
-        pin |= ((X < low[:, 0].min() - out) | (X > low[:, 0].max() + out)) & (Y <= y0 + foot[1] + 2 * g)
-    for s in spouts:
-        c3 = B.R @ np.array([float(v) for v in s["top"]])
-        pin |= np.hypot(X - c3[0], Y - c3[1]) < float(s["d"]) / 2 + width + 2 * g
+    def pinned(high):
+        pin = Y <= y0 + 3 * g
+        if high > 0:
+            out = width - foot[0] - 2 * g
+            pin |= ((X < low[:, 0].min() - out) | (X > low[:, 0].max() + out)) & (Y <= y0 + high + 2 * g)
+        for s in spouts:
+            c3 = B.R @ np.array([float(v) for v in s["top"]])
+            pin |= np.hypot(X - c3[0], Y - c3[1]) < float(s["d"]) / 2 + width + 2 * g
+        return pin
+    pin = pinned(foot[1])
     E[pin] += 1e6 * (np.abs(zs) > 1e-9)
 
     h = _even(zs[_settle(E, r, BENDS_W * dz)], MOST_SLOPE * g)
+    total = float(area.sum())
+    catch = lambda s: 100 * float(area[~base & (((s > 0) & (ln_[:, 2] < -tol)) | ((s <= 0) & (ln_[:, 2] > tol)))].sum()) / total  # noqa: E731
+    if off:
+        h = _past(h, off, B.R, B.d, xs[0], ys[0], g, MOST_SLOPE * g, pinned(min(foot[1], FOOT_LEAST)), lambda h: catch(cen[:, 2] - Bend(point, normal, xs[0], ys[0], g, h).at(cen[:, 0], cen[:, 1])))
     B = Bend(point, normal, xs[0], ys[0], g, h)
 
     # against the flat cut
     C = cen[:, 2]
     bent, hv = B.at(cen[:, 0], cen[:, 1]), B.at(lc[:, 0], lc[:, 1])
-    total = float(area.sum())
-    catch = lambda s: 100 * float(area[~base & (((s > 0) & (ln_[:, 2] < -tol)) | ((s <= 0) & (ln_[:, 2] > tol)))].sum()) / total  # noqa: E731
     (d0, t0), len0 = _crossed(lc, tris, np.zeros(len(lc)), (detail, thin))
     (d1, t1), len1 = _crossed(lc, tris, hv, (detail, thin))
     through = lambda f: [a + 1.0 < f(q) < b - 1.0 for q, (a, b) in gaps]  # noqa: E731
@@ -402,6 +453,13 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     c0, c1 = catch(C), catch(C - bent)
     R = B.report = {"detail_mm": [round(d0), round(d1)], "thin_mm": [round(t0), round(t1)], "catch_pct": [round(c0, 1), round(c1, 1)],
                     "gaps": [int(sum(g0)), int(sum(g1))], "length_mm": [round(len0), round(len1)], "off_mm": round(B.most(), 1), "why": []}
+    around = False
+    if off:
+        (k0, over0), (k1, over1) = off.share(lambda q: q @ B.R[2] - B.d), off.share(B.side)
+        around = k1 < 0.5 * k0
+        R["kept_off"] = {"places": len(off), "flat": over0, "bent": over1}
+        if around:
+            R["why"].append("kept")
     if sum(g1) > sum(g0):
         R["why"].append("gap")
     if d0 - d1 >= WORTH_MM:
@@ -412,6 +470,6 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
         R["why"].append("catch")
     # all of it on one scale, as it was looked for
     gain = (c0 - c1) / 100 * total + 2 * NEAR * (DETAIL_W * (d0 - d1) + THIN_W * (t0 - t1))
-    worse = sum(g1) < sum(g0) or c1 > c0 + MORE_PCT or (gain <= 0 and sum(g1) == sum(g0))
+    worse = sum(g1) < sum(g0) or c1 > c0 + (KEPT_PCT if around else MORE_PCT) or (not around and gain <= 0 and sum(g1) == sum(g0)) or bool(off and k1 > k0 + 1e-9)
     R["worth"] = bool(R["why"] and not worse and B.most() > 1.0)
     return B
