@@ -3724,15 +3724,17 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
-  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s)); showTab("cuts"); }
+  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
-function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
+function advCuts(list, parts) { // parts: the way each piece comes off, for its arrow; the suggested cuts in place of the ones there; Ctrl+Z brings those back
   const had = S.cuts.length;
   mark(null);
   S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
-  renderCuts(); refresh(); autosaveSoon();
+  renderCuts(); refresh();
+  if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
+  autosaveSoon();
   toast(`Put in the ${advPlural(list.length, "suggested cut")}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
 // ---- the preview of a method's finished pieces (pieces.js draws it, engine/pieces.py makes them)
@@ -3758,16 +3760,17 @@ function piecesArgs(id, pick) {
   const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
   const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && M.two?.length ? M.two : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
-  const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
+  const parts = rigid && needs && from === "suggested" ? plasterParts(x) : null;
+  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
-  const pieces = a.pieces.map(({ slice, ...p }) => p);
+  const pieces = parts ? plasterPieces(parts) : a.pieces.map(({ slice, ...p }) => p);
   return { mother, model, cuts_from: from,
     options: { mothers: x.mothers.map((m) => ({ id: m.id, name: m.name })), cuts: needs && cutsSet() && fits ? [{ id: "yours", name: "Yours" }, { id: "suggested", name: "Suggested" }] : [],
       models: brushed && seam !== "two_piece" ? [{ id: "original", name: "Original" }, { id: "finished", name: "Finished skin" }] : [] },
     body: { scan: S.scan.name, method: id, mother, model, thickness_mm: mine && model === "original" ? k.thickness_mm : x.amount.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default,
       seam, cards, placed: brushed ? seamSpecs() : [], cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
-      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : rigid ? { method: id, wall_mm: S.box?.method === id ? S.box.wall_mm : null } : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
+      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : rigid ? { method: id, wall_mm: S.box?.method === id ? S.box.wall_mm : null, ...(parts ? plasterTried() : {}) } : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
 }
 const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
 function piecesShot(id) { // the last preview of this method, if it still is what it would show
@@ -3965,16 +3968,20 @@ const boxDefaults = () => ({ method: "urethane_pour", kind: "auto", wall_mm: nul
 function boxOn() { return !!((BOX?.r?.previews || BOX?.picking) && S.step === "cut" && curTab() === "mold" && ($("#tBox").checked || BOX.picking) && !insViewOn()); } // or its pour opening is being placed: the cuts stay out of the way
 // whole cuts through the model that stand up: the ones two halves can part along
 const boxCuts = () => S.cuts.map((c, i) => ({ c, i, inf: S.T?.info[i] })).filter((x) => x.c.parent == null && x.inf?.valid);
+const plasterParts = (x) => (x?.seam_show?.of === "plaster" && ADV.r.places.plaster?.overhang?.[x.seam_show.n]) || null;
+const plasterTried = () => { const q = ADV.r.measures.plaster; return q && !q.free ? { searched: q.most } : {}; }; // no cuts free every piece: the mold says so
+const plasterPieces = (parts) => parts.map((q) => ({ hs: q.hs, pull: q.pull, order: 1 }));
 // the cuts a plaster mold is parted along: the person's own, or the advisor's while there are none
 function plasterCuts(pick = S.box?.cuts) {
   const x = ADV.r?.methods.find((m) => m.id === "plaster_piece"), P = ADV.r?.places, own = cutsSet() || !x;
   const from = own && pick !== "suggested" ? "yours" : "suggested", one = from === "suggested" && x.seam.id === "one_piece";
-  const T = one ? null : from === "yours" ? S.T : suggestedPlan(P.cuts[x.seam_show?.n] || Object.values(P.cuts)[0]);
-  return { from, both: cutsSet() && !!x, T, locked: T?.locked || [], relief: one && !!ADV.r.relief };
+  const free = from === "suggested" && !one && plasterParts(x); // the engine's own pieces and ways off, looked for so that nothing catches
+  const T = one || free ? null : from === "yours" ? S.T : suggestedPlan(P.cuts[x.seam_show?.n] || Object.values(P.cuts)[0]);
+  return { from, both: cutsSet() && !!x, T, parts: free || null, locked: T?.locked || [], relief: one && !!ADV.r.relief };
 }
 function plasterSpec(b = S.box?.method === "plaster_piece" ? S.box : {}) {
   const c = plasterCuts(b.cuts);
-  return { method: "plaster_piece", wall_mm: b.wall_mm ?? null, hold: b.hold || "screws", relief: c.relief, pieces: c.T ? shellArgs(c.T).pieces.map(({ slice, ...p }) => p) : [] };
+  return { method: "plaster_piece", wall_mm: b.wall_mm ?? null, hold: b.hold || "screws", relief: c.relief, ...(c.parts ? plasterTried() : {}), pieces: c.parts ? plasterPieces(c.parts) : c.T ? shellArgs(c.T).pieces.map(({ slice, ...p }) => p) : [] };
 }
 function boxSpec() {
   if (isPlaster(S.box?.method || "")) return plasterSpec();

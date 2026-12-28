@@ -58,7 +58,7 @@ function openingItems(places, show, size) {
 }
 // the pieces a reason is about: the mother mold's, on what it lies against, or those of a mold on the model itself
 function piecesOf(places, show) {
-  const M = show.of === "mother" ? places.mother || {} : places, n = show.n;
+  const M = show.of ? places[show.of] || {} : places, n = show.n; // of: "mother" or "plaster"
   return show.two ? { cuts: M.two, overhang: M.two_overhang, freed: M.two_freed, hooks: M.two_hooks } :
     { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], hooks: M.hooks?.[n] };
 }

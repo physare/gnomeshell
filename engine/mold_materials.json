@@ -2099,6 +2099,14 @@
    "max": 200,
    "basis": "judgment"
   },
+  "plaster_pieces": {
+   "value": 8,
+   "unit": "",
+   "label": "Plaster piece mold: most pieces to look for",
+   "min": 2,
+   "max": 12,
+   "basis": "judgment"
+  },
   "plaster_key_mm": {
    "value": 16,
    "unit": "mm",

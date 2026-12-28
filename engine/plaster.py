@@ -71,6 +71,9 @@ def check(v, data):
         if not math.isfinite(x) or not lo <= x <= hi:
             raise Trouble(f"{label} must be from {lo:g} to {hi:g} mm.")
         out[k] = round(x, 3)
+    # looked for cuts with this many pieces at most, and found none where nothing catches (freecuts.py)
+    if isinstance(v.get("searched"), int) and not isinstance(v["searched"], bool) and 1 < v["searched"] < 100:
+        out["searched"] = v["searched"]
     # the slice each shell piece carries on the screen has no part in this
     out["pieces"] = [{k: p[k] for k in ("hs", "cells", "hull", "notches", "pull", "order") if p.get(k) is not None} for p in v.get("pieces") or []]
     return out
@@ -164,7 +167,7 @@ class _Pull:
             w, q = self.deep(p, d)
             if w > worst:
                 worst, at = w, np.array(q)
-        return {"mm": worst, "at": None if at is None else [float(x) for x in at], "cm2": len(bad) * self.each / 100}
+        return {"mm": worst, "at": None if at is None else [float(x) for x in at], "cm2": len(bad) * self.each / 100, "bad": np.nonzero(mine)[0][bad] if bad else np.zeros(0, int)}
 
     def patch(self, cells, d, floor, most=20000):
         """Every triangle of the model on which a piece catches, to show where: their corners."""
@@ -997,6 +1000,8 @@ def faults(P, rep=None):
 
 def fix(P):
     """What to do about a piece that catches."""
+    if P["spec"].get("searched"):
+        return f"Plaster does not give, so this mold would lock. GnomeShell found no flat cuts into {P['spec']['searched']} pieces or fewer that free every piece. Fill the undercut on the original, try cuts of your own, or choose a rubber mold."
     return "Plaster does not give, so this mold would lock. Add or move a cut there, fill the undercut on the original, or choose a rubber mold." if len(P["pieces"]) > 1 else \
         "Plaster does not give, so this mold would lock. Add a cut there, fill the undercut on the original, or choose a rubber mold."
 

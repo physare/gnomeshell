@@ -266,6 +266,47 @@ class Catches(_Mold):
         self.assertFalse(pl.ready(P, rep))
 
 
+class Free(_Mold):
+    """Cuts looked for so that nothing catches."""
+
+    def cuts(self, name, **limits):
+        import freecuts
+        shapes.clear()
+        o = {**shapes.ALL, **shapes.POSED}[name]()
+        co, tris = ms._world_tris(o)
+        m, places = freecuts.measured(co, tris, dict({k: v["value"] for k, v in DATA["limits"].items()}, **limits), None, 50.0)
+        return m, places, [{"hs": q["hs"], "pull": q["pull"], "order": 1} for q in places["overhang"][str(m["pieces"])]]
+
+    def test_two_pieces_where_two_do(self):
+        m, places, _ = self.cuts("mushroom")
+        self.assertEqual((m["pieces"], m["free"]), (2, True))
+        self.assertEqual(places["hooks"]["2"], [])
+
+    def test_an_arm_in_the_air_is_freed_by_more_cuts(self):
+        m, places, pieces = self.cuts("level_arm")
+        self.assertTrue(m["free"] and 2 < m["pieces"] <= 6, m)
+        self.make(shapes.level_arm, pieces)  # and the mold made of them really comes apart
+        self.check()
+
+    def test_none_found_is_said_with_what_is_left(self):
+        m, places, pieces = self.cuts("striding")
+        self.assertFalse(m["free"])
+        self.assertGreater(m["left_cm2"], 0)
+        self.assertGreater(m["deep_mm"], DATA["limits"]["plaster_catch_mm"]["value"])
+        hooks = places["hooks"][str(m["pieces"])]
+        self.assertTrue(hooks and all(h["spots"] and 1 <= h["piece"] <= m["pieces"] for h in hooks))
+        shapes.clear()
+        P = pl.plan(shapes.striding(), {"pieces": pieces, "searched": m["most"]}, DATA, SET)
+        self.assertFalse(pl.ready(P))
+        self.assertEqual({h["piece"] for h in hooks}, {k + 1 for k, q in enumerate(P["pieces"]) if q["catch"]})
+        self.assertIn("found no flat cuts into 8 pieces or fewer", pl.fix(P))
+
+    def test_the_most_pieces_are_the_persons(self):
+        m, _, _ = self.cuts("level_arm", plaster_pieces=3)
+        self.assertFalse(m["free"])
+        self.assertLessEqual(m["pieces"], 3)
+
+
 class Choices(unittest.TestCase):
     def test_wall(self):
         self.assertEqual(pl.check({}, DATA)["wall_mm"], DATA["limits"]["plaster_wall_mm"]["value"])
@@ -405,7 +446,7 @@ class Sheets(_Engine):
         print("COST", a["used"], a["buy"], "->", c["used"], c["buy"])
 
 
-GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Choices", "Engine", "Sheets")
+GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Free", "Choices", "Engine", "Sheets")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or list(GROUPS)
     ok = unittest.main(argv=[sys.argv[0]] + names, exit=False, verbosity=1).result.wasSuccessful()
