@@ -164,9 +164,11 @@ class Ranking(unittest.TestCase):
         for left in (0.2, 1.5, 6.0):  # what still catches truly holds a piece, but for the first
             m["cuts"] = m["mother"]["cuts"] = [[2, left]]
             m["mother"]["hooks"] = {"2": [{"piece": 1, "depth_mm": 9, "area_mm2": 400, "at": [0, 0, 0], "fill_mm3": 5000, "freed": False}] if left > 1 else []}
+            m["plaster"] = {"pieces": 2, "free": left < 1, "left_cm2": left, "left_pct": left, "deep_mm": 9 if left > 1 else 0, "most": 8}  # plaster has cuts of its own
             scores.append(ranks(m))
         rigid = [s["plaster_piece"]["score"] for s in scores]
         self.assertTrue(rigid[0] > rigid[1] > rigid[2] or (rigid[0] > rigid[1] and scores[2]["plaster_piece"]["out"]))
+        self.assertEqual(scores[1]["plaster_piece"]["verdict"], "possible")  # one place that catches locks plaster
         self.assertEqual(scores[2]["plaster_piece"]["verdict"], "unsuitable")
         self.assertGreater(scores[0]["latex"]["score"], scores[2]["latex"]["score"])
         self.assertLess(scores[0]["urethane_brush"]["score"], scores[2]["urethane_brush"]["score"])

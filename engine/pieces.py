@@ -119,6 +119,12 @@ def pack(obj):
     ms._remove(tmp)
     out.polygons.foreach_set("use_smooth", np.ones(len(out.polygons), bool))
     out.set_sharp_from_angle(angle=math.radians(CREASE_DEG))
+    flat = ms._new_obj("ms_tmp_flat", out)  # a big flat side keeps its own direction: the small faces of a rounded edge would darken it in wedges
+    w = flat.modifiers.new("ms_flat", "WEIGHTED_NORMAL")
+    w.mode, w.keep_sharp = "FACE_AREA", True
+    bpy.context.view_layer.update()
+    out = bpy.data.meshes.new_from_object(flat.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    ms._remove(flat)
     k = len(out.loops)
     at, nor, co = np.empty(k, np.int32), np.empty(k * 3, np.float32), np.empty(len(out.vertices) * 3, np.float32)
     out.loops.foreach_get("vertex_index", at)
@@ -553,6 +559,8 @@ def _plaster(J, latex, full, say):
             cast = _inner(q["obj"], _copy(q["obj"], "ms_look_cast"))
         elif q["kind"] == "catch":
             out.append(_piece(q["obj"], q["name"], q["label"], "catch", "mark", about="Here the plaster faces the wrong way for the pull, so the piece locks. Pull the pieces apart to see it."))
+        elif q["kind"] == "air":
+            out.append(_piece(q["obj"], q["name"], q["label"], "air", "mark", about="Air stays under this place while the piece is poured. The notes say what helps. Pull the pieces apart to see it."))
     for q in parts:
         if q["kind"] == "dam":
             its = names[q["side"]]

@@ -189,7 +189,8 @@ class Shown(unittest.TestCase):
                     elif s["what"] == "upright":
                         self.assertTrue(P["upright"][0]["lines"])
                     else:
-                        self.assertTrue(P[s["what"]][str(s["n"])], (name, x["id"], s))
+                        at = P[s["of"]] if s.get("of") else P  # plaster and the mother mold have cuts of their own
+                        self.assertTrue(at[s["what"]][str(s["n"])], (name, x["id"], s))
                 if name == "dome":
                     self.assertIsNone(x["seam_show"])
 

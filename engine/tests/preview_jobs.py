@@ -32,7 +32,8 @@ def job(o, method, seen, mother="printed", data=None, settings=None, **more):
          "cards": [], "two": None, "skin_pieces": None, "box": {"method": method}, "insert": None, "back": None, "settings": settings, "data": data, "spouts": [],
          "printer": server._printer(settings), "measured": m}
     n = show["n"] if show.get("what") == "cuts" else advisor._best_cut(m, data["limits"]["rigid_ok"]["value"])[0]
-    cuts, parts = places["cuts"][str(n)], places["overhang"][str(n)]
+    M = places[show["of"]] if show.get("of") == "plaster" else places
+    cuts, parts = M["cuts"][str(n)], M["overhang"][str(n)]
     if show.get("what") == "slit":
         J["cards"] = ([places["slit"]] if show["main"] else []) + [dict(q["card"]) for q in (places["limbs"][k] for k in show["limbs"]) if q["card"]]
     if J["seam"] == "two_piece" and method in advisor.BRUSHED:

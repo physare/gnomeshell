@@ -565,8 +565,26 @@ def _rigid(m, data, L, inp, amt):
     mat = data["materials"]["plaster_piece"]
     sc = _Score(data)
     _common(sc, mat, inp, data)
-    lift = m["back"]["overhang_pct"] if _is_relief(m, L) else m["lift_pct"]
-    if lift <= L["rigid_ok"] and not m["gaps_cm2"]:
+    lift, cut = m["back"]["overhang_pct"] if _is_relief(m, L) else m["lift_pct"], m.get("plaster")
+    if cut and not (cut["free"] and cut["pieces"] == 1):  # looked for so that nothing catches at all (freecuts.py)
+        n, show = cut["pieces"], {"what": "cuts", "n": cut["pieces"], "of": "plaster"}
+        name = "Two-piece mold" if n == 2 else f"{n}-piece mold"
+        if cut["free"]:
+            seam_ = ("two_piece" if n == 2 else "multi_piece", name, f"With these cuts no piece catches, so all {n} come straight off." if n > 2 else "With this cut neither piece catches, so both come straight off.", show)
+            sc.add("rigid_clean", seam_[2], show=show)
+        else:
+            left = f"{cut['left_cm2']:g} cm² still catches, up to {_num(cut['deep_mm'])} mm deep"
+            seam_ = ("two_piece" if n == 2 else "multi_piece", name, f"No split into {cut['most']} pieces or fewer was found that comes off freely. With the best {n}, {left}.", show)
+            why, hang = f"GnomeShell found no flat cuts into {cut['most']} pieces or fewer that let every plaster piece come off. With the best {n} pieces, {left}, and plaster cannot flex.", {"what": "hooks", "n": n, "of": "plaster"}
+            if cut["left_pct"] > L["rigid_max"]:
+                sc.rule_out(why, show=hang)
+            else:
+                sc.hold_back(why + " Fill those places on the original first, or choose a rubber mold.", show=hang)
+            if m["gaps_cm2"]:
+                sc.add("rigid_gap", f"{len(m['gaps_cm2'])} closed gap{'s' if len(m['gaps_cm2']) > 1 else ''} may need a loose core.", show={"what": "gaps"})
+        if n > L["rigid_pieces"]:
+            sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
+    elif cut or lift <= L["rigid_ok"] and not m["gaps_cm2"]:
         n, left = 1, lift
         sc.add("one_piece_rigid", "Nothing catches, so even a rigid mold lifts off in one piece.")
         seam_ = ("one_piece", "One-piece mold", "It lifts straight off.", None)
