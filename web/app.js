@@ -449,8 +449,8 @@ function overNote(T) {
     S.settings.piece_room === false ? `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.` :
     !heldFill ? "The build fills the hollow there. Still checking whether that is enough." :
     !heldFill.length ? "The build fills the hollow there. Its report says whether that is enough. A cut nearer the hook makes it smaller." :
-    left.length ? `The build fills the hollow there with about ${cm3} cm³, but piece${left.length > 1 ? "s" : ""} ${nums(left.map((q) => q.piece))} still hook${left.length > 1 ? "" : "s"} up to ${Math.max(...left.map((q) => q.left.depth_mm))} mm. Split ${left.length > 1 ? "those pieces" : "that piece"} further.` :
-    `The build fills the hollow there with about ${cm3} cm³, and then ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.`;
+    left.length ? `The build fills the hollow there with about ${cm3}\u00a0cm³, but piece${left.length > 1 ? "s" : ""} ${nums(left.map((q) => q.piece))} still hook${left.length > 1 ? "" : "s"} up to ${Math.max(...left.map((q) => q.left.depth_mm))} mm. Split ${left.length > 1 ? "those pieces" : "that piece"} further.` :
+    `The build fills the hollow there with about ${cm3}\u00a0cm³, and then ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.`;
   const tb = $("#overTurn");
   tb.hidden = !turn.length; tb.textContent = turn.length > 1 ? "Turn the arrows" : "Turn the arrow";
   tb.onclick = () => { mark(null); turn.forEach((h) => { S.pulls[T.pieces[h.n - 1].id] = heldTurn[h.n - 1]; }); refresh(); autosaveSoon(); };
