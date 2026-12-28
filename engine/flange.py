@@ -29,6 +29,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
+import bend as bends
 import insert as ins
 import moldbox as mb
 import mold_shell as ms
@@ -51,6 +52,7 @@ NARROW = 4.0            # a gap narrower than this takes no flange
 RUBBER_ROOM = 1.0       # room past the edge of the rubber, on top of the skin's own clearance
 MOST_PARTS = 24
 PART_WORTH = 150.0      # mm2 of flange that another cut has to save from being filled by hand, for each part it adds
+HANGS = 80.0            # mm2 of a part's underside in the air when it is printed: more than this needs supports
 MARGIN = 4.0            # kept clear of the printer's edges
 
 
@@ -95,6 +97,63 @@ def _frame(pt, n):
 
 def _local(F, v):
     return F.inverted() @ Vector(v)
+
+
+class _Lift:
+    """Where the parting line follows the shape (bend.py): how far the surface
+    the halves part along stands off z = 0 in the flange's own frame. Without a
+    bend it is flat. The flange, the edges and the keys are laid out flat, on
+    the map, and take the bend at the end."""
+
+    def __init__(self, F, bend):
+        self.bend = bend if bend is not None and bend.most() > 0 else None
+        if self.bend is None:
+            return
+        self.F, self.R = F, np.array(F.to_3x3())
+        self.o, self.way = np.array(F.translation), 1.0 if float(np.array(F.col[2][:3]) @ self.bend.R[2]) > 0 else -1.0
+
+    def __bool__(self):
+        return self.bend is not None
+
+    def _xy(self, x, y):
+        x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+        p = self.o + x[..., None] * self.R[:, 0] + y[..., None] * self.R[:, 1]
+        return p @ self.bend.R[0], p @ self.bend.R[1]
+
+    def at(self, x, y):
+        return self.way * self.bend.at(*self._xy(x, y)) if self.bend else np.zeros(np.broadcast(np.asarray(x), np.asarray(y)).shape)
+
+    def z(self, x, y, z):
+        """Where something z off the flat face comes to lie."""
+        return self.at(x, y) + z * self.bend.stretch(*self._xy(x, y)) if self.bend else z + np.zeros(np.broadcast(np.asarray(x), np.asarray(y)).shape)
+
+    def points(self, obj):
+        """Move a flat solid's corners. For small things: its faces stay flat."""
+        if self.bend:
+            v = np.array([q.co[:] for q in obj.data.vertices])
+            v[:, 2] = self.z(v[:, 0], v[:, 1], v[:, 2])
+            obj.data.vertices.foreach_set("co", v.ravel().tolist())
+            obj.data.update()
+        return obj
+
+    def layer(self, prism, z0, z1):
+        """What of an upright solid lies between z0 and z1 off the surface."""
+        co = np.array([v.co[:] for v in prism.data.vertices])
+        x, y = self._xy(np.array([co[:, 0].min(), co[:, 0].max()]), np.array([co[:, 1].min(), co[:, 1].max()]))
+        a, b = sorted((self.way * z0, self.way * z1))
+        o = self.bend.layer((x.min() - 9, y.min() - 9), (x.max() + 9, y.max() + 9), a, b)
+        o.data.transform(self.F.inverted())
+        ms._fast_bool(prism, o, "INTERSECT")
+        ms._remove(o)
+        return prism
+
+
+def _flat(M, x0, y0, x1, y1, z0, z1, name="ms_tmp_box"):
+    """A plate over a rectangle of the map, from z0 to z1 off the parting surface."""
+    if not M.curve:
+        return _box(x0, y0, z0, x1, y1, z1, name)
+    far = M.high + abs(z0) + abs(z1) + 5
+    return M.curve.layer(_box(x0, y0, -far, x1, y1, far, name), z0, z1)
 
 
 # ------------------------------------------------------------ the plane as a map
@@ -281,11 +340,15 @@ def _thin(P, tol):
 
 # ------------------------------------------------------------ how it comes off
 
-def _ways(key_h, thick, lean=(0.0, 0.0), down=False):
+def _ways(key_h, thick, lean=(0.0, 0.0), down=False, bent=0.0):
     """The ways a part may leave: first off the keys, then away. Straight back is
     tried first. lean: how far the keys lean sideways for each mm they stand up
-    (handlaid.py). down: it may leave downward too, off the bench as it is."""
-    out = max(key_h + 1.0, thick + 0.5)
+    (handlaid.py). down: it may leave downward too, off the bench as it is.
+    bent: how much the parting surface rises and falls. Nothing slides sideways
+    along that, so it comes straight back, clear of all of it, before it turns."""
+    out = max(key_h + 1.0, thick + 0.5) + bent
+    if bent:
+        return [((0.0, 0.0, -out), d) for d in ((0, 0, -1), (1, 0, 0), (-1, 0, 0), (0.7, 0.7, 0), (-0.7, 0.7, 0), (0, 1, 0), (0.7, 0, -0.7), (-0.7, 0, -0.7), (0, 0.7, -0.7))]
     k = 0.9 * draft()
     first = [(0, 0)] + [(k * x, k * y) for x, y in ((1, 0), (-1, 0), (0.7, 0.7), (-0.7, 0.7), (0, 1))]
     then = [(0, 0, -1), (1, 0, 0), (-1, 0, 0), (0.7, 0.7, 0), (-0.7, 0.7, 0), (0, 1, 0), (0.7, 0, -0.7), (-0.7, 0, -0.7), (0, 0.7, -0.7)]
@@ -294,15 +357,16 @@ def _ways(key_h, thick, lean=(0.0, 0.0), down=False):
     return [(((x + lean[0]) * out, (y + lean[1]) * out, -out), d) for x, y in first for d in then]
 
 
-def _caught(tree, pts, thick, way, far, zs=None):
-    """Which spots of the flange run into the original on their way out."""
+def _caught(tree, pts, thick, way, far, zs=None, up=None):
+    """Which spots of the flange run into the original on their way out. up: the parting surface, where it is bent."""
     a, d = Vector(way[0]), Vector(way[1]).normalized()
     la, da = a.length, a.normalized()
     ray, bad = tree.ray_cast, np.zeros(len(pts), bool)
     zs = zs or (-0.01, -thick)
+    lifted = [[float(q) for q in up.z(pts[:, 0], pts[:, 1], z)] for z in zs] if up and len(pts) else [[z] * len(pts) for z in zs]
     for i, (x, y) in enumerate(pts):
-        for z in zs:
-            p = Vector((x, y, z))
+        for zz in lifted:
+            p = Vector((x, y, zz[i]))
             if ray(p, da, la)[0] is not None or ray(p + a, d, far)[0] is not None:
                 bad[i] = True
                 break
@@ -333,11 +397,12 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     d = M.d[test]
     pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
     some = np.arange(0, len(pts), max(1, len(pts) // 400))
-    best, ways = None, list(_ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False)))
+    best, ways = None, list(_ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False), getattr(M, "rise", 0.0)))
+    up = getattr(M, "curve", None)
     free = [w for w in ways if not np.any(w[0][:2]) or not _bumps(M, part, others, np.array(w[0][:2]))]
     # leaning keys can leave no way past the parts beside it: then those come off first, and it goes the way that moves aside least
     for way in free or [min(ways, key=lambda w: float(np.hypot(*w[0][:2])))]:
-        bad = _caught(tree, pts[some], thick, way, far)
+        bad = _caught(tree, pts[some], thick, way, far, None, up)
         deep = float(d[some][bad].max()) if bad.any() else 0.0
         score = (deep if deep > L["flange_fill_mm"] else 0.0, bad.mean())
         if best is None or score < best[0]:
@@ -345,7 +410,7 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
         if not bad.any():
             break
     part.way = best[1]
-    bad = _caught(tree, pts, thick, part.way, far) if len(some) < len(pts) or best[0][1] else np.zeros(len(pts), bool)
+    bad = _caught(tree, pts, thick, part.way, far, None, up) if len(some) < len(pts) or best[0][1] else np.zeros(len(pts), bool)
     part.drop = np.zeros_like(part.mask)
     part.drop[ij[bad, 0], ij[bad, 1]] = True
     part.under = None
@@ -356,9 +421,10 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     ij = np.argwhere(_grow(part.mask, k) & (M.d <= M.gap) & (M.d > -2 * thick - 4 * M.cell) & (M.Y >= M.y0))
     if len(ij):
         pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
-        air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, -thick)) for x, y in pts)])
+        deep = up.z(pts[:, 0], pts[:, 1], -thick) if up else np.full(len(pts), -thick)
+        air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, z)) for (x, y), z in zip(pts, deep))])
         ij, pts = ij[air], pts[air]
-        bad = _caught(tree, pts, thick, part.way, far, (-thick,))
+        bad = _caught(tree, pts, thick, part.way, far, (-thick,), up)
         part.under = np.zeros_like(part.mask)
         part.under[ij[bad, 0], ij[bad, 1]] = True
     return part
@@ -487,7 +553,8 @@ def _keys_on(M, tree, L, thick, width, region, lines, y0):
     pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
     mid = off <= off.min() + 1.5 * M.cell
     pts = np.vstack([pts[mid], pts[~mid]])
-    free = np.array([tree.find_nearest((x, y, h))[3] >= r + 1.5 and tree.find_nearest((x, y, 0.0))[3] >= r + 1.5 for x, y in pts])
+    hz, z0 = (getattr(M, "curve", None) or _Lift(None, None)).z(pts[:, 0], pts[:, 1], np.array([[h], [0.0]])) if len(pts) else ((), ())
+    free = np.array([tree.find_nearest((x, y, a))[3] >= r + 1.5 and tree.find_nearest((x, y, b))[3] >= r + 1.5 for (x, y), a, b in zip(pts, hz, z0)], bool)
     pts, rank = pts[free], np.concatenate([np.zeros(mid.sum()), np.ones((~mid).sum())])[free]
     out = []
     # from the bench up one side and down the other: start at the lowest spot, always the nearest one far enough away
@@ -528,9 +595,10 @@ def _ends(M, region, ax, at, box_mask):
     return out
 
 
-def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None):
+def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None, bend=None):
     """Everything about the flange but its solids. thick, clear: the planned skin
-    and its extra clearance. webs: the closed gaps in the model (gap web finder), if they were looked for."""
+    and its extra clearance. webs: the closed gaps in the model (gap web finder), if they were looked for.
+    bend: a bend.Bend for this cut, where the parting line follows the shape."""
     say = progress or (lambda t: None)
     L = mb.limits(data)
     if ms._open_edges(latex.data):
@@ -542,6 +610,10 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     pt, n = plane(spec)
     say("Following the original along the parting line")
     co, tris = ms._world_tris(latex)
+    ft = tris
+    if bend is not None:
+        co, ft = bends.finer(co, tris, 5.0)
+        tris = ft
     s = co @ np.array(n) - pt.dot(n)
     if s.max() < 2 or s.min() > -2:
         raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
@@ -555,8 +627,10 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         lc = np.asarray(co, float) @ np.array(F.to_3x3()) - np.array(F.to_3x3()).T @ np.array(F.translation)
         tree = BVHTree.FromPolygons(lc.tolist(), np.asarray(tris).tolist())
         sps = [{"top": _local(F, q["top"]), "dir": (F.to_3x3().transposed() @ Vector(q["dir"])).normalized(), "d": float(q["d"])} for q in spouts]
-        M = _Map(lc, tris, W, [q for q in sps if abs(q["top"].z) < q["d"] / 2 + thick + clear + 2])
-        M.reach, M.gap = W, gap
+        up = _Lift(F, bend)
+        M = _Map(_level(lc, up), tris, W, [q for q in sps if abs(q["top"].z) < q["d"] / 2 + thick + clear + 2])
+        M.reach, M.gap, M.curve, M.high = W, gap, up, bend.most() if up else 0.0
+        M.rise = float(np.ptp(bend.h)) if up else 0.0
         air = (M.field(W) < 0) & (M.d > gap)
         k = max(1, int(round(NARROW / 2 / M.cell)))
         region = _grow(_shrink(air, k), k) & air & (M.Y >= M.y0)  # stretches too narrow for a flange go
@@ -579,7 +653,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         y = float(M.Y[p.drop].mean()) - M.y0
         raise RuntimeError(f"The original reaches round behind the flange about {y:.0f} mm up, so it could not be taken off there. Move or turn the cut.")
     P = {"F": F, "M": M, "tree": tree, "L": L, "W": W, "T": T, "gap": gap, "t": float(thick), "c": float(clear), "key": (h, r, tip), "parts": parts, "lines": lines,
-         "region": region, "thin": narrow, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "co": lc, "tris": np.asarray(tris)}
+         "region": region, "thin": narrow, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "bend": bend, "co": _level(lc, M.curve), "tris": np.asarray(tris)}
     drop = np.zeros_like(region)
     for p in parts:
         drop |= p.drop
@@ -592,17 +666,26 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     # what the seam doesn't free
     nn, d0 = np.array(n), pt.dot(n)
     C = ms.Catching(np.asarray(co, float), np.asarray(tris), float(settings.get("draft_deg", 2.0)))
-    base, side = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < float(co[:, 2].min()) + 0.5), C.cen @ nn > d0
+    base, side = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < float(co[:, 2].min()) + 0.5), (C.cen @ nn - d0 if bend is None else bend.side(C.cen)) > 0
     P["overhang_pct"] = round(100 * (C.over(side & ~base, nn) + C.over(~side & ~base, -nn)) / C.total, 1)
     P["gaps"] = None if webs is None else [dict(w, free=_freed(M, F, w)) for w in webs]
     _say_notes(P, narrow.any())
     return P
 
 
+def _level(lc, up):
+    """The original moved by the bend, spot for spot: the parting surface is flat in it."""
+    if not up:
+        return lc
+    lc = lc.copy()
+    lc[:, 2] -= up.at(lc[:, 0], lc[:, 1])
+    return lc
+
+
 def _freed(M, F, w):
     """Whether the seam goes across a closed gap, so the halves part in it."""
     q = _local(F, w["point"])
-    return M.at(M.d, q.x, q.y, -1) > 0 and M.closed(q.x, q.y)
+    return bool(M.at(M.d, q.x, q.y, -1) > 0 and M.closed(q.x, q.y))
 
 
 def _say_notes(P, narrow):
@@ -649,7 +732,7 @@ def _original(P, latex):
 def _keys(P, z0, grow=0.0, up=0.0):
     """The keys as one object, from z0 up; grow: the rubber over them, measured off their sides and tips."""
     h, r, _ = P["key"]
-    top, k = h + grow, draft()
+    M, top, k = P["M"], h + grow, draft()
     r0 = r + grow / math.cos(math.radians(KEY_DRAFT)) + up  # at z = 0
     if not P["keys"]:
         return None
@@ -660,7 +743,7 @@ def _keys(P, z0, grow=0.0, up=0.0):
             floor = _box(x - 99, P["y0"], z0 - 9, x + 99, y + 99, top + up + 9)
             ms._fast_bool(o, floor, "INTERSECT")
             ms._remove(floor)
-        out.append(o)
+        out.append(M.curve.points(o))
     return _joined(out)
 
 
@@ -668,7 +751,8 @@ def _tabs(P):
     """Tabs across the joints, for clips, and at the bench, for feet: (rectangles, clips, feet)."""
     M, T, tabs, clips, feet = P["M"], P["T"], [], [], []
     keep = P["region"] & ~P["drop"]
-    clear = lambda x, y: P["tree"].find_nearest((x, y, -T / 2))[3] > TAB / 2 + CLIP_WALL  # noqa: E731
+    clear = lambda x, y: P["tree"].find_nearest((x, y, float(M.curve.z(x, y, -T / 2))))[3] > TAB / 2 + CLIP_WALL  # noqa: E731
+    fit = P["L"]["flange_fit_mm"] / 2
     for ax, at, _, mask in P["lines"]:
         for x, y, (dx, dy) in _ends(M, keep, ax, at, mask):
             a, b = -30.0, TAB
@@ -676,6 +760,8 @@ def _tabs(P):
                 rect = [min(x + dx * a, x + dx * b), y - TAB_W / 2, max(x + dx * a, x + dx * b), y + TAB_W / 2]
             else:
                 rect = [x - TAB_W / 2, min(y + dy * a, y + dy * b), x + TAB_W / 2, max(y + dy * a, y + dy * b)]
+            if M.curve and _rises(M.curve, rect, 0 if dx else 1) > fit:  # a clip slides on straight, so not where the surface climbs that way
+                continue
             if rect[1] < P["y0"] + 1 or not clear(x + dx * TAB / 2, y + dy * TAB / 2) or any(_over(rect, q, 8) for q in tabs):
                 continue
             tabs.append(rect)
@@ -695,11 +781,29 @@ def _tabs(P):
             x = float(M.xs[np.flatnonzero(wide)[-1 if s > 0 else 0]])
             if abs(x - M.xs[i]) > 40:  # the flange runs out low down: hold it right at the bench
                 x = float(M.xs[i])
-            rect = [min(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + SOLE + 0.4, max(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + fh]
+            past = keep & (s * (M.X - x) > 1.5 * M.cell) & (M.Y >= P["y0"]) & (M.Y < P["y0"] + fh + 6)
+            top = min(fh, float(M.Y[past].min()) - P["y0"] - 6 - M.cell) if past.any() else fh  # and only as high as nothing of it stands out past the foot
+            if top < 20:
+                continue
+            rect = [min(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + SOLE + 0.4, max(float(M.xs[i]) - s * 8, x + s * TAB), P["y0"] + top]
+            if M.curve and _off(M.curve, (rect[0], rect[1], rect[2], rect[3] + 6)) > fit:  # a foot is straight, and stands on the flat cut
+                continue
             tabs.append(rect)
-            feet.append((x, s, fh, max(70.0, min(160.0, 0.35 * H))))
+            feet.append((x, s, top, max(70.0, min(160.0, 0.35 * H))))
     clips = [c for c, r in zip(clips, tabs) if not any(_over(r, f, 2) for f in tabs[len(clips):])]
     return tabs, clips, feet
+
+
+def _rises(up, r, ax):
+    """How much the parting surface rises along one side (0: x, 1: y) of a rectangle, at most."""
+    X, Y = np.meshgrid(np.linspace(r[0], r[2], 9), np.linspace(r[1], r[3], 9), indexing="ij")
+    return float(np.ptp(up.at(X, Y), axis=ax).max())
+
+
+def _off(up, r):
+    """How far the parting surface leaves the flat cut within a rectangle, at most."""
+    X, Y = np.meshgrid(np.linspace(r[0], r[2], 9), np.linspace(r[1], r[3], 9), indexing="ij")
+    return float(np.abs(up.at(X, Y)).max())
 
 
 def _over(a, b, m):
@@ -713,11 +817,11 @@ def _clip(P, c, k):
     a0, a1 = 1.5, TAB + g + w
     z0, z1 = -T - g - w, g + w
     if dx:
-        o = _box(min(x + dx * a0, x + dx * a1), y - half, z0, max(x + dx * a0, x + dx * a1), y + half, z1, f"FLANGE_CLIP_{k}")
-        cut = _box(min(x, x + dx * (TAB + g)), y - half - 5, -T - g, max(x, x + dx * (TAB + g)), y + half + 5, g)
+        o = _flat(P["M"], min(x + dx * a0, x + dx * a1), y - half, max(x + dx * a0, x + dx * a1), y + half, z0, z1, f"FLANGE_CLIP_{k}")
+        cut = _flat(P["M"], min(x, x + dx * (TAB + g)), y - half - 5, max(x, x + dx * (TAB + g)), y + half + 5, -T - g, g)
     else:
-        o = _box(x - half, min(y + dy * a0, y + dy * a1), z0, x + half, max(y + dy * a0, y + dy * a1), z1, f"FLANGE_CLIP_{k}")
-        cut = _box(x - half - 5, min(y, y + dy * (TAB + g)), -T - g, x + half + 5, max(y, y + dy * (TAB + g)), g)
+        o = _flat(P["M"], x - half, min(y + dy * a0, y + dy * a1), x + half, max(y + dy * a0, y + dy * a1), z0, z1, f"FLANGE_CLIP_{k}")
+        cut = _flat(P["M"], x - half - 5, min(y, y + dy * (TAB + g)), x + half + 5, max(y, y + dy * (TAB + g)), -T - g, g)
     mb._take(o, [cut])
     return _part(o, f"FLANGE_CLIP_{k}", f"Flange clip {k}", "clip", (dx, dy, 0), (0, -1, 0) if dx else (-1, 0, 0))
 
@@ -783,17 +887,22 @@ def build(latex, P, progress=None):
     k = 2.0 * T + 4 * M.cell
     drop = P["drop"] | P["thin"]  # what can't come off, or is too narrow
     f = np.maximum(M.field(P["W"], drop), -M.d - k)
-    plate = _slab(f, M.xs, M.ys, -T, 0.0)
-    _open_ends(P, plate, P["W"])
+    far = M.high + T + 5  # a bent one is cut from a thick block, so all that is made along the surface meets exactly
+    plate = _slab(f, M.xs, M.ys, *((-far, far) if M.curve else (-T, 0.0)))
+    if not M.curve:
+        _open_ends(P, plate, P["W"])
     tabs, clips, feet = _tabs(P)
     P["feet"], P["clips"] = len(feet), len(clips)
     for x0, y0, x1, y1 in tabs:
-        o = _box(x0, y0, -T, x1, y1, 0.0)
+        o = _box(x0, y0, -far, x1, y1, far) if M.curve else _box(x0, y0, -T, x1, y1, 0.0)
         ms._fast_bool(plate, o, "UNION")
         ms._remove(o)
+    if M.curve:
+        M.curve.layer(plate, -T, 0.0)
+        _open_ends(P, plate, P["W"])
     # the inner edge follows the original, the gap away from it
     orig = _original(P, latex)
-    reach = T + gap + 3
+    reach = T + gap + 3 + (1.3 * T + M.high if M.curve else 0.0)
     near = ms._band(orig, (0, 0, 1), 0.0, reach) or orig
     if gap > 0:
         co, tris = ms._world_tris(near)
@@ -817,14 +926,14 @@ def build(latex, P, progress=None):
         x0, yy0, x1, yy1 = p.box
         x0, x1 = max(x0, M.xs[0] - 2 * TAB), min(x1, M.xs[-1] + 2 * TAB)
         j = JOINT / 2
-        cut = _box(x0 + (j if p.box[0] > -1e5 else 0), yy0 + (j if yy0 > P["y0"] else 0), -T - 5, x1 - (j if p.box[2] < 1e5 else 0), (yy1 - j) if yy1 < 1e5 else y1, 20 + P["key"][0])
+        cut = _box(x0 + (j if p.box[0] > -1e5 else 0), yy0 + (j if yy0 > P["y0"] else 0), -T - 5 - M.high, x1 - (j if p.box[2] < 1e5 else 0), (yy1 - j) if yy1 < 1e5 else y1, 20 + P["key"][0] + M.high)
         # its own stretch only: two can still hang together through a gap too narrow for a flange
         own = _grow(p.mask, 2) | (_grow(p.mask, int(math.ceil(k / M.cell)) + 1) & (M.d <= gap))
         for tx0, ty0, tx1, ty1 in tabs:
             tab = (M.X > tx0 - M.cell) & (M.X < tx1 + M.cell) & (M.Y > ty0 - M.cell) & (M.Y < ty1 + M.cell)
             if (tab & p.mask).any():
                 own |= tab
-        o = _slab(np.where(own, -1.0, 1.0), M.xs, M.ys, -T - 5, 20 + P["key"][0])
+        o = _slab(np.where(own, -1.0, 1.0), M.xs, M.ys, -T - 5 - M.high, 20 + P["key"][0] + M.high)
         ms._fast_bool(o, cut, "INTERSECT")
         ms._remove(cut)
         ms._fast_bool(o, plate, "INTERSECT")
@@ -854,7 +963,22 @@ def build(latex, P, progress=None):
     out += [_foot(P, f, k) for k, f in enumerate(feet, 1)] + [_clip(P, c, k) for k, c in enumerate(clips, 1)]
     if not feet:
         P["notes"].append("There is no room for feet at the bench. Hold the flange up with clay.")
-    return _world(P, out)
+    out = _world(P, out)
+    if P["M"].curve:
+        bent = [q["label"] for q in out if q["kind"] == "flange" and hangs(*ms._world_tris(q["obj"]), lay_down(q))]
+        if bent:
+            P["notes"].append(f"{', '.join(bent)} {'follows' if len(bent) == 1 else 'follow'} the shape in a curve, so print {'it' if len(bent) == 1 else 'them'} with supports.")
+    return out
+
+
+def hangs(co, tris, R=None):
+    """Whether a part, lying as it prints (R: how it is laid down), has an underside in the air: a flat flange has none."""
+    co = np.asarray(co, float) if R is None else np.asarray(co, float) @ np.asarray(R, float).T
+    a, b, c = (co[np.asarray(tris)[:, k]] for k in range(3))
+    n = np.cross(b - a, c - a)
+    ln = np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+    air = (n[:, 2] / ln < -0.7) & ((a + b + c)[:, 2] / 3 > co[:, 2].min() + 0.6)
+    return bool(0.5 * ln[air].sum() > HANGS)
 
 
 def _open_ends(P, o, width):
@@ -869,8 +993,11 @@ def _open_ends(P, o, width):
 def _edge(P, width, z0, z1, name="ms_tmp_edge"):
     """The rubber edge as a slab: out to width from the original, down to the bench."""
     M = P["M"]
-    o = _slab(M.field(width) if width <= M.reach else _wider(P, width), M.xs_w if width > M.reach else M.xs, M.ys_w if width > M.reach else M.ys, z0, z1, name)
-    floor = _box(-1e4, P["y0"], z0 - 5, 1e4, 1e4, z1 + 5)
+    far = M.high + abs(z0) + abs(z1) + 5
+    o = _slab(M.field(width) if width <= M.reach else _wider(P, width), M.xs_w if width > M.reach else M.xs, M.ys_w if width > M.reach else M.ys, *((-far, far) if M.curve else (z0, z1)), name)
+    if M.curve:
+        M.curve.layer(o, z0, z1)
+    floor = _box(-1e4, P["y0"], z0 - 5 - M.high, 1e4, 1e4, z1 + 5 + M.high)
     ms._fast_bool(o, floor, "INTERSECT")
     ms._remove(floor)
     _open_ends(P, o, width)
@@ -955,6 +1082,15 @@ def _in_order(o, name):
     return ms._new_obj(name, me)
 
 
+def _half(P, body, s):
+    """Everything on one side of a bent parting surface, in the flange's frame."""
+    F, b = P["F"], P["bend"]
+    at = np.array([(F @ Vector(c))[:] for c in body.bound_box])
+    o = b.half(at.min(0) - 20, at.max(0) + 20, s * P["M"].curve.way)
+    o.data.transform(F.inverted())
+    return o
+
+
 def halves(latex, P, spouts=(), progress=None):
     """The two halves of the skin at the planned thickness, to look at and to
     measure. Returns (parts, rubber the flanges and keys add in mm³)."""
@@ -973,13 +1109,16 @@ def halves(latex, P, spouts=(), progress=None):
     out, v = [], 0.0
     for k, s in ((1, 1), (2, -1)):
         o = mb._copy(body, f"SKIN_HALF_{k}")
-        side = ms._halfspace(Vector((0, 0, 0)), Vector((0, 0, s)), big)
+        side = ms._halfspace(Vector((0, 0, 0)), Vector((0, 0, s)), big) if not P["M"].curve else _half(P, body, s)
+        over = _keys(P, -1.0 if P["M"].curve else 0.0, t) if P["keys"] and k == 1 else None
+        if over is not None and P["M"].curve:  # sunk in and cut off along the bent surface with the rest: its own foot is flat
+            ms._fast_bool(o, over, "UNION")
         ms._fast_bool(o, side, "INTERSECT")
         ms._remove(side)
         if P["keys"]:
             if k == 1:
-                over = _keys(P, 0.0, t)
-                ms._fast_bool(o, over, "UNION")
+                if not P["M"].curve:
+                    ms._fast_bool(o, over, "UNION")
                 ms._remove(over)
                 socket = _keys(P, -1.0)
                 ms._fast_bool(o, orig, "DIFFERENCE")
@@ -1018,7 +1157,7 @@ def info(P, parts, extra_mm3=None):
     return {"base": span and {"along": [float(side[0]), float(side[1])], "span": span, "half": round(room(P)["half"] + P["L"]["flange_relief_mm"], 2)}, "point": [float(v) for v in P["point"]], "normal": [float(v) for v in P["normal"]], "width_mm": P["W"], "thick_mm": P["T"], "gap_mm": P["gap"], "skin_mm": P["t"],
             "keys": len(P["keys"]), "key_mm": round(2 * r, 1), "key_h_mm": round(h, 1), "parts": n.count("flange"), "feet": n.count("foot"), "clips": n.count("clip"),
             "fill_mm": P["fill_mm"], "overhang_pct": P["overhang_pct"], "gaps": None if P["gaps"] is None else [{"area": w["area"], "free": w["free"]} for w in P["gaps"]],
-            "squeeze_mm": round(P["t"] - room(P)["half"], 2), "extra_mm3": extra_mm3, "notes": P["notes"], "steps": steps(P, parts)}
+            "squeeze_mm": round(P["t"] - room(P)["half"], 2), "extra_mm3": extra_mm3, "bend": P["bend"].report if P.get("bend") is not None else None, "notes": P["notes"], "steps": steps(P, parts)}
 
 
 def way_words(P, q):

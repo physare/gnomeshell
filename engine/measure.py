@@ -103,7 +103,7 @@ def _left(catching, pieces, box=None):
 
 def _pull(catching, hs, first, box=None):
     """(the faces of a piece, a mask; the way it comes off best). first: the first cut's normal."""
-    faces = np.all([(catching.cen - np.array(p)) @ np.array(n) >= 0 for p, n in hs], axis=0)
+    faces = np.all([ms.past_cut(catching.cen, p, n) >= 0 for p, n in hs], axis=0)
     near = [np.array(n) for n in _reached(catching.around, hs, first, box or {})]
     return faces, catching.best_pull(faces, sum(near, np.zeros(3)), [-n for n in near])
 
@@ -192,7 +192,8 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
     others: {pieces: cuts} found on another surface (the original), tried here
     when the best split has a piece that hooks. edged: gives the surface with
     the rubber edges of a skin parted along a cut on it, as the shell is carved
-    round (server._edged). It raises RuntimeError where no flange can be made.
+    round (server._edged), and the bend of that cut where the parting line
+    follows the shape (None: flat). It raises RuntimeError where no flange can be made.
     fill: what the build does about a piece that hooks, for these pieces of this
     surface: (surface, pieces, the skin without its edges) to what room.clear
     did (server._room_done, which keeps it for the build)."""
@@ -230,16 +231,27 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
             places["freed"][str(k)], places["freed_parts"][str(k)] = lines(v + more), _freed_parts(C, v, more, parts[k], s)
     if stretch <= min(lim("slit_latex", 6), lim("slit_urethane", 3), lim("slit_silicone", 4)):
         return out, places  # no rubber needs two halves
-    bare, rim = None, None
+    rim, bend = None, None
     if edged is not None:
         say("Counting the rubber edges of a two-piece skin")
         try:
-            rim = edged(upright)
+            rim, bend = edged(upright)
         except RuntimeError as e:  # no flange can stand along that cut, so there are no edges to count
             out["no_flange"] = str(e)
+    with ms.bending(bend):
+        _halved(surface, rim, C, s, draft, most, upright, cuts, parts, held, left, used, best, kept, lines, fill, out, places)
+        if bend is not None:
+            out["two"]["line"], places["upright_bent"] = bend.report, lines([dict(upright, id=1, parent=None)])
+    return out, places
+
+
+def _halved(surface, rim, C, s, draft, most, upright, cuts, parts, held, left, used, best, kept, lines, fill, out, places):
+    """mother() for a shell that parts where a skin in two halves does. rim: surface with the
+    rubber edges on. held, left, best: what mother found for each split."""
+    bare, co_tris = None, ms._world_tris(surface)
     if rim is not None:
         bare, surface, kept = surface, rim, {}
-        base, C = C, ms.Catching(*ms._world_tris(surface), draft, (co, tris))
+        base, C = C, ms.Catching(*ms._world_tris(surface), draft, co_tris)
     two = _two_cuts(surface, upright, most, draft, cuts if rim is None else None, C)  # none of those found without the edges will do
     if rim is None and two is cuts.get(used):
         k = str(used)
@@ -249,7 +261,7 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
                 places["freed"][k], places["freed_parts"][k] = lines(two + more), _freed_parts(C, two, more, parts[used], s)
         out["two"] = {"cuts": [used, left[used]], "hooks": out["hooks"][k]}
         places.update(two=places["cuts"][k], two_overhang=parts[used], two_freed=places["freed"].get(k), two_freed_parts=places["freed_parts"].get(k), two_hooks=places["hooks"][k])
-        return out, places
+        return
     part, q = _left(C, [_sides(pid, two) for pid in _names(two)], s)
     h, q, part = _held(surface, C, q, part, s, kept, bare)
     if rim is not None and any(h):
@@ -263,7 +275,6 @@ def mother(surface, settings, limits, upright, stretch, catching=None, found=Non
     hooks, more, marks = _hooks(surface, C, two, q, h, s, kept, fill, bare)
     out["two"] = {"cuts": [len(q), part], "hooks": hooks, "edges": rim is not None}
     places.update(two=lines(two), two_overhang=q, two_freed=lines(two + more) if more else None, two_freed_parts=_freed_parts(C, two, more, q, s), two_hooks=marks)
-    return out, places
 
 
 def _hooks(surface, C, cuts, parts, held, box, kept, fill=None, bare=None):
@@ -326,7 +337,7 @@ def _freeing(C, H, hs, pull, first, box):
     pick, held, _ = H.spots(mine, pull)
     if not held.any():
         return None
-    at, faces = H.cen[pick[held]], np.all([(C.cen - np.array(p)) @ np.array(n) >= 0 for p, n in hs], axis=0)
+    at, faces = H.cen[pick[held]], np.all([ms.past_cut(C.cen, p, n) >= 0 for p, n in hs], axis=0)
     P, whole, natural = C._search, float(C.area[faces].sum()), sum((np.array(n, float) for _, n in hs), np.zeros(3))
     tries = []
     for n in [np.array([math.cos(a), math.sin(a), 0.0]) for a in np.radians(np.arange(0, 180, 15))] + [np.array([0.0, 0.0, 1.0])]:
@@ -355,14 +366,16 @@ def _cut_lines(co, tris, cuts):
     z0, span = float(co[:, 2].min()), float(np.ptp(co, axis=0).max())
     out = []
     for c in cuts:
-        lines = []
-        for q in seam.outlines(co, tris, c["point"], c["normal"]):
+        lines, bent = [], ms.bent(c["point"], c["normal"])
+        off = (lambda q: bent[0].of(q)[:, None] * bent[0].R[2]) if bent else (lambda q: 0.0)  # noqa: B023
+        for q in seam.outlines(co - off(co), tris, c["point"], c["normal"]):  # a bent cut is flat once the model is moved by its bend, spot for spot
+            q = q + off(q)
             if np.linalg.norm(np.ptp(q, axis=0)) < 0.02 * span:
                 continue
             q = seam.thin_line(np.vstack([q, q[:1]]), span / 150)
             on = q[:, 2] > z0 + 0.003 * span + 0.05  # not across the bottom
             for p, n in _sides(c["parent"], cuts) if c["parent"] else ():
-                on &= (q - np.array(p)) @ np.array(n) >= -0.05
+                on &= ms.past_cut(q, p, n) >= -0.05
             if on.all():
                 lines.append(q)
                 continue

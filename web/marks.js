@@ -72,7 +72,7 @@ function seamItems(places, show, size) {
     if (show.main && s?.line) out.push(lineItem([s.line.map(v3)], "Suggested seam", "Main opening", [v3(s.out).setZ(0.25)], size, false, true));
     return [...out, ...openingItems(places, show, size)];
   }
-  const cuts = show.what === "upright" ? places.upright : cutsOf(places, show) || [];
+  const cuts = show.what === "upright" ? (show.bent && places.mother?.upright_bent) || places.upright : cutsOf(places, show) || [];
   const out = cuts.filter((c) => c.lines.length).map((c, i) => lineItem(c.lines.map((q) => q.map(v3)), show.what === "upright" || cuts.length < 2 ? "Suggested parting line" : `Suggested cut ${i + 1}`,
     cuts.length < 2 ? "Parting line" : `Cut ${i + 1}`, sideways(v3(c.normal)), size, true));
   return show.what === "upright" ? [...out, ...openingItems(places, show, size)] : out;
@@ -128,17 +128,17 @@ function hookItems(places, show, size, tri) {
 }
 const seenBy = (places, tri) => catchingOf(tri, Math.sin((places.draft_deg || 2) * Math.PI / 180));
 // the triangles that still catch with the engine's pieces for n pieces, each pulled the way it comes off
-export function hanging(places, show, tri) {
+export function hanging(places, show, tri, bend) { // bend: bendSide of a parting line that follows the shape
   const C = seenBy(places, tri), c = new V3(), hit = [];
-  const parts = (piecesOf(places, show).overhang || []).map((p) => ({ caught: C.mask(v3(p.pull).normalize()), hs: p.hs.map(([a, m]) => ({ n: v3(m), d: v3(m).dot(v3(a)) })) }));
+  const parts = (piecesOf(places, show).overhang || []).map((p) => ({ caught: C.mask(v3(p.pull).normalize()), hs: p.hs.map(([a, m]) => { const n = v3(m), d = n.dot(v3(a)), w = bend?.same(n, d); return w ? (c) => w * bend.side(c.x, c.y, c.z) >= 0 : (c) => n.dot(c) >= d; }) }));
   for (let i = 0; i < tri.n; i++) {
     c.fromArray(tri.cen, i * 3);
-    if (parts.some((p) => p.caught[i] && p.hs.every((h) => h.n.dot(c) >= h.d))) hit.push(i);
+    if (parts.some((p) => p.caught[i] && p.hs.every((on) => on(c)))) hit.push(i);
   }
   return hit;
 }
-function hangItems(places, show, size, tri) {
-  const pos = tri.pos, hit = hanging(places, show, tri);
+function hangItems(places, show, size, tri, bend) {
+  const pos = tri.pos, hit = hanging(places, show, tri, bend);
   if (!hit.length) return [];
   const xyz = new Float32Array(hit.length * 9); hit.forEach((i, k) => xyz.set(pos.subarray(i * 9, i * 9 + 9), k * 9));
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
@@ -152,12 +152,12 @@ function hangItems(places, show, size, tri) {
 }
 
 // what a reason's "show" stands for on this model, or an empty list when there is nothing to point at
-export function markItems(places, show, size, tri) {
+export function markItems(places, show, size, tri, bend) {
   if (!places || !show) return [];
   if (show.what === "gaps") return gapItems(places, size);
   if (show.what === "thin") return thinItems(places, size, tri);
   if (show.what === "hooks") return hookItems(places, show, size, tri);
-  if (show.what === "overhang") return hangItems(places, show, size, tri);
+  if (show.what === "overhang") return hangItems(places, show, size, tri, bend);
   return seamItems(places, show, size);
 }
 // the same question without drawing: decides which reasons can be pressed

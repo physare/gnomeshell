@@ -479,6 +479,9 @@
                   <div class="row-label">Parting cut</div>
                   <div class="pills" role="group" aria-label="Parting cut" id="twoCut"></div>
                   <button type="button" class="btn" id="twoSuggest">Suggest a parting cut</button>
+                  <div class="row-label help-row">Parting line <span class="help" tabindex="0" role="button" aria-label="Help" data-tip="Follows the shape: the parting line leaves the flat cut where that takes it round fine detail or the flat side of a thin part, through a closed gap, or leaves less that catches. The flange, both halves and the mother mold follow it, and all of them still come off along one straight pull. Where nothing better is found, the flat cut stays. Flat cut: straight along the parting cut.">?</span></div>
+                  <div class="pills" role="group" aria-label="Parting line" id="twoLine"><button type="button" data-v="shape">Follows the shape</button><button type="button" data-v="flat">Flat cut</button></div>
+                  <p class="adv-note" id="twoLineWhy" role="status" hidden></p>
                   <div class="fields">
                     <label for="flange_w_mm">Flange width (mm)<input id="flange_w_mm" data-set type="number" step="0.5" min="15" max="120"></label>
                     <label for="flange_t_mm">Flange thickness (mm)<input id="flange_t_mm" data-set type="number" step="0.1" min="2" max="10"></label>

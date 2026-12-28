@@ -3,7 +3,7 @@ import { STLLoader } from "./vendor/STLLoader.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
-import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
+import { bendSide, cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
 import { MARK, markItems, canShow, cutsOf, turnedOf, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.44.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.45.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -237,7 +237,7 @@ $("#undo").onclick = undo; $("#redo").onclick = redo;
 
 // ------------------------------------------------------------ cuts
 const tol = () => Math.sin(rad(+S.settings.draft_deg || 2));
-const opts = () => ({ wall: +S.settings.wall_mm || 6.35, trim: +S.settings.bottom_trim_mm || 0, pour: +S.settings.pour_extend_mm || 0, flare: +S.settings.pour_flare_deg || 0 });
+const opts = () => ({ wall: +S.settings.wall_mm || 6.35, trim: +S.settings.bottom_trim_mm || 0, pour: +S.settings.pour_extend_mm || 0, flare: +S.settings.pour_flare_deg || 0, bend: edgesOn() ? EDGES.bend : null });
 const cutIndex = (id) => S.cuts.findIndex((c) => c.id === id);
 const cutById = (id) => S.cuts.find((c) => c.id === id);
 const infoOf = (id) => { const i = cutIndex(id); return i >= 0 && S.T ? S.T.info[i] : null; };
@@ -3676,14 +3676,14 @@ function advPlace(key) { // under the picked reason: each place, and the way on 
 function advMarks() { // drawn again whenever the advice or the pick changes
   const r = ADV.r, P = r?.places, sel = ADV.sel, first = r?.methods[0];
   $("#tMarksRow").hidden = !P;
-  const show = sel && P ? showOf(sel.key) : null, rim = show?.two && r.measures.mother?.two?.edges && ["overhang", "hooks"].includes(show.what) ? { point: P.upright[0].point, normal: P.upright[0].normal } : null;
+  const show = sel && P ? showOf(sel.key) : null, rim = show?.two && r.measures.mother?.two?.edges && ["overhang", "hooks"].includes(show.what) ? { point: P.upright[0].point, normal: P.upright[0].normal, line: "shape" } : null;
   const edged = rim && EDGES.off.find((x) => x.key === edgeKey(rim) && x.mesh);
   if (rim && !edged) edgesOf(rim).then((x) => { if (x?.mesh && ADV.sel === sel && ADV.r === r) advMarks(); }); // the mother mold was judged with the rubber edges on: drawn again on them once they are here
   const key = P ? `${edged ? "edges|" : ""}${sel ? JSON.stringify(show) : "all|" + JSON.stringify(first.seam_show)}` : "";
   if (key !== MARKS.key || P !== MARKS.P) {
     dispose(groups.marks); groups.marks.clear(); MARKS.key = key; MARKS.P = P; MARKS.items = [];
     if (P && latexTri) {
-      const of = (s) => (s?.of === "mother" ? markItems(P, s, markSize(), edged?.tri || EDGES.plain?.tri || outTri) : markItems(P, s, markSize(), latexTri)); // a mother mold lies on the skin
+      const of = (s) => (s?.of === "mother" ? markItems(P, s, markSize(), edged?.tri || EDGES.plain?.tri || outTri, edged?.bend) : markItems(P, s, markSize(), latexTri)); // a mother mold lies on the skin
       MARKS.items = sel ? of(showOf(sel.key)) : [...of({ what: "gaps" }), ...of(first.seam_show)];
       if (edged && MARKS.items.length) { // the edges themselves, faintly, or what is marked on them hangs in the air
         const look = new THREE.Mesh(edged.mesh.geometry.clone(), new THREE.MeshStandardMaterial({ color: SKIN_COL, transparent: true, opacity: 0.22, roughness: 0.6, depthWrite: false }));
@@ -3765,7 +3765,7 @@ function advCuts(list, parts, two) { // two: they are for a two-piece skin, so i
   mark(null);
   S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
-  if (two && S.cuts.length) S.two = { ...twoDefaults(), ...S.two, on: true, cut: S.cuts[0].id };
+  if (two && S.cuts.length) S.two = { ...twoDefaults(), ...S.two, on: true, cut: S.cuts[0].id, line: "shape" }; // as the advisor counted them
   renderCuts(); refresh();
   if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { if (parts[i].turned) S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
   autosaveSoon();
@@ -3786,7 +3786,7 @@ function piecesArgs(id, pick) {
   const mother = brushed ? (x.mothers.find((m) => m.id === pick.mother) || x.mothers[0]).id : null;
   const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
   const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
-  const seam = ownTwo ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal } : null;
+  const seam = ownTwo ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: mother === "printed" && !contourStyle() ? "shape" : "flat" } : null;
   const cards = seam !== "slit" || !brushed ? [] : cardsOn ? seamSpecs() :
     [...(show.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...(show.limbs || []).map((i) => P.limbs[i]).filter((o) => o?.card).map(limbCard).map(cardSpec)];
   // the cuts: the person's own once there are any, unless they don't part the shell where the skin parts
@@ -4313,14 +4313,15 @@ async function showBoxBuild(res) {
 // this shows them round the original. The cuts go on working from the planned
 // skin itself: the room for the edges is added by the engine when it builds.
 var TWO = { r: null, key: null, seq: 0, stage: 1 }; // var: the render loop and showScan run before this line
-const twoDefaults = () => ({ on: false, cut: null });
+const twoDefaults = () => ({ on: false, cut: null, line: "shape" });
+const twoKept = (v) => (v?.on && !v.line ? { ...v, line: "flat" } : v); // from before the parting line could follow the shape
 function twoOn() { return !!(TWO?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tTwo").checked && !insViewOn() && !boxOn() && !handOn()); }
 // the cut the halves part along: the one picked, else the first that runs right through and stands upright, else one that leans (it says so)
 const twoCuts = () => boxCuts().filter((x) => x.c.kind !== "level");
 const twoPick = () => { const c = twoCuts(); return c.find((x) => x.c.id === S.two?.cut) || c.find((x) => Math.abs(x.inf.n.z) < 0.01) || c[0] || null; };
 function twoSpec() { // what a build gets, or null
   const x = S.two?.on && S.scan && skinIs() ? twoPick() : null;
-  return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray() } : null;
+  return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" || contourStyle() ? "flat" : "shape" } : null; // the strips of a contour shell run along flat cuts
 }
 const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
   ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k])]);
@@ -4329,7 +4330,7 @@ const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.sk
 // edges and keys, the surface the engine carves the shell round. The engine
 // makes it a moment after the parting cut stops moving; until then, and where
 // no flange can be made, the skin alone is counted, and the note says so.
-var EDGES = { key: "", skin: null, had: null, wait: false, why: null, spec: null, timer: 0, off: [] }; // skin: the plain skin's mesh while the one with edges stands in for it
+var EDGES = { key: "", skin: null, plain: null, bend: null, wait: false, why: null, spec: null, timer: 0, off: [] }; // skin: the plain skin's mesh while the one with edges stands in for it
 const edgesOn = () => !!EDGES?.skin;
 const edgeKey = (spec) => `${S.scan?.name}|${twoKey(spec)}`;
 async function edgesOf(spec) { // the skin parted along this cut with its edges on: { mesh, tri, bins } or { why }
@@ -4337,7 +4338,7 @@ async function edgesOf(spec) { // the skin parted along this cut with its edges 
   if (had) return had;
   const r = busyNow() ? { busy: true } : await api("/api/edges", { two_piece: spec }).catch(() => null);
   if (!r || r.busy) return null;
-  const got = { key, why: r.why || null };
+  const got = { key, why: r.why || null, bend: r.bend ? bendSide(r.bend) : null, line: r.line };
   if (r.url) {
     const g = await loadSTL(r.url).catch(() => null); if (!g) return null;
     g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
@@ -4354,8 +4355,8 @@ function edgesOut(got) { // put the skin with its edges in place of the plain on
   if (now) groups.skin.remove(now);
   if (got?.mesh) {
     if (!EDGES.skin) { EDGES.skin = outMesh; EDGES.plain = { tri: outTri, bins: outBins }; groups.skin.remove(outMesh); }
-    outMesh = got.mesh; outTri = got.tri; outBins = got.bins;
-  } else { outMesh = EDGES.skin; outTri = EDGES.plain.tri; outBins = EDGES.plain.bins; EDGES.skin = EDGES.plain = null; }
+    outMesh = got.mesh; outTri = got.tri; outBins = got.bins; EDGES.bend = got.bend;
+  } else { outMesh = EDGES.skin; outTri = EDGES.plain.tri; outBins = EDGES.plain.bins; EDGES.skin = EDGES.plain = EDGES.bend = null; }
   groups.skin.add(outMesh);
   pullCache = {}; heldKey = ""; heldNow = heldTurn = heldFill = null;
 }
@@ -4363,7 +4364,7 @@ function edgesClear() { // another model or skin
   if (!EDGES) return;
   clearTimeout(EDGES.timer);
   EDGES.off.forEach((x) => x.mesh?.geometry.dispose());
-  Object.assign(EDGES, { key: "", skin: null, plain: null, wait: false, why: null, spec: null, off: [] });
+  Object.assign(EDGES, { key: "", skin: null, plain: null, bend: null, wait: false, why: null, spec: null, off: [] });
 }
 function edgesUse() { // before anything is counted: the surface that goes with the two-piece skin as it is set
   if (!EDGES || outMesh === latexMesh) return; // no planned skin
@@ -4386,7 +4387,7 @@ function edgesUse() { // before anything is counted: the surface that goes with 
 async function edgesSettled() { for (let i = 0; EDGES.wait && i < 300; i++) await new Promise((r) => setTimeout(r, 200)); }
 const twoFresh = () => !!TWO?.r?.previews && !!S.two?.on && TWO.key === twoKey();
 function twoTake(v) { // undo, a saved layout, or a scan opened again
-  S.two = { ...twoDefaults(), ...v };
+  S.two = { ...twoDefaults(), ...twoKept(v) };
   twoRender();
   if (TWO.r || TWO.want) setTimeout(twoOpen, 0);
 }
@@ -4394,7 +4395,7 @@ function twoClear() { dispose(groups.two); groups.two.clear(); TWO.r = null; TWO
 function twoReset(keep) { // the model changed: what was worked out is for the shape it had
   const was = !!TWO.r;
   twoClear(); TWO.seq++; TWO.want = !!keep && (was || TWO.want); $("#twoApart").value = 0;
-  if (!keep || !S.two) S.two = { ...twoDefaults(), ...S.scan?.layouts?.auto?.two };
+  if (!keep || !S.two) S.two = { ...twoDefaults(), ...twoKept(S.scan?.layouts?.auto?.two) };
   twoRender();
   if (TWO.want) setTimeout(twoOpen, 0);
 }
@@ -4475,7 +4476,7 @@ function twoRender() {
   if (!TWO || !S.two || !S.scan) return;
   const on = S.two.on, r = TWO.r, orig = skinIs(), pick = on ? twoPick() : null, fresh = twoFresh();
   const press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
-  press("twoOn", on ? 1 : 0); press("twoStage", TWO.stage);
+  press("twoOn", on ? 1 : 0); press("twoStage", TWO.stage); press("twoLine", S.two.line);
   $("#twoBody").hidden = !on;
   $("#twoSum").textContent = on ? (fresh && r.amount ? `two halves · ${advL(r.amount.l)}` : "two halves") : "";
   if (!on) return;
@@ -4487,6 +4488,8 @@ function twoRender() {
   $("#twoShow").hidden = !orig || fresh; $("#twoShow").disabled = !!twoTrouble();
   $("#twoShow").textContent = r ? "Show the flange again" : "Show the flange";
   $("#twoOut").hidden = !fresh;
+  const said = S.two.line !== "flat" && contourStyle() ? "The strips of a contour shell run along flat cuts, so the flat cut is used." : (fresh && r.line?.text) || "";
+  $("#twoLineWhy").textContent = said; $("#twoLineWhy").hidden = !said;
   if (!fresh) return;
   $("#twoKv").innerHTML = twoNumbers(r);
   const notes = [...r.notes], back = twoAcross();
@@ -4530,6 +4533,7 @@ async function twoFrom(x) { // from the advisor: the original with this skin on 
 $("#twoOn").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) twoTurn(v === "1"); });
 $("#twoOrig").onclick = async () => { await skinSet({ model: "original" }); twoRender(); if (skinIs()) twoAsk(); };
 $("#twoCut").addEventListener("click", (e) => { const v = +e.target.dataset?.v; if (!v || v === twoPick()?.c.id) return; mark(null); S.two = { ...S.two, cut: v }; autosaveSoon(); twoRender(); refresh({ keepHandle: true }); if (TWO.r) twoAsk(); });
+$("#twoLine").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (!v || v === S.two.line) return; mark(null); S.two = { ...S.two, line: v }; autosaveSoon(); twoRender(); refresh({ keepHandle: true }); if (TWO.r) twoAsk(); });
 $("#twoSuggest").onclick = async () => { await twoSuggestCut(); if (skinIs()) twoAsk(); };
 $("#twoShow").onclick = twoAsk;
 $("#twoStage").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) { TWO.stage = +v; twoRender(); } });

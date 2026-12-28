@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import advisor  # noqa: E402
+import bend  # noqa: E402
 import flange  # noqa: E402
 import measure  # noqa: E402
 import mold_shell as ms  # noqa: E402
@@ -116,6 +117,9 @@ class SameNumber(unittest.TestCase):
                 np.testing.assert_allclose(mine, got["sizes"][str(k)], rtol=0.01, atol=5, err_msg=name)
 
 
+BENT = {}
+
+
 @functools.lru_cache(None)
 def edges_on(name, d=3.2, clear=0.5):
     """(measure.mother for a skin in two halves, its places, the skin, the skin with its rubber edges)"""
@@ -125,9 +129,12 @@ def edges_on(name, d=3.2, clear=0.5):
     outer, up, rim = skin.make(o, d + clear)[0], measure._upright(o), []
 
     def edged(cut):
-        P = flange.plan(o, cut, d, clear, data, {"flange_w_mm": 30.0, "flange_t_mm": 3.0, "flange_gap_mm": 0.2, "draft_deg": 2.0})
+        B = bend.find(*ms._world_tris(o), cut["point"], cut["normal"], [], lim, 30.0, (12.0, 80.0))
+        B = B if B.report["worth"] else None
+        P = flange.plan(o, cut, d, clear, data, {"flange_w_mm": 30.0, "flange_t_mm": 3.0, "flange_gap_mm": 0.2, "draft_deg": 2.0}, bend=B)
         rim.extend(flange.join(outer, P, f"t_edged_{k}") for k in range(2))
-        return rim[0]
+        BENT[name] = B
+        return rim[0], B
     m, places = measure.mother(outer, {}, lim, up, 99.0, edged=edged)
     return m, places, outer, *rim
 
@@ -146,13 +153,16 @@ class Edges(unittest.TestCase):
                 for f, x in (("model.f32", (co, tris)), ("bare.f32", ms._world_tris(outer))):
                     np.asarray(x[0])[x[1]].astype("<f4").tofile(os.path.join(d, f))
                 with open(os.path.join(d, "places.json"), "w") as f:
-                    json.dump({"cuts": {str(n): places["two"]}, "overhang": {str(n): places["two_overhang"]}, "draft_deg": 2.0}, f)
+                    json.dump({"cuts": {str(n): places["two"]}, "overhang": {str(n): places["two_overhang"]}, "draft_deg": 2.0, "bend": BENT[name] and BENT[name].as_dict()}, f)
                 r = subprocess.run(["node", os.path.join(HERE, "overhang_on_screen.mjs"), d], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             got = json.loads(r.stdout)["out"][str(n)]
             self.assertAlmostEqual(got[0], left, delta=0.05, msg=name)
             self.assertAlmostEqual(got[1], left, delta=0.05, msg=name)
-            held = ms.held_pieces(rim, places["two_overhang"], None, outer)
+            with ms.bending(BENT[name]):
+                held = ms.held_pieces(rim, places["two_overhang"], None, outer)
+            self.assertEqual(BENT[name] is not None, name == "figure")  # one of them with a parting line that follows the shape
+            self.assertEqual("line" in m["two"], name == "figure")
             self.assertEqual([(h["piece"], h["depth_mm"], h["behind"]) for h in m["two"]["hooks"]], [(k, h["depth_mm"], h["behind"]) for k, h in enumerate(held, 1) if h])
 
     def test_a_pull_back_over_the_edge_is_told_from_one_behind_the_model(self):
