@@ -2,7 +2,7 @@
 originals with a place a flat cut should not cross: fine detail, the flat side
 of a thin part, and a closed gap beside the cut.
 
-    python engine/tests/test_bend.py [Found|Surface|Parts|Shell|Screen ...]
+    python engine/tests/test_bend.py [Found|Surface|Parts|Shell|Hand ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -26,8 +26,10 @@ sys.path[:0] = [os.path.dirname(HERE), HERE]
 import advisor  # noqa: E402
 import bend  # noqa: E402
 import flange  # noqa: E402
+import keepoff  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import moldbox as mb  # noqa: E402
+import plaster  # noqa: E402
 import shapes  # noqa: E402
 import skin  # noqa: E402
 import web  # noqa: E402
@@ -275,6 +277,37 @@ class Shell(unittest.TestCase):
                 for d in (2, 8, 30):
                     self.assertLess(sunk(shells[way], outer, (0, way * d, 0)), ms.FLEX_MM + 0.3)
 
+    def test_the_strips_of_a_contour_shell_follow_it(self):
+        sv = self.sv
+        s = dict(sv.load_settings(), test_slice_whole=False, split_big_pieces=False, shell_style="CONTOUR", flange_w_mm=15.0)
+        # a place marked on the side where the flat cut comes down, so the line bends right out through the strips
+        h = tree(sv._latex()).ray_cast(Vector((-300, 0, 95)), Vector((1, 0, 0)))
+        sv.STATE["keep_off"] = keepoff.moved([{"id": 1, "discs": [[*h[0], *h[1], 22.0]]}], sv.STATE["frame"].inverted())
+        self.addCleanup(sv.STATE.__setitem__, "keep_off", [])
+        r = sv.job_build([{"id": 1, "point": [0, 0, 0], "normal": [0, 1, 0], "scope": []}], s, self.PCS, [[1, 0, 0], [0, 1, 0]], two_piece=self.TWO)
+        self.assertEqual((r["pieces"], r["open_pieces"]), (2, []))
+        shells = {round(o["pull_direction"][1]): o for o in ms._pieces()}
+        B = sv._bend(sv._latex(), self.TWO, s)
+        self.assertGreater(r["notches"], 0)
+        W = s["strip_w_mm"]
+        outer = tree(sv._two_outer(sv._latex(), self.TWO, s)[0])
+        for way, o in shells.items():
+            self.assertGreater(float(B.side(spread(o, 12000)[0], way).min()), -0.05)
+        # all along the bent surface, past the shell's own wall, there is a strip on both sides of it, and nothing past its width
+        X, Y = np.meshgrid(np.arange(-110, 110, 3.0), np.arange(40, 150, 3.0))
+        n, on = B.R[2], np.stack([X.ravel(), Y.ravel(), B.at(X.ravel(), Y.ravel())], 1) @ B.R + B.R[2] * B.d
+        far = np.array([outer.find_nearest(Vector(q))[3] for q in on])
+        out = np.array([plaster._inside(outer, q) for q in on])
+        strip, past = on[~out & (far > s["contour_mm"] + 1.5) & (far < s["contour_mm"] + W - 1.5)], on[~out & (far > s["contour_mm"] + W + 1.5)]
+        self.assertGreater(len(strip), 50)
+        self.assertGreater(np.abs(strip @ n - B.d).max(), 3)  # it does leave the flat cut
+        trees = {w: tree(o) for w, o in shells.items()}
+        there = lambda pts, w: np.mean([plaster._inside(trees[w], q + n * w * 1.5) for q in pts])  # noqa: E731
+        for w in (1, -1):
+            self.assertGreater(there(strip, w), 0.93)  # all but the notches for the cords
+            self.assertLess(there(past, w), 0.02)
+        self.assertLess(max(sunk(shells[1], shells[-1]), sunk(shells[-1], shells[1])), 0.06)
+
     def test_curved_parts_go_on_plates_of_their_own_with_supports(self):
         from unittest import mock
         sv, sliced = self.sv, []
@@ -303,12 +336,6 @@ class Shell(unittest.TestCase):
         self.assertNotEqual(sv._two_key(sv._latex(), self.TWO, s), sv._two_key(sv._latex(), flat, s))
         self.assertIsNone(sv._bend(sv._latex(), {k: v for k, v in self.TWO.items() if k != "line"}, s))  # a layout from before there was a choice
         self.assertNotIn("line", sv._shell_inputs(sv._latex(), {"two_piece": flat}, s)["two_piece"])
-        with self.assertRaises(RuntimeError) as e:
-            sv.job_build([{"id": 1, "point": [0, 0, 0], "normal": [0, 1, 0], "scope": []}], dict(s, shell_style="CONTOUR"), self.PCS, [[1, 0, 0], [0, 1, 0]], two_piece=self.TWO)
-        self.assertIn("Flat cut", str(e.exception))
-        with self.assertRaises(RuntimeError) as e:
-            sv._hand_round(sv._latex(), self.TWO, [], s)
-        self.assertIn("Flat cut", str(e.exception))
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_screen_puts_every_spot_on_the_same_side(self):
@@ -329,6 +356,61 @@ console.log(JSON.stringify(q.pts.map((p) => b.side(...p))));"""
             r = subprocess.run(["node", os.path.join(d, "a.mjs")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         np.testing.assert_allclose(json.loads(r.stdout), B.side(pts), atol=0.003)
+
+
+class Hand(unittest.TestCase):
+    """A mother mold laid up by hand over a skin that parts along the shape: its shims stand along the same surface."""
+
+    def _made(self, line):
+        sv = Shell.sv
+        shims, looks, i = sv._hand_made(sv._latex(), {"mother": "bandage", "pieces": Shell.PCS, "two_piece": dict(Shell.TWO, line=line)}, sv.load_settings())
+        return shims, [q for q in looks if q["kind"] == "hand"], i
+
+    def test_the_shims_follow_the_line_and_every_piece_comes_off(self):
+        if not hasattr(Shell, "sv"):
+            Shell.setUpClass()
+        sv = Shell.sv
+        shims, shells, i = self._made("shape")
+        self.assertTrue(i["ready"], i["stop"])
+        self.assertEqual((i["pieces"], i["open_parts"]), (2, []))
+        self.assertEqual(ms._BENDS, [])
+        self.assertGreaterEqual(i["keys"], 2)
+        self.assertGreaterEqual(i["bolts"], 2)
+        B = sv._bend(sv._latex(), Shell.TWO, sv.load_settings())
+        self.assertGreater(B.most(), 5)
+        R = sv._hand_round(sv._latex(), Shell.TWO, [], sv.load_settings())
+        for q in shims + shells:
+            self.assertEqual(ms._open_edges(q["obj"].data), 0, q["label"])
+            self.assertLess(sunk(q["obj"], R["outer"]), 0.05, q["label"])
+        a, b = shells
+        self.assertLess(max(sunk(a["obj"], b["obj"]), sunk(b["obj"], a["obj"])), 0.05)
+        T_ = DATA["limits"]["hand_shim_mm"]["value"]
+        for q in shims:  # no film is left where the printed flange stands: under every spot of the back there is the whole shim
+            p, n = spread(q["obj"], 5000)
+            d = B.side(p) / B.stretch(p @ B.R[0], p @ B.R[1])
+            t, back = tree(q["obj"]), np.abs(np.abs(d) - T_) < 0.05
+            deep = np.array([t.ray_cast(Vector(x - m * 0.01), Vector(-m))[3] or 0.0 for x, m in zip(p[back], n[back])])
+            self.assertLess((deep < 0.5 * T_).mean(), 0.01, (q["label"], np.percentile(deep, (0, 1, 5))))
+        for q in shims:  # flat on the surface the pieces part along on one side, its own thickness off it on the other
+            p = spread(q["obj"], 6000)[0]
+            d = B.side(p) / B.stretch(p @ B.R[0], p @ B.R[1])
+            on, off = (np.abs(d) < 0.05).mean(), (np.abs(np.abs(d) - T_) < 0.1).mean()
+            self.assertGreater(on, 0.25, q["label"])
+            self.assertGreater(off, 0.25, q["label"])
+            self.assertLess(min(-d.min(), d.max()), 7.0)  # no more than its keys stand out
+            first = next(s for s in shells if s["piece"] == q["earlier"])
+            self.assertLess(sunk(q["obj"], first["obj"], (0, 0, 0)), 0.1)  # it stands against the piece laid first, not in it
+        sv._hand_drop(R)
+
+    def test_the_flat_cut_still_gives_flat_shims(self):
+        if not hasattr(Shell, "sv"):
+            Shell.setUpClass()
+        shims, shells, i = self._made("flat")
+        self.assertEqual(i["pieces"], 2)
+        T_ = DATA["limits"]["hand_shim_mm"]["value"]
+        for q in shims:
+            y = spread(q["obj"], 4000)[0][:, 1]
+            self.assertGreater(((np.abs(y) < 0.02) | (np.abs(np.abs(y) - T_) < 0.02)).mean(), 0.6)
 
 
 if __name__ == "__main__":

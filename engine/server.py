@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.48.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.49.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1172,7 +1172,7 @@ def _hand_inputs(latex, hand, settings):
     lim = handlaid.LIMITS + ((TWO_LIMITS,) if two else ()) + ("box_gap",)
     return json.loads(json.dumps({
         "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex), "mother": hand.get("mother"),
-        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {})},
+        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **(dict({"line": "shape"}, **({"keep_off": _keep_key()} if STATE.get("keep_off") else {})) if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {})},
         "settings": {k: settings.get(k) for k in keys}, "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(lim)}}))
 
 
@@ -1200,8 +1200,6 @@ def _hand_round(latex, two, cards, settings, P=None):
         P = P or _two_plan(latex, two, settings, look=False)
         if P.get("more"):
             raise RuntimeError("A hand-laid mother mold goes round a skin in two halves for now. Set Skin to Two halves under Skin in pieces on the Mold tab, or choose the printed mother mold.")
-        if P.get("bend") is not None:
-            raise RuntimeError("The shims of a hand-laid mother mold stand along flat cuts. Set Parting line to Flat cut under Skin in pieces on the Mold tab.")
         plates = []
         for q in flange.build(latex, dict(P, notes=[]), progress):
             if q["kind"] == "flange":
@@ -1278,8 +1276,9 @@ def _hand_made(latex, hand, settings):
         raise RuntimeError("The model has holes in its surface, so the mother mold cannot be worked out. Press Repair mesh on the Scan tab.")
     R = _hand_round(latex, hand.get("two_piece"), hand.get("seam_cards"), settings)
     try:
-        P = _hand_plan(R, hand.get("mother"), hand.get("pieces"), settings)
-        shims, looks, rep = handlaid.build(R["outer"], P, R["two"]["plates"] if R["two"] else (), progress)
+        with ms.bending(R["plan"] and R["plan"].get("bend")):
+            P = _hand_plan(R, hand.get("mother"), hand.get("pieces"), settings)
+            shims, looks, rep = handlaid.build(R["outer"], P, R["two"]["plates"] if R["two"] else (), progress)
     finally:
         _hand_drop(R)
     info = dict(handlaid.info(P, rep), open_parts=rep["open_parts"], printed=_printed_size([ms._world_tris(q["obj"]) for q in shims]))
@@ -2108,7 +2107,7 @@ def _send_plates(parts, settings, kind, too_big_fix):
     progress(f"Setting the {kind} out on the {model}'s plates")
     got = {n: (lab, co, tris) for n, lab, co, tris in parts}
     # a flange that follows the shape needs supports, and nothing else should get them: plates of its own
-    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+", lab) and flange.hangs(co, tris)}
+    hung = {n for n, lab, co, tris in parts if re.fullmatch(r"Flange( part \d+)?|FLANGE_\d+|Shim \d+|SHIM_\d+", lab) and flange.hangs(co, tris)}
     plan = [pl for some in ([p for p in parts if p[0] not in hung], [p for p in parts if p[0] in hung]) if some for pl in ms.plan_plates([(n, co) for n, _, co, _ in some], W, D, H)]
     big = [got[it["name"]][0] for pl in plan for it in pl if it.get("too_big")]
     if big:
@@ -3598,7 +3597,7 @@ def _shell_inputs(latex, args, settings):
                  [[p.get("pull"), p.get("order")] for p in args.get("pieces") or []], args.get("frame")],
         "insert": args.get("insert") or None, "seam_cards": args.get("seam_cards") or [],
         **({"flap_room": {"relief_mm": _flap_relief()}} if _flap_cards(latex, args.get("seam_cards")) else {}),
-        "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
+        "two_piece": two and {"point": two["point"], "normal": two["normal"], **(dict({"line": "shape"}, **({"keep_off": _keep_key()} if STATE.get("keep_off") else {})) if _follows(two) else {}), **({"more": seams.more(two)} if seams.more(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
         "settings": {k: settings.get(k) for k in keys}}))
 
 

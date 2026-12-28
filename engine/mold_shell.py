@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 48, 0),
+    "version": (0, 49, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -2047,9 +2047,8 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
     the scan grown by the shell thickness, a strip along each seam standing out
     further, a flat foot round the base opening, trimmed flat at the bottom,
     with a notch for the cord at the tip of the strips every so often up each
-    seam. Returns the solid and the places for alignment bumps."""
-    if any(bent(pt, n) for pt, n, _ in planes or []):
-        raise RuntimeError("The strips of a contour shell run along flat cuts. Set Shell style to Box on the Settings tab, or set Parting line to Flat cut under Skin in pieces on the Mold tab.")
+    seam. Where the parting line follows the shape (bending), so do its strips.
+    Returns the solid and the places for alignment bumps."""
     t = p["contour_mm"] * mm
     W = p["strip_w_mm"] * mm
     st = p["strip_t_mm"] * mm
@@ -2070,7 +2069,12 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
         slabs = None
         for (pt, n, _), scope in zip(planes, scopes):
             pt, n = Vector(pt), Vector(n).normalized()
-            s = _slab(pt, n, 2 * st, big, name="ms_tmp_strip")
+            b = bent(pt, n)
+            if b is None:
+                s = _slab(pt, n, 2 * st, big, name="ms_tmp_strip")
+            else:
+                c = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ b[0].R.T
+                s = b[0].layer(c.min(0)[:2], c.max(0)[:2], -st, st, "ms_tmp_strip")
             if scope:
                 reg = _region(scope, lo, hi)
                 _fast_bool(s, reg, "INTERSECT")
@@ -2118,15 +2122,37 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
         h = otree.ray_cast(origin - d * big, d, 2 * big)
         return h[0]
 
+    def tip_bent(origin, d, on):
+        """The same along a seam that follows the shape: the line comes in on that surface, step by step."""
+        def deep(s):
+            q = on(origin + d * s)
+            h = otree.find_nearest(q)
+            return (q - h[0]).dot(h[1]) < 0
+        s, step = -(span + t + W + F), 0.5 * mm
+        while s < span and not deep(s):
+            s += step
+        if s >= span:
+            return None
+        a, b = s - step, s
+        for _ in range(8):
+            m = (a + b) / 2
+            a, b = (a, m) if deep(m) else (m, b)
+        return on(origin + d * b)
+
     bm = bmesh.new()
     notches, bumps = 0, []
-    in_scope = lambda q, scope: all((q - Vector(sp)).dot(Vector(sn).normalized()) >= -mm for sp, sn in scope)
+    in_scope = lambda q, scope: all(past_cut(np.array([q]), sp, Vector(sn).normalized())[0] >= -mm for sp, sn in scope)
+    straight = tip
     for pt, n, u, scope in steep:
         w = u.cross(n).normalized()
         if w.dot(ez) < 0:
             w = -w
-        c = (co - np.array(pt)) @ np.array(n)
+        c, tip = past_cut(co, pt, n), straight
         near = np.abs(c) < 2.0 * mm
+        on = lambda q: q  # noqa: E731
+        if bent(pt, n):
+            on = lambda q, pt=pt, n=n: q - n * float(past_cut(np.array([q]), pt, n)[0])  # noqa: E731
+            tip = lambda q, d, on=on: tip_bent(q, d, on)  # noqa: E731
         if not near.any():
             continue
         top = float(zf[near].max())
@@ -2155,7 +2181,7 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
                 q = tip(on_plane(a_ext, L), -u * sgn)
                 if q is None:
                     continue
-                q = q - u * sgn * 0.3 * rc  # the cord sits in a U open to the outside
+                q = on(q - u * sgn * 0.3 * rc)  # the cord sits in a U open to the outside
                 if scope and not in_scope(q, scope):
                     continue
                 _cylinder(bm, q, n, rc, 2 * st + 4 * mm)
@@ -2168,7 +2194,7 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
                     q = tip(on_plane(a_ext, Lb), -u * sgn)
                     if q is None:
                         continue
-                    q = q - u * sgn * (W * 0.5)  # half way across the strip
+                    q = on(q - u * sgn * (W * 0.5))  # half way across the strip
                     if not scope or in_scope(q, scope):
                         bumps.append((tuple(q), tuple(n)))
         if stand_mid is not None:
@@ -2177,7 +2203,7 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
                 q = tip(on_plane(0.0, stand_mid), -u * sgn)
                 if q is None:
                     continue
-                q = q - u * sgn * 0.3 * rc
+                q = on(q - u * sgn * 0.3 * rc)
                 if scope and not in_scope(q, scope):
                     continue
                 _cylinder(bm, q, n, rc, 2 * st + 4 * mm)
@@ -2186,10 +2212,10 @@ def _contour_outer(work, p, planes, scopes, R, box, mm, report):
         # one at the top for a cord over the top
         i_top = int(np.argmax(np.where(near, zf, -np.inf)))
         q = Vector(co[i_top])
-        q -= n * (q - pt).dot(n)
+        q = on(q) if bent(pt, n) else q - n * (q - pt).dot(n)
         q = tip(q, -ez)
         if q is not None:
-            q = q - ez * 0.3 * rc
+            q = on(q - ez * 0.3 * rc)
         if q is not None and (not scope or in_scope(q, scope)):
             _cylinder(bm, q, n, rc, 2 * st + 4 * mm)
             notches += 1
