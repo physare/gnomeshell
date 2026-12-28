@@ -128,7 +128,7 @@ def suits(m, L, spouts=()):
     if gaps:
         out["block"] = ("no", f"{len(gaps)} closed gap{'s' if len(gaps) > 1 else ''} would lock one solid block. Fill {'them' if len(gaps) > 1 else 'it'} with a gap web on the Scan tab, or pour two halves.")
     elif relief:
-        out["block"] = ("possible", "It is a flat relief, so an open face does the same with less to set up.")
+        out["block"] = ("possible", "It is a flat relief, so an open face does the same with less setup.")
     elif r > L["block_slit"]:
         out["block"] = ("possible", f"The block would have to stretch {r:.1f}×, too far even when cut on one side. Two halves suit it better.")
     elif r > L["block_whole"]:
@@ -1244,13 +1244,13 @@ def steps(P, rep):
         return out
     what = "Lay the relief on the base, face up," if kind == "face" else "Stand the original on the base"
     out.append(f"{what} and {hold}." + push(now))
-    out.append("Set the four sides round the base, clamp the ends, and seal the joints.")
+    out.append("Set the four sides around the base, clamp the ends, and seal the joints.")
     out.append("Pour the rubber in one low corner up to the fill line and let it cure.")
     out.append(("Pull out the vent rods. " if rods else "") + "Take off the ends, then the sides, then the base.")
     if P.get("guide"):
         across = " and across the base to the pour opening" if any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]) else ""
         out.append(f"Cut the rubber along the raised line, in to the original{across}, and open it to take the original out.")
-        out.append("Set the sides back round the block to hold the cut shut for each cast.")
+        out.append("Set the sides back around the block to hold the cut shut for each cast.")
     else:
         out.append("Peel the rubber off the original." if kind == "face" else "Turn the block over and work the original out.")
     if own:

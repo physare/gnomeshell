@@ -679,7 +679,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     if worst > L["flange_fill_mm"] and lost > 0.1 * total:
         p = max(parts, key=lambda q: q.extra)
         y = float(M.Y[p.drop].mean()) - M.y0
-        raise RuntimeError(f"The original reaches round behind the flange about {y:.0f} mm up, so it could not be taken off there. Move or turn the cut.")
+        raise RuntimeError(f"The original reaches around behind the flange about {y:.0f} mm up, so it could not be taken off there. Move or turn the cut.")
     off = [(_local(F, q).x, r + thick + 2.0 + (h + 1.0 + T if both else 0.0)) for q, _, both in sm.get("off", ())]
     P = {"deg": deg, "F": F, "M": M, "tree": tree, "L": L, "W": W, "T": T, "gap": gap, "t": float(thick), "c": float(clear), "key": (h, r, tip), "parts": parts, "lines": lines,
          "region": region, "thin": narrow, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "bend": bend, "co": _level(lc, M.curve), "tris": np.asarray(tris)}

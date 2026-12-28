@@ -252,7 +252,7 @@ class Rated(unittest.TestCase):
         del m["mother"], m["hooks"]
         x = ranks(m)["latex"]
         self.assertTrue(any("8% of the surface still catches" in r["text"] and r["points"] < 0 for r in x["reasons"]))
-        self.assertIn("may hang up", next(q for q in x["mothers"] if q["id"] == "printed")["why"])
+        self.assertIn("may catch", next(q for q in x["mothers"] if q["id"] == "printed")["why"])
 
 
 if __name__ == "__main__":
