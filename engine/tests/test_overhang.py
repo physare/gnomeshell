@@ -261,8 +261,8 @@ class SameBits(unittest.TestCase):
         self.assertEqual(P.best(faces, held=P.held(spots))[0], float(over.min()))
 
     def test_triangles_read_in_one_go(self):
-        for o in (shapes.POSED["player"](), two_bodies()):  # triangles only, and a block of squares
-            me = o.data
+        for make in (shapes.POSED["player"], two_bodies):  # triangles only, and a block of squares
+            me = make().data
             me.calc_loop_triangles()
             self.assertEqual(ms._corners(me).tolist(), [v for t in me.loop_triangles for v in t.vertices])
 
