@@ -282,7 +282,25 @@ def _seam_skin(m, L, rub):
         return "slit", "Slit skin", ("The closed gap needs an opening seam and a web across it." if gaps else "The body's own skin peels off whole.") + _own_words(m, own), show
     own = _own_openings(m, reach, "upright")
     return "two_piece", "Two-piece skin", f"The skin would have to stretch {_x(r)}, too far even with one slit. Two halves come away sideways.{_own_words(m, own)}", \
-        {"what": "upright", "limbs": own}
+        {"what": "upright", "limbs": own, "bent": True}
+
+
+def line_words(R):
+    """What the parting line does, for the screen. R: the report of a bend.Bend."""
+    if not R["worth"]:
+        return "The flat cut stays: nothing found that follows the shape is clearly better."
+    out = []
+    if "gap" in R["why"]:
+        n = R["gaps"][1] - R["gaps"][0]
+        out.append(f"runs through {n} closed gap{'s' if n > 1 else ''} the flat cut misses")
+    if "detail" in R["why"]:
+        out.append(f"crosses {R['detail_mm'][1]} mm of fine detail instead of {R['detail_mm'][0]} mm")
+    if "thin" in R["why"]:
+        out.append(f"crosses {R['thin_mm'][1]} mm of the flat side of thin parts instead of {R['thin_mm'][0]} mm")
+    if "catch" in R["why"]:
+        out.append(f"leaves {R['catch_pct'][1]:g}% of the surface catching instead of {R['catch_pct'][0]:g}%")
+    said = out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1]
+    return f"The parting line leaves the flat cut by up to {R['off_mm']:.0f} mm. It {said}."
 
 
 def _seam_block(m, L):
@@ -505,6 +523,9 @@ def _flexible(key, m, data, L, inp, amt):
     seam_ = _seam_skin(m, L, rub) if brushed else _seam_block(m, L)
     sc.add(seam_[0], seam_[2], show=seam_[3])
     gaps, hooks = len(m["gaps_cm2"]), None
+    line = brushed and seam_[0] == "two_piece" and ((m.get("mother") or {}).get("two") or {}).get("line")
+    if line:
+        sc.note(line_words(line), show=seam_[3])
     if seam_[0] == "two_piece" and brushed and (m.get("mother") or {}).get("no_flange"):
         sc.note(f"No flange fits along the suggested parting cut, so the rubber edges are not counted. {m['mother']['no_flange']}", good=False, show=seam_[3])
     if brushed:  # the mother mold, on what it lies against

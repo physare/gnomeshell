@@ -10,6 +10,7 @@ with Blender. Only your own computer can reach it.
 import base64
 import contextlib
 import functools
+import inspect
 import io
 import json
 import math
@@ -48,6 +49,7 @@ import seam  # noqa: E402
 import flap  # noqa: E402
 import room  # noqa: E402
 import skin  # noqa: E402
+import bend as bends  # noqa: E402
 import flange  # noqa: E402
 import handlaid  # noqa: E402
 import photoscan  # noqa: E402
@@ -754,7 +756,45 @@ def _two_key(latex, two, settings):
     """Everything the flange and the room for it depend on."""
     lim = {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith("flange_") or k == "thin_skin_overhang"}
     keys = FLANGE_KEYS + ("pour_extend_mm", "pour_flare_deg", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg")
-    return json.dumps([_shape_key(latex), _spouts(latex), _skin(latex), two["point"], two["normal"], lim, {k: settings.get(k) for k in keys}])
+    lim.update({k: v["value"] for k, v in _advisor_data()["limits"].items() if _follows(two) and k in BEND_LIMITS})
+    return json.dumps([_shape_key(latex), _spouts(latex), _skin(latex), two["point"], two["normal"], _follows(two), lim, {k: settings.get(k) for k in keys}])
+
+
+BEND_LIMITS = ("detail_mm", "thin_mm")
+
+
+def _follows(two):
+    """Whether the parting line is to follow the shape. A layout from before there was a choice has the flat cut."""
+    return bool(two) and two.get("line") == "shape"
+
+
+def _bend(latex, two, settings, gaps=None):
+    """The parting surface that follows the shape for this cut (bend.Bend), or
+    None for the flat cut: chosen, or because nothing better was found. What was
+    found is kept, for the screen too (_line)."""
+    if not _follows(two):
+        return None
+    flange.plane(two)
+    lim, W = {k: v["value"] for k, v in _advisor_data()["limits"].items()}, float(settings["flange_w_mm"])
+    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS]]), STATE.setdefault("bends", [])
+    B = next((b for k, b in kept if k == key), None)
+    if B is None:
+        gaps = _gaps_of(latex) if gaps is None else gaps
+        progress("Finding a parting line that follows the shape")
+        H = float(latex.dimensions.z) + W
+        B = bends.find(*ms._world_tris(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex))
+        kept.append((key, B))
+        del kept[:-4]
+    return B if B.report["worth"] else None
+
+
+def _line(latex, two, settings):
+    """The parting line for the screen: what it does, and how it compares with the flat cut. None: the flat cut was chosen."""
+    if not _follows(two):
+        return None
+    B = _bend(latex, two, settings)
+    R = B.report if B is not None else next(b for k, b in reversed(STATE["bends"]) if json.loads(k)[2:4] == json.loads(json.dumps([two["point"], two["normal"]]))).report
+    return dict(R, text=advisor.line_words(R))
 
 
 def _gaps_of(latex):
@@ -774,7 +814,7 @@ def _two_plan(latex, two, settings, look=True):
         raise RuntimeError("Pick the cut the two halves part along.")
     flange.plane(two)  # a cut that can't be used says so before the slow part
     return flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings),
-                       _gaps_of(latex) if look else None, progress)
+                       _gaps_of(latex) if look else None, progress, _bend(latex, two, settings))
 
 
 def _two_outer(latex, two, settings, P=None):
@@ -819,7 +859,7 @@ def _edged(latex, two, settings):
             flange.plane(two)  # a cut that can't be used says so before the slow part
             progress("Working out the rubber edges")
             c, (outer, _) = _skin(latex), _outer(latex)
-            P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress)
+            P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress, _bend(latex, two, settings))
             obj = flange.join(outer, P, f"{EDGED}_{n}")
             had.update(plan=P, name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
             ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), *ms._world_tris(obj))
@@ -839,8 +879,10 @@ def _edged(latex, two, settings):
 
 def job_edges(two):
     """The Cuts tab's surface with the rubber edges of a two-piece skin on it."""
-    got = _edged(_latex(), two, load_settings())
-    return {k: got.get(k) for k in ("url", "why")}
+    latex, s = _latex(), load_settings()
+    got = _edged(latex, two, s)
+    B = got["plan"]["bend"] if got.get("plan") else None
+    return dict({k: got.get(k) for k in ("url", "why")}, bend=B and B.as_dict(), line=_line(latex, two, s) if got.get("url") else None)
 
 
 def _round_two(latex, two, settings):
@@ -966,9 +1008,10 @@ def _edge_catches(skin_only, outer, specs, draft_deg):
     return out
 
 
-def _two_info(latex, P, parts, extra_mm3):
+def _two_info(latex, P, parts, extra_mm3, line=None):
     """The two-piece skin in numbers, with the rubber to brush, both edges included."""
     out, c, data = flange.info(P, parts, round(extra_mm3)), _skin(latex), _advisor_data()
+    out["line"] = line
     if c.get("material") in advisor.BRUSHED:
         cen, nrm, area = ms._tri_data(*ms._world_tris(latex))
         base = (nrm[:, 2] < -0.98) & (cen[:, 2] < float(cen[:, 2].min()) + 0.01 * latex.dimensions.z + 0.2)
@@ -985,7 +1028,7 @@ def _two_made(latex, two, settings, quick=False):
     P = _two_plan(latex, two, settings)
     parts = flange.build(latex, P, progress)
     halves, extra = flange.halves(latex, P, _spouts(latex), progress)
-    info = _two_info(latex, P, parts, extra)
+    info = _two_info(latex, P, parts, extra, _line(latex, two, settings))
     STATE["two_seen"] = {"key": _two_key(latex, two, settings), "info": info}
     return P, parts, halves, info
 
@@ -1082,7 +1125,7 @@ def _hand_inputs(latex, hand, settings):
     lim = handlaid.LIMITS + ((TWO_LIMITS,) if two else ()) + ("box_gap",)
     return json.loads(json.dumps({
         "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex), "mother": hand.get("mother"),
-        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"]},
+        "cuts": handlaid.check(hand, _advisor_data())["pieces"], "seam_cards": cards, "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {})},
         "settings": {k: settings.get(k) for k in keys}, "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(lim)}}))
 
 
@@ -1108,6 +1151,8 @@ def _hand_round(latex, two, cards, settings, P=None):
         return o
     if two:
         P = P or _two_plan(latex, two, settings, look=False)
+        if P.get("bend") is not None:
+            raise RuntimeError("The shims of a hand-laid mother mold stand along flat cuts. Set Parting line to Flat cut under Two-piece skin on the Mold tab.")
         plates = []
         for q in flange.build(latex, dict(P, notes=[]), progress):
             if q["kind"] == "flange":
@@ -1286,6 +1331,17 @@ def _measure_box(latex, cuts, settings, frame=None, insert=None, two=None, cards
     return report
 
 
+def _bent_job(fn):
+    """A job about the shell of a two-piece skin, with its parting line as it is chosen."""
+    @functools.wraps(fn)
+    def run(*args, **kw):
+        two = inspect.signature(fn).bind(*args, **kw).arguments.get("two")
+        with ms.bending(_bend(_latex(), two, load_settings()) if two else None):
+            return fn(*args, **kw)
+    return run
+
+
+@_bent_job
 def job_box(cuts, settings, frame=None, two=None, cards=None):
     """How much bigger the box gets so its bungee channels stay clear of the
     latex, for the view, the printer fit and the insert before a build. tight:
@@ -1299,6 +1355,7 @@ def job_box(cuts, settings, frame=None, two=None, cards=None):
     return out
 
 
+@_bent_job
 def job_insert_only(spec_in, cuts, settings, frame=None, two=None, cards=None):
     """Just the holder and the cup, without building the shell."""
     latex = _latex()
@@ -1346,6 +1403,12 @@ def _shell_kw(settings, spouts, two, insert):
 
 
 def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=None, seam_cards=None, two_piece=None):
+    """_build, with the parting line of a two-piece skin as it is chosen."""
+    with ms.bending(_bend(_latex(), two_piece, settings) if two_piece else None):
+        return _build(cuts, settings, pieces, frame, slices_only, insert, seam_cards, two_piece)
+
+
+def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=None, seam_cards=None, two_piece=None):
     """Build the shell and its test slices, or with slices_only, just the slices."""
     piece_specs = [dict(x) for x in (pieces or [])]
     latex = bpy.data.objects.get(STATE["latex"] or "")
@@ -2773,14 +2836,17 @@ def job_suggest(max_tilt):
 def job_held(pieces, two=None):
     """What would hold each piece of a rigid shell, for the Cuts tab."""
     around, bare = _round_two(_latex(), two, load_settings())
-    return {"held": ms.held_pieces(around, pieces, STATE.setdefault("hold", {}), bare)}
+    with ms.bending(_bend(_latex(), two, load_settings()) if bare else None):
+        return {"held": ms.held_pieces(around, pieces, STATE.setdefault("hold", {}), bare)}
 
 
 def job_autosplit(pieces, next_id, frame, settings, two=None):
     latex = _latex()
     progress("Looking for more cuts")
-    return ms.suggest_more_cuts(_round_two(latex, two, settings)[0], pieces, next_id, max_pieces=int(settings.get("auto_max_pieces", 6)),
-                                draft_deg=float(settings.get("draft_deg", 2.0)), frame=frame)
+    around, bare = _round_two(latex, two, settings)
+    with ms.bending(_bend(latex, two, settings) if bare else None):
+        return ms.suggest_more_cuts(around, pieces, next_id, max_pieces=int(settings.get("auto_max_pieces", 6)),
+                                    draft_deg=float(settings.get("draft_deg", 2.0)), frame=frame)
 
 
 def job_base_preview(v):
@@ -3104,17 +3170,17 @@ def _advice_skin(latex, s, lim):
     if not _skin_mm(latex):
         return None
     c = _skin(latex)
-    return [_skin_mm(latex), _spouts(latex), "edges 1", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
+    return [_skin_mm(latex), _spouts(latex), "edges 2", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
         [lim[k] for k in sorted(lim) if k.startswith(TWO_LIMITS)]
 
 
 def _advice_edged(latex, s):
     """For measure.mother: the skin with its rubber edges along a cut it gives."""
     def edged(cut):
-        got = _edged(latex, {k: cut[k] for k in ("point", "normal")}, s)
+        got = _edged(latex, {"point": cut["point"], "normal": cut["normal"], "line": "shape"}, s)
         if got.get("why"):
             raise RuntimeError(got["why"])
-        return bpy.data.objects[got["name"]]
+        return bpy.data.objects[got["name"]], got["plan"]["bend"]
     return edged
 
 
@@ -3475,7 +3541,7 @@ def _shell_inputs(latex, args, settings):
                  [[p.get("pull"), p.get("order")] for p in args.get("pieces") or []], args.get("frame")],
         "insert": args.get("insert") or None, "seam_cards": args.get("seam_cards") or [],
         **({"flap_room": {"relief_mm": _flap_relief()}} if _flap_cards(latex, args.get("seam_cards")) else {}),
-        "two_piece": two and {"point": two["point"], "normal": two["normal"], "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
+        "two_piece": two and {"point": two["point"], "normal": two["normal"], **({"line": "shape"} if _follows(two) else {}), "limits": {k: v["value"] for k, v in _advisor_data()["limits"].items() if k.startswith(TWO_LIMITS)}},
         "settings": {k: settings.get(k) for k in keys}}))
 
 
@@ -4275,6 +4341,9 @@ def _pieces_look(latex, a):
         J["back"] = None if b is None else [float(x) for x in b[2]]
     if a["method"] in BOXED:
         J["box"] = _box_of(a).check(a.get("box"), data)
+    if a["method"] in advisor.BRUSHED and a["seam"] == "two_piece":  # from the model itself, as the build has it, not from the light copy
+        J["bend"], line = _bend(latex, J["two"], s), _line(latex, J["two"], s)
+        J["line_words"] = line and line["text"]
     rough = len(latex.data.polygons) > 2 * moldpieces.ROUGH
     for rev, most in enumerate((moldpieces.ROUGH, moldpieces.FINE) if rough else (moldpieces.FINE,), 1):
         last = not rough or rev == 2
