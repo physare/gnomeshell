@@ -209,9 +209,11 @@ def _shell(m, L, two=False):
     return n, left, hooks[str(n)], {"of": "mother", "n": n}
 
 
-def _named(hooks):
-    """ "Piece 2", "Pieces 2 and 3": numbered as on the Cuts tab."""
+def _named(hooks, n=0):
+    """ "Piece 2", "Pieces 2 and 3": numbered as on the Cuts tab. n: how many there are, to say when it is all of them."""
     k = [str(h["piece"]) for h in hooks]
+    if 2 < len(k) == n:
+        return f"All {n} pieces"
     return f"Piece {k[0]}" if len(k) == 1 else f"Pieces {', '.join(k[:-1])} and {k[-1]}"
 
 
@@ -220,13 +222,13 @@ def _deep(hooks):
     return f"{'up to ' if len(hooks) > 1 else ''}{_num(d)} mm"
 
 
-def _hook_words(hooks, thickens):
+def _hook_words(hooks, n, thickens):
     """Which pieces of the mother mold hook, how deep, and what frees them.
-    thickens: whether the skin's own rubber can fill the hollow."""
+    n: how many pieces there are. thickens: whether the skin's own rubber can fill the hollow."""
     freed, cm3, one = [h for h in hooks if h.get("freed")], sum(h.get("fill_mm3") or 0 for h in hooks) / 1000, len(hooks) == 1
     fill = f"illing the {'hollow' if one else 'hollows'} there over the skin"
     much = f"{'less than 1' if cm3 < 1 else 'about ' + _num(_rough(cm3))} cm³ of {'thickened rubber' if thickens else 'soft clay'}."
-    said = f"{_named(hooks)} of the mother mold would hook {_deep(hooks)} behind the model, and a rigid shell cannot come past that. "
+    said = f"{_named(hooks, n)} of the mother mold would hook {_deep(hooks)} behind the model, and a rigid shell cannot come past that. "
     if not freed:
         return said + f"No single further cut that was tried frees {'it' if one else 'any of the deepest' if len(hooks) > 3 else 'any of them'}. F{fill} does: {much}"
     if len(freed) == len(hooks):
@@ -424,10 +426,8 @@ def _mothers(m, data, L, inp, two=False):
     """The rigid shells a thin skin can go in, best first. two: round a two-piece skin."""
     kg, size = _weights(m, data, inp), m["size"]
     n, left, hooks, _ = _shell(m, L, two)
-    # what hooks decides; how much catches only where that was not looked at
-    caught = left > L["print_overhang"] if hooks is None else bool(hooks)
-    hang = "" if not caught else f"Flat cuts still leave {_pct(left)} overhang, so some pieces may hang up." if hooks is None else \
-        f"{_named(hooks)} would hook {_deep(hooks)} behind the model."
+    # much that catches counts only where a piece truly hooks, or where that was not looked at
+    caught = left > L["print_overhang"] and hooks != []
     out = []
     for key, mm in data["mothers"].items():
         pts, why, w, thick = 70.0, [], None, _span(mm["facts"]["thickness_mm"]["value"])
@@ -440,8 +440,9 @@ def _mothers(m, data, L, inp, two=False):
                 why.append(f"GnomeShell builds it, and the best cuts found leave {_pct(left)} overhang.")
             if caught:
                 pts -= 12
-                why.append(hang)
-            elif left > L["print_overhang"]:
+            if caught and not hooks:
+                why.append(f"Flat cuts still leave {_pct(left)} overhang, so some pieces may hang up.")
+            elif left > L["print_overhang"] and not hooks:
                 why.append("Every piece still comes off.")
         elif key == "bandage":
             if size > L["bandage_mm"]:
@@ -477,8 +478,8 @@ def _mothers(m, data, L, inp, two=False):
             else:
                 pts -= 14
                 why.append(f"More work than it is worth under {_num(L['fiberglass_mm'])} mm.")
-        if hooks and key != "printed":
-            why.append(hang)
+        if hooks:
+            why.append(f"{_named(hooks, n)} would hook {_deep(hooks)} behind the model.")
         if caught and key in ("plaster", "paste", "fiberglass"):
             pts += 4
             why.append("Hand-laid parting lines can follow the undercuts.")
@@ -502,7 +503,7 @@ def _flexible(key, m, data, L, inp, amt):
         n, catches, hooks, at = _shell(m, L, seam_[0] == "two_piece")
         hang, thin = dict(at, what="overhang"), L["thin_skin_overhang"]
         if hooks:
-            sc.hold_back(_hook_words(hooks, key != "latex"), show=dict(at, what="hooks"))
+            sc.hold_back(_hook_words(hooks, n, key != "latex"), show=dict(at, what="hooks"))
         elif catches <= thin:
             sc.note(f"The best cuts leave {_pct(catches)} overhang, so a rigid shell comes off the skin cleanly.")
         elif hooks == []:
@@ -517,9 +518,7 @@ def _flexible(key, m, data, L, inp, amt):
         if key == "latex":
             if m["size"] >= L["large_mm"]:
                 sc.add("large_latex", f"At {_num(m['size'])} mm, a thin latex skin stays light: about {{kg:{amt['skin_kg']:.1f}}}.")
-            if hooks:
-                sc.add("overhang_thin_skin", "A thin latex skin cannot fill a hollow out for the mother mold, so that takes clay between the two.", show=hang)
-            elif hooks is None and catches > thin:
+            if hooks != [] and catches > thin:
                 sc.add("overhang_thin_skin", f"{_pct(catches)} of the surface still catches after the best cuts, and a thin skin cannot fill it out for the mother mold.", show=hang)
         else:
             w = amt["skin_kg"]
@@ -527,9 +526,7 @@ def _flexible(key, m, data, L, inp, amt):
                 sc.add("too_heavy_skin", f"The skin alone weighs about {{kg:{w:.0f}}}, hard to peel and hold.")
             elif w > L["skin_kg"]:
                 sc.add("heavy_skin", f"The skin weighs about {{kg:{w:.0f}}}.")
-            if hooks:
-                sc.add("overhang_fill", "This rubber can be thickened to fill the hollow for the mother mold.", "urefil", show=hang)
-            elif hooks is None and catches > thin:
+            if hooks != [] and catches > thin:
                 sc.add("overhang_fill", f"{_pct(catches)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "urefil", show=hang)
     else:
         v = amt["l"]
@@ -587,7 +584,7 @@ def _rigid(m, data, L, inp, amt):
         if n > L["rigid_pieces"]:
             sc.add("rigid_piece", f"{n} fitted pieces is a lot to cast and register.", times=int(n - L["rigid_pieces"]))
         if hooks and not sc.out:
-            sc.hold_back(f"{_named(hooks)} would hook {_deep(hooks)} behind the model, and plaster cannot flex. Cut nearer that place on the Cuts tab.", show={"what": "hooks", "n": n})
+            sc.hold_back(f"{_named(hooks, n)} would hook {_deep(hooks)} behind the model, and plaster cannot flex. Cut nearer that place on the Cuts tab.", show={"what": "hooks", "n": n})
         if m["gaps_cm2"]:
             sc.add("rigid_gap", f"{len(m['gaps_cm2'])} closed gap{'s' if len(m['gaps_cm2']) > 1 else ''} would need a loose core.", show={"what": "gaps"})
     if m["thin_pct"] >= L["thin_share"]:

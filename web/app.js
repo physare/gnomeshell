@@ -4,7 +4,7 @@ import { OrbitControls } from "./vendor/OrbitControls.js";
 import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
-import { MARK, markItems, canShow, frameItems } from "./marks.js";
+import { MARK, markItems, canShow, cutsOf, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
 import { moveWeb, moveSplit, still } from "./follow.js";
@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.40.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.41.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -430,6 +430,7 @@ function overNote(T) {
     held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ").replace(/, (\d+)$/, " and $1")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind the model. ` +
       (S.settings.piece_room !== false ? `The build leaves a hollow there to fill, so ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.` : `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.`) :
     pct < 0.5 ? "Every piece pulls straight off." :
+    heldNow && pct >= 2 ? "Red areas catch, but no piece hooks: each comes off when it is eased 2 mm to the side." + where :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
     pct < 10 ? "Red areas would catch: they face the wrong way for their piece, or another part is in front of them." + where + " Split that piece, drag its arrow, or optimize a cut." :
     "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.";
@@ -3585,6 +3586,9 @@ function advMeasured(r) {
     ["Surface", `${(m.area_mm2 / 100).toFixed(0)} cm²`], [r.insert_mm3 ? "Cast weight, around the insert" : "Cast weight", r.cast_kg == null ? "unknown" : advKg(r.cast_kg)],
     ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
   if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
+  const M = m.mother, cut = M.cuts.at(-1), hooks = M.hooks[cut[0]];
+  if (M.on_skin) rows.push([`Overhang on the planned skin, ${cut[0]} pieces`, pc(cut[1])]);
+  rows.push(["Mother mold pieces that hook", hooks.length ? `${hooks.length} of ${cut[0]}, up to ${Math.max(...hooks.map((h) => h.depth_mm))} mm` : "none"]);
   rows.push(["Stretch to come off whole", `${m.stretch.toFixed(1)}×`], ["Closed gaps", m.gaps_cm2.length ? `${m.gaps_cm2.length} (${m.gaps_cm2.map((g) => `${g} cm²`).join(", ")})` : "none"],
     ["Thin parts", m.thin_pct ? `${pc(m.thin_pct)} of the surface` : "none"], [r.relief ? "Thinnest part of the figure" : "Thinnest", m.thinnest == null ? (r.relief ? "nothing stands free of the backing" : "unknown") : `${m.thinnest} mm`],
     ["Fine detail", m.detail_seen ? `${pc(m.detail_pct)} of the surface` : "unknown, the mesh is coarse"], ["Air pockets in the pour", m.air_pockets || "none"]);
@@ -3607,12 +3611,12 @@ function advReset() {
   ADV.r = null; ADV.sel = null; ADV.picks = {}; ADV.seq++; ADV.open.clear(); advRender();
   if (curTab() === "mold") setTimeout(() => { advOpen(); resOpen(); }, 0);
 }
+function advChoices(v) { ADV.picks = v.products || {}; $("#advCasting").value = v.casting; $("#advCasts").value = v.casts; $("#advOriginal").value = v.original; }
 function advShow(r) {
   const top = ADV.r?.methods[0].id, picked = ADV.sel;
-  ADV.r = r; ADV.sel = null; ADV.again = null; ADV.picks = r.inputs.products || {};
+  ADV.r = r; ADV.sel = null; ADV.again = null;
   if (top !== r.methods[0].id) { if (top) ADV.open.delete(top); ADV.open.add(r.methods[0].id); ADV.open.add(r.methods[0].id + ":products"); }
-  $("#advCasting").value = r.inputs.casting; if (CAST) { CAST.casting = r.inputs.casting; showCast(); }
-  $("#advCasts").value = r.inputs.casts; $("#advOriginal").value = r.inputs.original;
+  advChoices(r.inputs); if (CAST) { CAST.casting = r.inputs.casting; showCast(); }
   advRender(); if (picked) refresh({ keepHandle: true });
 }
 // ---- the findings on the model: press a reason to see where it is
@@ -3631,7 +3635,7 @@ const isPour = (id) => id.endsWith("_pour"), isPlaster = (id) => id === "plaster
 function carryTo(key) { // the tool a finding goes on to, or null
   const id = key.split("|")[0], s = showOf(key); if (!s) return null;
   if (s.what === "gaps") return "Gap webs";
-  if (s.what === "cuts") return "Cuts";
+  if (s.what === "cuts" || s.what === "hooks") return "Cuts";
   if (s.what === "upright") return isPour(id) ? "Mold box" : "Two-piece skin";
   if (s.what === "slit") return isPour(id) ? "Mold box" : s.main || s.limbs.some((k) => ADV.r.places.limbs[k]?.card) ? "Seam card" : null;
   return null;
@@ -3650,7 +3654,7 @@ function advMarks() { // drawn again whenever the advice or the pick changes
   if (key !== MARKS.key || P !== MARKS.P) {
     dispose(groups.marks); groups.marks.clear(); MARKS.key = key; MARKS.P = P; MARKS.items = [];
     if (P && latexTri) {
-      const of = (s) => markItems(P, s, markSize(), latexTri, latexPos());
+      const of = (s) => (s?.of === "mother" ? markItems(P, s, markSize(), outTri, outPos()) : markItems(P, s, markSize(), latexTri, latexPos())); // a mother mold lies on the skin
       MARKS.items = sel ? of(showOf(sel.key)) : [...of({ what: "gaps" }), ...of(first.seam_show)];
       MARKS.items.forEach((x) => x.objs.forEach((o) => groups.marks.add(o)));
     }
@@ -3675,7 +3679,7 @@ function advPick(key) { // a reason pressed: show it, or let go of it
   if (ADV.sel?.key === key) { ADV.sel = null; advRedraw(`[data-advshow="${key}"]`); refresh({ keepHandle: true }); return; }
   ADV.sel = { key, i: null }; $("#tMarks").checked = true;
   advMarks(); // the items first: the list under the reason comes from them
-  const s = showOf(key), one = ["gaps", "thin", "overhang"].includes(s.what);
+  const s = showOf(key), one = ["gaps", "thin", "overhang", "hooks"].includes(s.what);
   if (one || MARKS.items.length < 2) ADV.sel.i = 0;
   advRedraw(`[data-advshow="${key}"]`); renderOutliner(); refresh({ keepHandle: true });
   if (MARKS.items.length) frameItems(one ? [MARKS.items[0]] : MARKS.items, camera, orbit, markSize());
@@ -3720,7 +3724,7 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
-  } else if (to === "Cuts") { advRender(); advCuts(P.cuts[s.n]); showTab("cuts"); }
+  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s)); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
 function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
@@ -3742,7 +3746,7 @@ function suggestedPlan(list) { // the suggested cuts, worked out as if they were
 }
 function piecesArgs(id, pick) {
   const x = ADV.r?.methods.find((m) => m.id === id); if (!x) throw new Error("Press Recommend a mold first.");
-  const P = ADV.r.places, k = S.scan.skin, brushed = x.mothers.length > 0, show = x.seam_show || {}, mine = skinIs() && k.material === id;
+  const P = ADV.r.places, k = S.scan.skin, brushed = x.mothers.length > 0, M = brushed ? P.mother : P, show = x.seam_show || {}, mine = skinIs() && k.material === id;
   const mother = brushed ? (x.mothers.find((m) => m.id === pick.mother) || x.mothers[0]).id : null;
   const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
   const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
@@ -3753,7 +3757,7 @@ function piecesArgs(id, pick) {
   const rigid = id === "plaster_piece", whole = rigid && seam === "one_piece", needs = (brushed || rigid) && !whole;
   const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
-  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && P.two?.length ? P.two : [{ id: 1, parent: null, ...two }]) : P.cuts[n] || Object.values(P.cuts)[0];
+  const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && M.two?.length ? M.two : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
   const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
@@ -3840,6 +3844,7 @@ async function advOpen() { // the tab opened: bring back what was worked out for
     await advOptions();
     const r = await api("/api/advise", { peek: true, insert: insSpec() });
     if (r.methods.length && seq === ADV.seq) advShow(r);
+    else if (r.again && seq === ADV.seq) { advChoices(r.inputs); advAsk(); } // another skin is planned: only its mother mold is judged again
     else if (ADV.again === S.scan.name && seq === ADV.seq) { ADV.again = null; advAsk(); } // a web went on since: the reasons are for the model without it
   } catch (e) { if (/Still working/.test(e.message)) again(); /* otherwise the button still works */ }
 }
