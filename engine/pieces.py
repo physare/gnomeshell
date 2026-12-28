@@ -553,6 +553,8 @@ def _plaster(J, latex, full, say):
             cast = _inner(q["obj"], _copy(q["obj"], "ms_look_cast"))
         elif q["kind"] == "catch":
             out.append(_piece(q["obj"], q["name"], q["label"], "catch", "mark", about="Here the plaster faces the wrong way for the pull, so the piece locks. Pull the pieces apart to see it."))
+        elif q["kind"] == "air":
+            out.append(_piece(q["obj"], q["name"], q["label"], "air", "mark", about="Air stays under this place while the piece is poured. The notes say what helps. Pull the pieces apart to see it."))
     for q in parts:
         if q["kind"] == "dam":
             its = names[q["side"]]
