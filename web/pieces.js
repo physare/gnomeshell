@@ -27,6 +27,7 @@ export const MATERIALS = {
 };
 MATERIALS.catch = { name: "Catches", color: "#e5674a", grain: 0, rough: 0.6, bump: 0, clear: 0 }; // not a material: the view's red, where a rigid piece locks
 const AIR = "#e0352b"; // the view's red: air that stays in the mold
+MATERIALS.air = { name: "Air stays", color: "#f0b070", grain: 0, rough: 0.6, bump: 0, clear: 0 }; // the view's yellow, take care: a pocket under an overhang while plaster is poured
 const SHADES = [0, -0.055, 0.05, -0.1, 0.09, -0.03, 0.025]; // pieces of one material side by side: the same color, a touch darker or lighter
 export function shadeOf(material, k) {
   const c = new THREE.Color(MATERIALS[material].color), h = c.getHSL({}, THREE.SRGBColorSpace), d = SHADES[k % SHADES.length];

@@ -32,6 +32,7 @@ import insert as ins
 import measure
 import mold_shell as ms
 import moldbox
+import plasterair
 import split as sp
 
 METHOD = "plaster_piece"
@@ -457,11 +458,11 @@ def _laid(latex, L):
 
 
 def _open_at(P, cells, k):
-    """Where piece k is poured from: the open top of the box when the piece gets
-    there, else the side it takes most of. Returns ("top" or the side's number, half its width)."""
+    """Where piece k can be poured from: ["top" and the numbers of the sides],
+    the open top of the box first, then the side it takes most of."""
     cav, c = _cav_sides(P), P["cav"]
     size = [c[i + 3] - c[i] for i in range(3)]
-    best = None
+    top, sides = [], []
     for i in (5, 0, 1, 2, 3):
         p, n = cav[i]
         ax = i // 2
@@ -476,10 +477,38 @@ def _open_at(P, cells, k):
             continue
         half = float(sp._depth(np.pad(m, 1), cell).max())
         if i == 5 and half >= OPEN_LEAST:
-            return "top", half
-        if i != 5 and half - EDGE >= OPEN_LEAST * 0.6 and (best is None or m.sum() * cell * cell > best[0]):
-            best = (m.sum() * cell * cell, i, half)
-    return (best[1], best[2]) if best else (None, 0.0)
+            top = ["top"]
+        elif i != 5 and half - EDGE >= OPEN_LEAST * 0.6:
+            sides.append((-float(m.sum()), i))
+    return top + [i for _, i in sorted(sides)]
+
+
+def _poured_from(P, S, k, ways, pull, free=None):
+    """The way to pour piece k where the least air stays: {"from", "air": [{"mm3",
+    "at"}], "instead": how much would have stayed from the top or the biggest
+    side, "tip": (degrees, the side to raise) when tipping the box lets the rest
+    out}, and the pockets themselves. free: whether the piece also comes off along another way."""
+    wet, least = S.wet(P["cells"][k]), P["L"]["plaster_air_mm3"]
+    tried = []
+    for w in ways:
+        got = S.pockets(wet, w, EDGE, least)
+        tried.append((sum(q["mm3"] for q in got), len(tried), w, got))
+        if not got:
+            break
+    if not tried:
+        return {"from": None, "air": [], "instead": 0.0, "tip": None}, []
+    mm3, at, way, got = min(tried, key=lambda t: t[:2])
+    out = {"from": way, "air": [{"mm3": q["mm3"], "at": q["at"]} for q in got], "instead": tried[0][0] if at else 0.0, "tip": None}
+    down = -float(pull @ S.up(way))
+    if got and P["pieces"][k]["catch"] is None and 0 < down < 0.5:  # it leaves a little downward as it is poured: raise the side it leaves toward
+        side = max((i for i in range(4) if way == "top" or i // 2 != way // 2), key=lambda i: float(pull @ S.F[:, i // 2]) * (1 if i % 2 else -1))
+        for f in np.linspace(1, 0, 11) if free else ():  # the least it has to be tipped: the most level way it still comes off
+            d = _unit(pull + f * down * S.up(way))
+            if free(d):
+                pull, down = d, -float(d @ S.up(way))
+                break
+        out["tip"] = (int(math.ceil(math.degrees(math.asin(down)) + 2)), side)
+    return out, got
 
 
 def plan(latex, spec, data, settings, spouts=(), progress=None):
@@ -597,11 +626,17 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     for D in P["dams"]:
         D["first"] = min(place[b] for b in D["faces"])  # the pour it goes up for; it stays up until its own piece is poured
     P["dams"].sort(key=lambda D: (D["first"], place[D["side"]]))
-    P["pours"] = []
+    P["pours"], P["air"] = [], {}
+    say("Looking for air caught in each pour")
+    S = plasterair.Space(P, pull.tree)
     for i, k in enumerate(pour):
-        way, half = _open_at(P, cells, k)
+        mine = _in(cells[k], pull.pts, 0.02)
+        how, air = _poured_from(P, S, k, _open_at(P, cells, k), pieces[k]["pull"], lambda d: pull.check(mine, d, full=False)["mm"] <= pull.tol)
+        way = how["from"]
+        if air:
+            P["air"][k] = S.triangles(air, way, solid[0], solid[1])
         up = sorted({a for a, b, *_ in meet if b == k and place[a] > i}, key=place.get)
-        P["pours"].append({"piece": k, "from": way, "dams": [j for j, D in enumerate(P["dams"]) if D["side"] in up and D["first"] <= i]})
+        P["pours"].append({"piece": k, **how, "dams": [j for j, D in enumerate(P["dams"]) if D["side"] in up and D["first"] <= i]})
         if way is None:
             P["notes"].append(f"Piece {k + 1} has too little room on the outside of the block to pour it through. Move a cut, or make the wall thicker.")
     P["closed"] = [q["piece"] for q in P["pours"] if q["from"] is None]
@@ -890,6 +925,10 @@ def build(latex, P, preview=False, progress=None):
     marks = []
     for k, tri in P["marks"].items():
         marks.append(_part(_patch(tri), f"CATCH_{k + 1}", f"Where piece {k + 1} catches", "catch", (0, 0, 0), 0, None, piece=k))
+    for k, tri in P["air"].items():
+        if len(tri):
+            marks.append(_part(_patch(tri), f"AIR_{k + 1}", f"Where air stays, piece {k + 1}", "air", (0, 0, 0), 0, None, piece=k))
+    rep["notes"] += air_words(P, rep)
     out = plaster + [q for q in looks if q["kind"] == "original"] + marks
     for q in dams + plaster:
         ins._tidy(q["obj"])
@@ -1007,6 +1046,28 @@ def faults(P, rep=None):
     return out
 
 
+def _cm3(mm3):
+    return f"{mm3 / 1000:.1f} cm³" if mm3 < 99500 else f"{mm3 / 1000:.0f} cm³"
+
+
+def _air_help(q):
+    """What to do about air that stays in a pour."""
+    return f"Tip the box {q['tip'][0]}° so that {SIDE[q['tip'][1]]} is higher while you pour, and the air gets out" if q["tip"] else "Brush plaster into the marked places first, then pour"
+
+
+def air_words(P, rep):
+    """What there is to say about air in the pours, one sentence or two each."""
+    out, many = [], len(P["pieces"]) > 1
+    for q in P["pours"]:
+        who = f"Piece {_names(rep['numbers'][q['piece']])}" if many else "The mold"
+        if q["instead"] >= P["L"]["plaster_air_mm3"] and q["from"] != "top" and q["from"] is not None:
+            out.append(f"{who} is poured through {SIDE[q['from']]}. The usual way would leave {_cm3(q['instead'])} of air under an overhang.")
+        if q["air"]:
+            n = len(q["air"])
+            out.append(f"{who}: air stays in {moldbox._count(n, 'place')} while it is poured, {_cm3(sum(a['mm3'] for a in q['air']))}, marked yellow. {_air_help(q)}.")
+    return out
+
+
 def fix(P):
     """What to do about a piece that catches."""
     if P["spec"].get("searched"):
@@ -1067,6 +1128,8 @@ def steps(P, rep):
             out.append(box if not i else "Set the sides back, clamp them, and fill the open slots with clay.")
         turn = "" if q["from"] == "top" else f"Turn the box so the window in {SIDE[q['from']]} looks up, and prop it level. " if q["from"] is not None else ""
         to = "flush with the window" if turn else "up to the fill line"
+        if q["air"]:
+            turn += _air_help(q) + ". "
         out.append(f"{turn}Mix {{mix:{i}}} and pour {who} {to}. Tap the box to free the air, and let the plaster set.")
         set_ = need
     out.append("Take off the ends, then the sides, then the base.")

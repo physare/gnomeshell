@@ -4041,12 +4041,12 @@ function boxFrame(r) { // two halves: from the side the first one is poured on, 
   const n = new V3(...r.previews.find((p) => p.name === "RUBBER_1").pull), d = camera.position.distanceTo(orbit.target);
   camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.55).setZ(0.4).normalize(), d * 0.82 * back); orbit.update();
 }
-const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], dam: ["#c9b27a", 1], plaster: ["#ece8dc", 1], catch: ["#e5674a", 1], vent: ["#e6e08a", 1] };
+const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], dam: ["#c9b27a", 1], plaster: ["#ece8dc", 1], catch: ["#e5674a", 1], air: ["#f0b070", 1], vent: ["#e6e08a", 1] };
 function boxMesh(p, g, side = 1) {
   const [col, op] = BOX_LOOK[p.kind] || [/_BASE/.test(p.name) ? "#8592a1" : /_END/.test(p.name) ? "#5fa497" : "#5a8cc4", /_BASE/.test(p.name) ? 1 : side];
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.name === "RUBBER_2" ? "#957dcb" : col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
   if (p.kind === "rubber" || p.kind === "plaster") Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); // it lies right on the original
-  if (p.kind === "catch") { m.material.depthTest = false; m.renderOrder = 5; } // seen through the pieces: it is on their inside
+  if (p.kind === "catch" || p.kind === "air") { m.material.depthTest = false; m.renderOrder = 5; } // seen through the pieces: it is on their inside
   Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op });
   if (op < 1) m.renderOrder = p.kind === "rubber" ? 2 : 3;
   return m;
@@ -4069,7 +4069,7 @@ function boxVis() { // every frame, like the rest of the scene list
 // one pour of a plaster mold: what stands in the box then, or with 0 the finished pieces alone
 function plasterVis(r = BOX.r, k = BOX.pour, list = groups.box.children) {
   const done = new Set(r.pour_pieces.slice(0, k || undefined).flat().map((n) => `PLASTER_${n}`)), dams = new Set(k ? r.pour_dams[k - 1] : []);
-  list.forEach((m) => { const u = m.userData; m.visible = u.kind === "plaster" ? done.has(u.name) : u.kind === "dam" ? dams.has(u.label.replace(/[ A-Z]+$/, "")) : u.kind === "catch" ? true : !!k; });
+  list.forEach((m) => { const u = m.userData; m.visible = u.kind === "plaster" ? done.has(u.name) : u.kind === "dam" ? dams.has(u.label.replace(/[ A-Z]+$/, "")) : u.kind === "catch" ? true : u.kind === "air" ? !k || r.pour_pieces[k - 1].includes(+u.name.slice(4)) : !!k; });
 }
 const boxMix = (p) => `${advL(p.l)} · ${advKg(p.kg)}`;
 const plasterMix = (p) => `${advKg(p.kg)} plaster, ${advKg(p.water_kg)} water`;
@@ -4078,7 +4078,8 @@ function boxNumbers(r) {
   if (r.kind === "pieces") {
     if (r.pours.length > 1) r.pours.forEach((p, i) => rows.push([`Piece ${r.pour_pieces[i].join(" and ")}`, plasterMix(p)]));
     rows.push([r.pours.length > 1 ? "To mix, all" : "To mix", plasterMix(r.pours.reduce((a, p) => ({ kg: a.kg + p.kg, water_kg: a.water_kg + p.water_kg }), { kg: 0, water_kg: 0 }))]);
-    rows.push(["Waste included", `${+r.waste_pct}%`], ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
+    const air = r.pour_air?.reduce((a, v) => a + v, 0) ?? 0;
+    rows.push(["Waste included", `${+r.waste_pct}%`], ["Air caught in the pours", air ? `${+(air / 1000).toFixed(1)} cm³` : "none"], ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
     if (r.off.length > 1) rows.push(["Come off in this order", r.off.map((q) => q.join(" and ")).join(", then ")]);
     rows.push(["Box, outside", `${r.box_mm.join(" × ")} mm`], ["Pour opening", r.plug ? "printed plug" : "through the base"], ["Original held by", r.screws ? `${advPlural(r.screws, "screw")}, ${r.screw_mm} mm holes` : "glue"],
       ["Wet plaster can lift it with", `up to ${advKg(r.lift_kg)}`], ["Clamp with", `${advPlural(r.straps, "strap")}, ${r.strap_mm} mm round, or ${r.rods} threaded rods, 1/4 in or M6, longer than ${r.rod_mm} mm`]);

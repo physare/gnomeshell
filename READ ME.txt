@@ -350,7 +350,12 @@ USE
              against the original and the pieces still there. One that
              catches is named, with how deep and where, in red in the view.
              Such a mold says Not ready and can't be built: move or add a
-             cut, fill the undercut, or choose rubber. If another way off is
+             cut, fill the undercut, or choose rubber. The suggested cuts
+             are looked for so that nothing catches at all, with up to 8
+             pieces (under Limits). When none are found, it says so and
+             suggests the fewest pieces that leave about as little catching
+             as the best, with those places marked red. More cuts may still
+             exist: only flat cuts at set angles are tried. If another way off is
              free, that one is used and it says so. Scans are never perfectly
              smooth, so a catch up to 0.1 mm counts as free; that number, the
              key size, the dam and its gap to the original are under Limits

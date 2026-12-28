@@ -2123,6 +2123,14 @@
    "max": 1,
    "basis": "judgment"
   },
+  "plaster_air_mm3": {
+   "value": 500,
+   "unit": "mm³",
+   "label": "Plaster piece mold: smallest air pocket that counts",
+   "min": 50,
+   "max": 20000,
+   "basis": "judgment"
+  },
   "plaster_dam_mm": {
    "value": 6,
    "unit": "mm",

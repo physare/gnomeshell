@@ -103,6 +103,7 @@ class _Mold(unittest.TestCase):
         self.assertTrue(pl.ready(self.P, self.rep), pl.faults(self.P, self.rep))
         for a, b in itertools.combinations(self.plaster + [self.original], 2):
             self.clear(a, b)
+        self.assertEqual([q["air"] for q in self.P["pours"]], [[]] * len(self.P["pours"]))  # what comes off freely lets the air out too
         c = self.P["cav"]
         room = (c[3] - c[0]) * (c[4] - c[1]) * (c[5] - c[2])
         plug = [r for r in self.P["rods"] if not r.get("own")]
@@ -281,6 +282,74 @@ class Catches(_Mold):
         P["pieces"][P["pour"][-1]]["pull"] = -P["pieces"][P["pour"][-1]]["pull"]  # the first one off, straight through the other
         rep = pl.build(vase(), P)[2]
         self.assertFalse(pl.ready(P, rep))
+
+
+def hood():
+    """A post with a deep bell on it, hollow from below: 20 mm of post, then a ring-shaped hollow 30 deep."""
+    from test_moldbox import solid_of
+    o, void, post = solid_of("hood", ("c", 0, 0, 30, 75, 34, 34)), solid_of("void", ("c", 0, 0, 20, 60, 28, 28)), solid_of("post", ("c", 0, 0, 0, 70, 12, 12))
+    ms._fast_bool(o, void, "DIFFERENCE")
+    ms._fast_bool(o, post, "UNION")
+    ms._remove(void), ms._remove(post)
+    return o
+
+
+class Air(_Mold):
+    HOLLOW = math.pi * (28 ** 2 - 12 ** 2) * 30  # mm3
+
+    def test_the_side_where_no_air_stays_is_taken(self):
+        self.make(hood, halves(), wall_mm=30)
+        for q in self.P["pours"]:
+            self.assertNotEqual(q["from"], "top")
+            self.assertEqual(q["air"], [])
+            self.assertAlmostEqual(q["instead"] / (self.HOLLOW / 2), 1, delta=0.08)
+        self.assertIn("The usual way would leave", self.rep["notes"][0])
+        self.assertIn("Turn the box so the window in", " ".join(pl.steps(self.P, self.rep)))
+
+    def test_air_that_stays_is_measured_and_shown(self):
+        import plasterair
+        shapes.clear()
+        o = hood()
+        P = pl.plan(o, {"pieces": halves(), "wall_mm": 30}, DATA, SET)
+        co, tris = (np.asarray(x) for x in ms._world_tris(o))
+        how, got = pl._poured_from(P, plasterair.Space(P, tree(o)), 0, ["top"], P["pieces"][0]["pull"])
+        self.assertEqual((how["from"], len(how["air"])), ("top", 1))
+        self.assertAlmostEqual(how["air"][0]["mm3"] / (self.HOLLOW / 2), 1, delta=0.08)
+        self.assertAlmostEqual(how["air"][0]["at"][2], 60, delta=0.1)  # the ceiling of the hollow
+        self.assertIsNone(how["tip"])  # a piece that locks isn't helped by tipping
+        P["pours"][0].update(how)
+        P["air"][0] = plasterair.Space(P, tree(o)).triangles(got, "top", co, tris)
+        _, looks, rep = pl.build(o, P)
+        mark = ms._world_tris(next(q["obj"] for q in looks if q["name"] == "AIR_1"))[0]
+        self.assertTrue(59 < mark[:, 2].min() and mark[:, 2].max() < 61, mark[:, 2])
+        self.assertTrue(any("air stays in 1 place while it is poured" in t and "Brush plaster" in t for t in rep["notes"]), rep["notes"])
+
+    def test_tipping_the_box_when_a_little_is_missing(self):
+        import plasterair
+
+        def drooping():  # an arm that slopes down as it goes out, with a lip along both edges, so air can't get out sideways
+            from test_moldbox import solid_of
+            o = solid_of("drooping", ("b", -20, -20, 0, 20, 20, 70), ("b", 0, -14, 40, 60, 14, 56), ("b", 0, -14, 30, 60, -9, 41), ("b", 0, 9, 30, 60, 14, 41))
+            for v in o.data.vertices:
+                if v.co.x > 20.5:
+                    v.co.z -= 13.0  # 18 degrees over the 40 mm that stand out
+            o.data.update()
+            return o
+        shapes.clear()
+        o = drooping()
+        P = pl.plan(o, {"pieces": halves((1, 0, 0), [20.01, 0, 0]), "wall_mm": 30}, DATA, SET)
+        self.assertIsNone(P["pieces"][0]["catch"])
+        self.assertLess(P["pieces"][0]["pull"][2], -0.1)
+        S = plasterair.Space(P, tree(o))
+        co, tris = (np.asarray(x) for x in ms._world_tris(o))
+        pull = pl._Pull(co, tris, 1.0, 0.1)
+        mine = pl._in(P["cells"][0], pull.pts)
+        how, got = pl._poured_from(P, S, 0, ["top"], P["pieces"][0]["pull"], lambda d: pull.check(mine, d, full=False)["mm"] <= 0.1)
+        self.assertTrue(got)
+        self.assertTrue(19 <= how["tip"][0] <= 22, how["tip"])
+        F = np.array(P["frame"].to_3x3())
+        self.assertGreater(float(F[:, how["tip"][1] // 2][0]) * (1 if how["tip"][1] % 2 else -1), 0.9)  # the side the arm points to
+        self.assertEqual(P["pours"][P["pour"].index(0)]["air"], [])  # and the plan itself found a side where none stays
 
 
 class Free(_Mold):
@@ -463,7 +532,7 @@ class Sheets(_Engine):
         print("COST", a["used"], a["buy"], "->", c["used"], c["buy"])
 
 
-GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Free", "Choices", "Engine", "Sheets")
+GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Free", "Air", "Choices", "Engine", "Sheets")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or list(GROUPS)
     ok = unittest.main(argv=[sys.argv[0]] + names, exit=False, verbosity=1).result.wasSuccessful()
