@@ -641,15 +641,9 @@ def _joined(objs):
     return ms._new_obj("ms_tmp_joined", bm)
 
 
-def _original(P, latex, sink=0.05):
+def _original(P, latex):
     """The original in the flange's frame, a hair below the bench so no film is left at its base."""
-    o = mb._copy(latex, "ms_tmp_orig", P["F"].inverted() @ latex.matrix_world)
-    if sink:
-        for v in o.data.vertices:
-            if v.co.y < P["y0"] + 0.02:
-                v.co.y -= sink
-        o.data.update()
-    return o
+    return ms.sink_base(mb._copy(latex, "ms_tmp_orig", P["F"].inverted() @ latex.matrix_world), P["y0"], up=1)
 
 
 def _keys(P, z0, grow=0.0, up=0.0):

@@ -894,6 +894,23 @@ def repair_scan(bm):
     return did
 
 
+def sink_base(o, z0, by=0.05, up=2):
+    """Lower the underside of a solid a hair below the floor, so cutting it out
+    leaves no film there. A scanned base is never quite level: whatever faces
+    down close to the floor is part of it, the steep sides of its dents too.
+    up: the axis that points up."""
+    me = o.data
+    low = max(0.02, 0.004 * max(o.dimensions))
+    under = {k for f in me.polygons if f.normal[up] < -0.2 and f.center[up] < z0 + low for k in f.vertices}
+    for v in me.vertices:
+        if v.index in under and v.co[up] < z0 + low:
+            v.co[up] = z0 - by
+        elif v.co[up] < z0 + 0.02:
+            v.co[up] -= by
+    me.update()
+    return o
+
+
 def _halfspace(point, normal, size):
     """Big block whose bottom face lies on the plane, extending along +normal."""
     bm = bmesh.new()

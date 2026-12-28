@@ -397,14 +397,9 @@ def ready(P, rep=None):
 
 # ------------------------------------------------------------ solids
 
-def _sunk(outer, z0, by=0.05):
+def _sunk(outer, z0):
     """The skin with its base a hair lower, so cutting it out leaves no film there."""
-    c = moldbox._copy(outer, "ms_look_sunk")
-    for v in c.data.vertices:
-        if v.co.z < z0 + 0.02:
-            v.co.z -= by
-    c.data.update()
-    return c
+    return ms.sink_base(moldbox._copy(outer, "ms_look_sunk"), z0)
 
 
 def _boss(q, t):
