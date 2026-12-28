@@ -50,6 +50,7 @@ JOINT = 0.2             # room where two parts of the flange meet
 NARROW = 4.0            # a gap narrower than this takes no flange
 RUBBER_ROOM = 1.0       # room past the edge of the rubber, on top of the skin's own clearance
 MOST_PARTS = 24
+PART_WORTH = 150.0      # mm2 of flange that another cut has to save from being filled by hand, for each part it adds
 MARGIN = 4.0            # kept clear of the printer's edges
 
 
@@ -307,6 +308,7 @@ class _Part:
     def __init__(self, box, mask):
         self.box, self.mask = box, mask
         self.way, self.drop, self.extra = None, None, 0.0
+        self.line, self.halves = None, []  # the cut that made it two or more, and those
 
 
 def _bits(mask, cell, least=60.0):
@@ -407,13 +409,14 @@ def _split_line(M, mask, room=None):
 def _divide(M, tree, L, key_h, thick, vol, far, region):
     """The parts of the flange: small enough for the printer, each with a way out."""
     ex = np.array([-1e5, M.y0, 1e5, 1e5])
-    todo, done, lines = [_Part(ex.copy(), m) for m in _bits(region, M.cell)], [], []
+    todo = [_Part(ex.copy(), m) for m in _bits(region, M.cell)]
     if not todo:
         raise RuntimeError("There is no room for a flange along that cut. Move the cut.")
+    whole, done = list(todo), []
     while todo:
         p = todo.pop(0)
         rest = todo + done
-        fit = _fits(p.mask, M, vol, 2 * TAB)
+        fit = p.fit = _fits(p.mask, M, vol, 2 * TAB)
         if fit:
             _find_way(M, tree, p, rest, L, key_h, thick, far)
         ok = fit and (p.extra <= L["flange_fill_mm"] or p.lost < 0.02)
@@ -422,13 +425,36 @@ def _divide(M, tree, L, key_h, thick, vol, far, region):
             done.append(p)
             continue
         ax, at = line
-        lines.append((ax, at, p.box.copy(), p.mask))
+        p.line = (ax, at, p.box.copy(), p.mask)
         for side in (0, 1):
             box = p.box.copy()
             box[ax + (2 if side == 0 else 0)] = at
             half = p.mask & ((M.X if ax == 0 else M.Y) < at if side == 0 else (M.X if ax == 0 else M.Y) >= at)
-            todo += [_Part(box, m) for m in _bits(half, M.cell)]
-    return done, lines
+            p.halves += [_Part(box, m) for m in _bits(half, M.cell)]
+        todo += p.halves
+    for most in (0.6, 0.3, 0.1, 0.0):  # as few parts as leave enough of the flange (plan() refuses one that loses a tenth)
+        parts, lines = [], []
+        for p in whole:
+            _, a, b = _worth(p, M.cell, most)
+            parts, lines = parts + a, lines + b
+        if sum(p.drop.sum() for p in parts) <= 0.09 * region.sum():
+            break
+    return parts, lines
+
+
+def _worth(p, cell, most):
+    """(cost, parts, cuts) of a part, or of what it was cut into where that is worth
+    the extra parts. Cutting again and again round a spot that catches either way
+    only makes slivers: a little clay there is quicker than ten parts to clip together.
+    most: the share of itself a part may leave to be filled by hand."""
+    own = 1 + p.drop.sum() * cell * cell / PART_WORTH if p.fit else math.inf
+    if not p.halves:
+        return own, [p], []
+    under = [_worth(h, cell, most) for h in p.halves]
+    cut = sum(u[0] for u in under)
+    if own <= cut and p.lost <= most:
+        return own, [p], []
+    return cut, [q for u in under for q in u[1]], [p.line] + [c for u in under for c in u[2]]
 
 
 # ------------------------------------------------------------ planning
@@ -531,7 +557,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         parts, lines = _divide(M, tree, L, h, T, vol, far, region)
         lost = sum(p.drop.sum() for p in parts) * M.cell ** 2
         worst = max(p.extra for p in parts)
-        score = (worst > L["flange_fill_mm"], round(lost / 20), len(parts))
+        score = (worst > L["flange_fill_mm"], round(lost / PART_WORTH + len(parts), 1))
         if best is None or score < best[0]:
             best = (score, F, tree, M, region, parts, lines, lc, sps, worst, lost, thin)
         if not lost and len(parts) == 1:
