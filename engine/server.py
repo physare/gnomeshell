@@ -71,7 +71,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.42.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.43.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1620,7 +1620,8 @@ def _plaster_info(P, rep):
     data = _advisor_data()
     mat, pours, bad = data["materials"][plaster.METHOD], _box_pours(P["spec"], rep["pours_mm3"], data), plaster.faults(P, rep)
     return {"spec": P["spec"], "kind": "pieces", "suggest": "pieces", "fit": {}, "notes": rep["notes"], "material": mat["name"], "waste_pct": P["L"]["waste_pct"],
-            "ready": plaster.ready(P, rep), "pour_air": [sum(a["mm3"] for a in q["air"]) for q in P["pours"]], "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "off": plaster.off_order(P, rep),
+            "ready": plaster.ready(P, rep), "pour_air": [sum(a["mm3"] for a in q["air"]) for q in P["pours"]], "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "fillers": list(rep["fillers"]), "filler_screws": sum(len(f.screws) for f in P["fillers"]), "filler_screw_mm": [P["L"]["box_wall_mm"], P["L"]["box_wall_mm"] + plaster.plasteroutside.SCREW_IN], "saved_kg": round(plaster.mix(rep["saved_mm3"], mat, P["L"]["waste_pct"])["kg"], 3),
+            "lighter_kg": round(rep["saved_mm3"] / 1e6 * mat["facts"]["density_g_cc"]["value"], 3), "off": plaster.off_order(P, rep),
             "pours": pours, "pours_mm3": [round(v, 1) for v in rep["pours_mm3"]], "pour_pieces": [rep["numbers"][k] for k in P["pour"]], "pour_from": [q["from"] for q in P["pours"]],
             "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["dams"]] for q in P["pours"]],
             "box_mm": rep["box_mm"], "lift_kg": round(rep["lift_mm3"] / 1e6 * mat["facts"]["wet_density_g_cc"]["value"], 3), "screws": len(P["screws"]), "screw_mm": P["L"]["box_screw_mm"],
@@ -1657,7 +1658,7 @@ def _box_previews(parts, looks, stamp):
 
 
 def _box_clear():
-    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "PLASTER_", "DAM_", "CATCH_", "AIR_", "ORIGINAL", "ms_tmp", "ms_look"))]:
+    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "PLASTER_", "DAM_", "FILLER_", "CATCH_", "AIR_", "ORIGINAL", "ms_tmp", "ms_look"))]:
         ms._remove(o)
 
 
