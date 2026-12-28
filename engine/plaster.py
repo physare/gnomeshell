@@ -1214,7 +1214,7 @@ def steps(P, rep):
     of = {}
     for name, k in rep["dam_of"].items():
         of.setdefault(k, []).append(name.split()[-1])
-    set_, box = [], "Set the four sides round the base, clamp the ends, and seal the joints."
+    set_, box = [], "Set the four sides around the base, clamp the ends, and seal the joints."
     dams = lambda a: f"dam{'s' if len(a) > 1 else ''} {_names(a)}"  # noqa: E731
     for i, q in enumerate(P["pours"]):
         need = [d for k in q["dams"] for d in of.get(k, [])]
@@ -1242,5 +1242,5 @@ def steps(P, rep):
         out.append("Lift the mold straight off the original.")
     out.append("Clean the edges and let the plaster dry to a constant weight.")
     if many:
-        out.append("Fit the pieces together, keys into their hollows, and strap them round, opening up.")
+        out.append("Fit the pieces together, keys into their hollows, and strap them together, opening up.")
     return out

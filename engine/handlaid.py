@@ -425,7 +425,7 @@ def _shell(outer, P, say):
     lo, hi = P["lo"] - (20, 20, 20), P["hi"] + 20
     span = float(np.max(P["hi"] - P["lo"]))
     voxel = max(0.4, span / 450.0)
-    say("Shaping the shell round the skin")
+    say("Shaping the shell around the skin")
     wall, wide = ms._offset_solid(outer, t, voxel, "ms_look_wall"), _edge(outer, P) if P["faces"] else None
     low = _sunk(outer, z0)
     ends = None
@@ -798,7 +798,7 @@ def steps(P, rep):
     for i, q in enumerate(st):
         who = _list(q["pieces"], "piece")
         if q["shims"]:
-            out.append(f"Stand {_list(q['shims'], 'shim')} on the skin along the parting line, keys toward {who}." + (" Set them round the printed flange." if two and i == 0 else "") +
+            out.append(f"Stand {_list(q['shims'], 'shim')} on the skin along the parting line, keys toward {who}." + (" Set them around the printed flange." if two and i == 0 else "") +
                        " Hold them with clay on the back, tape the joints, and fill the gap along the skin with clay.")
         out.append(f"Release {pl._names(['the skin'] + ['the shims with their keys'] * bool(q['shims']) + ['the flanges already laid'] * (i > 0))}. Lay up {who} over the skin and out to the edge of the flange, "
                    f"{size} mm thick. Let it set.")

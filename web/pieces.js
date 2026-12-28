@@ -363,7 +363,7 @@ export function initPieces(root, ctx) {
       <div class="pv-block"><div class="row-label">Method</div><div class="pills" id="pvMethods${n}" role="group" aria-label="Method"></div>
         <select class="pv-pick" id="pvPick${n}" aria-label="${k ? "Second method" : "First method"}" hidden></select></div>
       <ul class="adv-list" id="pvLocked${n}" role="alert" hidden></ul>
-      <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll${n}" data-all title="Back to the pieces that were out at the start">Reset</button></div><div class="pv-list" id="pvList${n}" role="list"></div></div>
+      <div class="pv-block"><div class="pv-head"><span class="row-label">Pieces</span><button type="button" class="btn sm" id="pvAll${n}" data-all title="Show the pieces as they were at the start">Reset</button></div><div class="pv-list" id="pvList${n}" role="list"></div></div>
       <div class="pv-block" id="pvOpts${n}"></div>
       <ul class="adv-list" id="pvNotes${n}"></ul>
     </div>`;

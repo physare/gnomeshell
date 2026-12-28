@@ -953,3 +953,14 @@ button.plabel.mark { pointer-events: auto; }
 }
 .adv-look { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .adv-look svg { color: var(--latex); }
+
+/* ---- Mold tab choices: an even grid, so no pill is left alone on a second line */
+.mold-pane .pills:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.mold-pane .pills:has(> :last-child:nth-child(3)):not([hidden]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mold-pane .pills > :only-child { grid-column: 1 / -1; }
+.mold-pane .pills:has(> :nth-child(5)):has(> :last-child:nth-child(odd)):not([hidden]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.mold-pane .pills:has(> :nth-child(5)):has(> :last-child:nth-child(odd)) > * { grid-column: span 3; }
+.mold-pane .pills:has(> :nth-child(5)):has(> :last-child:nth-child(odd)) > :nth-last-child(-n + 3) { grid-column: span 2; }
+.mold-pane .pills button { padding-inline: 8px; line-height: 1.2; }
+#advLimitList .long-rows { gap: 6px; }
+#priceList .long-rows { gap: 8px; }

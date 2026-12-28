@@ -3556,7 +3556,7 @@ function readyBody(x) {
   const r = x.estimate.ready;
   return `<dl class="kv est">${r.steps.map((s) => `<dt>${maskEsc(s.what)}</dt><dd>${s.text ? maskEsc(s.text) : estNone}${s.source ? ` ${advSource(s.source)}` : ""}</dd>`).join("")}
       <dt class="strong">Mold ready to use</dt><dd class="strong">${r.text ? maskEsc(r.text) + (r.complete ? "" : ", incomplete") : estNone}</dd></dl>
-    <p class="adv-note">Temperature and humidity change it. Working and printing time not included.</p>`;
+    <p class="adv-note">Varies with temperature and humidity. Working and printing time are not included.</p>`;
 }
 // ---- the products of one material, the best match first; the one picked is what the card's amounts are for
 function advProducts(x) {
@@ -3571,11 +3571,12 @@ function advProducts(x) {
     return `<button type="button" class="prod" role="radio" aria-checked="${p.id === x.product}" data-prod="${p.id}" data-for="${x.id}"><span class="prod-name">${maskEsc(p.name)}${p.best && x.id !== "latex" ? '<span class="chip">Best match</span>' : ""}</span>
       <span class="prod-cost">${p.cost.rubber ? `${usd(p.cost.buy)}${p.cost.complete ? "" : ", incomplete"}` : '<span class="faint">No price</span>'}</span>
       <span class="prod-facts">${facts.join(" · ")}</span><span class="prod-use">${maskEsc(p.use)}</span>${did(p)}</button>`;
-  }).join("");
+  });
   const now = x.products.find((p) => p.id === x.product);
+  const all = x.products.length <= 4 || ADV.open.has(x.id + ":allprods"), shown = rows.filter((t, i) => all || i < 3 || x.products[i].id === x.product).join("");
   return advGroup(x.id + ":products", `<span>Product<span class="est-facts"><span>${maskEsc(now.name)}</span></span></span>`, `
     <ul class="adv-list">${x.product_why.map((r) => `<li><span>${advText(r.text)}${r.source ? ` ${advSource(r.source)}` : ""}</span></li>`).join("")}</ul>
-    <div class="prods" role="radiogroup" aria-label="${maskEsc(x.name)}: product">${rows}</div>
+    <div class="prods" role="radiogroup" aria-label="${maskEsc(x.name)}: product">${shown}</div>${all ? "" : `<button type="button" class="btn sm" data-allprods="${x.id}">Show all ${x.products.length} products</button>`}
     <p class="adv-note">Prices are for one whole mold, in whole containers, without release agent or sealer.</p>`);
 }
 function advProduct(key, id) { // a product picked: the best match again is no choice of its own
@@ -3865,7 +3866,12 @@ async function sheetOpen(method) {
 const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value, products: ADV.picks || {} });
 function advLimits() {
   const f = (u) => (advUS() ? { kg: 2.20462, l: 0.264172 }[u] || 1 : 1), un = (u) => (advUS() ? { kg: "lb", l: "gal" }[u] || u : { l: "L" }[u] || u);
-  $("#advLimitList").innerHTML = ADV.opt.limits.map((l) => `<label for="lim_${l.id}">${maskEsc(l.label)}${l.unit ? ` (${un(l.unit)})` : ""}<input id="lim_${l.id}${l.unit === "mm" && !l.id.endsWith("_mm") ? "_mm" : ""}" data-lim="${l.id}" data-f="${f(l.unit)}" type="number" step="any" value="${+(l.value * f(l.unit)).toFixed(3)}"></label>`).join("");
+  const rows = ADV.opt.limits.map((l) => {
+    const el = document.createElement("label"), id = `lim_${l.id}${l.unit === "mm" && !l.id.endsWith("_mm") ? "_mm" : ""}`;
+    el.htmlFor = id; el.innerHTML = `${maskEsc(l.label)}${l.unit ? ` (${un(l.unit)})` : ""}<input id="${id}" data-lim="${l.id}" data-f="${f(l.unit)}" type="number" step="any" value="${+(l.value * f(l.unit)).toFixed(3)}">`;
+    return { el, text: l.label };
+  });
+  longList($("#advLimitList"), rows, { search: "Search limits", noun: "limits" });
 }
 async function advOptions() {
   if (ADV.opt) return;
@@ -3911,6 +3917,8 @@ $("#advOut").addEventListener("keydown", (e) => { // the arrow keys move along t
   const all = [...at.parentElement.children]; all[(all.indexOf(at) + way + all.length) % all.length].focus();
 });
 $("#advOut").addEventListener("click", (e) => {
+  const more = e.target.closest("[data-allprods]")?.dataset.allprods;
+  if (more) { ADV.open.add(more + ":allprods"); advRedraw(`[data-for="${more}"][aria-checked="true"]`); return; }
   const prod = e.target.closest("[data-prod]");
   if (prod) { advProduct(prod.dataset.for, prod.dataset.prod); return; }
   const use = e.target.closest("[data-resuse]")?.dataset.resuse, row = e.target.closest("[data-res]")?.dataset.res;
@@ -3947,7 +3955,7 @@ var PRICES = null;
 const priceNow = (p) => (p.own ? { price: p.own.price, size: `${p.own.amount} ${PRICES.units.find((u) => u.id === p.own.unit)?.name || p.own.unit}`, product: p.own.product } : p.built_in[0]);
 function priceRender() {
   const open = new Set($$("#priceList details[open]").map((d) => d.dataset.price));
-  $("#priceList").innerHTML = PRICES.prices.map((p) => {
+  const rows = PRICES.prices.map((p) => {
     const n = priceNow(p), o = p.own || {}, id = `price_${p.key}`;
     return `<details class="group" data-price="${p.key}"${open.has(p.key) ? " open" : ""}><summary><span>${maskEsc(p.name)}</span><span class="sum-meta">${n ? `${usd(n.price, true)}, ${maskEsc(n.size || "container")}${p.own ? ", yours" : ""}` : "Not available"}</span></summary><div class="group-body">
       ${p.built_in.length ? `<ul class="adv-list est-buy">${p.built_in.map((r) => `<li><span>${maskEsc(r.product || p.name)}, ${maskEsc(r.size || "container")}, ${usd(r.price, true)}<span class="est-from">${priceFrom(r)}</span></span></li>`).join("")}</ul>` : ""}
@@ -3959,7 +3967,8 @@ function priceRender() {
         <label for="${id}_c">Price ($)<input id="${id}_c" name="price" type="number" step="any" min="0" value="${o.price ?? ""}"></label>
         <div class="card-acts"><button type="submit" class="btn sm">Save price</button>${p.own ? `<button type="button" class="btn sm" data-pricereset="${p.key}">Reset</button>` : ""}</div>
       </form></div></details>`;
-  }).join("");
+  }).map((html, i) => { const t = document.createElement("template"); t.innerHTML = html; return { el: t.content.firstElementChild, text: PRICES.prices[i].name }; });
+  longList($("#priceList"), rows, { search: "Search prices", noun: "prices" });
   $("#priceReset").disabled = !PRICES.prices.some((p) => p.own);
 }
 async function priceSend(body) {
@@ -3972,6 +3981,7 @@ async function priceOpen(x) { // from a method: its own materials, opened
   if (!PRICES) await priceSend();
   if (!PRICES) return;
   const keys = x.estimate.cost.lines.map((q) => q.key);
+  $("#priceList")._long = { q: "", all: true }; priceRender(); // its materials may be further down than the first rows
   $$("#priceList details").forEach((d) => { d.open = keys.includes(d.dataset.price); });
   setTimeout(() => $(`#priceList [data-price="${keys[0]}"]`).scrollIntoView({ block: "start" }), 60);
 }
@@ -4903,7 +4913,7 @@ function resCompare(r) {
   const rows = [["Stretch to come off whole", (m) => `${m.stretch.toFixed(1)}×`], ["Overhang, lifted straight off", (m) => pc(m.lift_pct)], ["Overhang, 2 pieces", (m) => pc(m.cuts[0][1])],
     ["Overhang after all cuts", (m) => `${pc(last(m)[1])}, ${last(m)[0]} pieces`], ["Closed gaps", (m) => String(m.gaps_cm2.length || "none")], ["Thin parts", (m) => pc(m.thin_pct)], ["Fine detail", (m) => pc(m.detail_pct)], ["Flat back", (m) => (m.back ? `${Math.round(100 * m.back.flat)}% flat` : "none")]];
   return `<details class="group" open><summary><span>Measured again</span><span class="sum-meta">${resDate(r.again.at)}</span></summary><div class="group-body"><table class="res-cmp"><thead><tr><td></td><th scope="col">Then</th><th scope="col">Now</th></tr></thead><tbody>
-    ${rows.map(([k, f]) => [k, f(a), f(b)]).map(([k, x, y]) => `<tr${x === y ? "" : ' class="diff"'}><th scope="row">${k}</th><td>${x}</td><td>${y}</td></tr>`).join("")}</tbody></table>${RES_OLD[r.standing] ? `<p class="adv-note">The app has changed the way it measures again since.</p>${r.standing === "missing" ? "" : `<button type="button" class="btn" data-again="${r.id}">Measure again</button>`}` : ""}</div></details>`;
+    ${rows.map(([k, f]) => [k, f(a), f(b)]).map(([k, x, y]) => `<tr${x === y ? "" : ' class="diff"'}><th scope="row">${k}</th><td>${x}</td><td>${y}</td></tr>`).join("")}</tbody></table>${RES_OLD[r.standing] ? `<p class="adv-note">The way the app measures has changed again since.</p>${r.standing === "missing" ? "" : `<button type="button" class="btn" data-again="${r.id}">Measure again</button>`}` : ""}</div></details>`;
 }
 // the skin that was planned: recorded with the result, or for a new one the plan of the open scan
 function resPlanned(r, v) {
@@ -4928,7 +4938,7 @@ async function resAddPhotos(files) {
   await withBusy(files.length === 1 ? "Preparing the photo" : "Preparing the photos", async () => {
     for (const f of files.slice(0, room)) { try { F.photos.push(await readPhoto(f)); } catch (e) { bad.push(e.message); } }
   });
-  if (files.length > room) bad.push(`A result can have at most ${RES.d.max_photos} photos, so ${advPlural(files.length - room, "photo")} did not fit.`);
+  if (files.length > room) bad.push(`A result can have at most ${RES.d.max_photos} photos, so ${advPlural(files.length - room, "photo")} ${files.length - room === 1 ? "was" : "were"} not added.`);
   if (RES.form !== F) return;
   resRead(); resFormRender(); $("#resAddPhoto").focus({ preventScroll: true });
   if (bad.length) toast(bad.slice(0, 3).join(" ") + (bad.length > 3 ? ` ${bad.length - 3} more were not added.` : ""));
@@ -5045,7 +5055,7 @@ $("#resProps").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-prop]"); if (!b) return;
   let d; try { d = await api("/api/results", { op: b.dataset.prop, limit: b.dataset.limit, to: +b.dataset.to }); } catch (x) { toast(x.message); resOpen(true); return; }
   await resAfter(d);
-  toast(b.dataset.prop === "accept" ? "Limit changed. You can change it back under Limits." : "Left as it was. It comes back if new results support it.", true);
+  toast(b.dataset.prop === "accept" ? "Limit changed. You can change it back under Limits." : "No change made. It is suggested again if new results support it.", true);
 });
 
 // ------------------------------------------------------------ side panel tabs

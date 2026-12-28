@@ -247,7 +247,7 @@ class _Sheet:
                 rows = [(rows[0][0], "First half"), (rows[1][0], "Second half"), (both(sum(p["l"] for p in pours), sum(p["kg"] for p in pours)), "Both")]
             add("Rubber", self.mat["example"], rows, f"For the {'mold box as built' if self.box['built'] else 'mold box as shown, not built yet'}. {waste}.", rho)
         elif self.kind == "poured":
-            add("Rubber", self.mat["example"], both(a["l"], a["kg"]), f"Estimate for a square box round the model. {waste}.", rho)
+            add("Rubber", self.mat["example"], both(a["l"], a["kg"]), f"Estimate for a square box around the model. {waste}.", rho)
         elif self.kind == "rigid":
             wp, b = F["water_per_100"], self.box
             each = lambda kg, water: f"{_kg(kg)} plaster, {_kg(water)} water"  # noqa: E731
@@ -428,7 +428,7 @@ class _Sheet:
         add(("Let the skin dry: " if x["id"] == "latex" else "Let the skin cure: ") + (cure + "." if cure else "time not published."))
         if mo["id"] == "printed":
             add("Print the test slice, try it on the skin, then print the shell.")
-            add("With the original still inside, close the shell pieces round the skin and hold them with bungee cord.")
+            add("With the original still inside, close the shell pieces around the skin and hold them with bungee cord.")
         else:
             add("Leave the skin on the original.")
             if not self._laid(add):
