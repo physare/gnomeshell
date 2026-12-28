@@ -56,20 +56,21 @@ HANGS = 80.0            # mm2 of a part's underside in the air when it is printe
 MARGIN = 4.0            # kept clear of the printer's edges
 
 
-def draft():
-    return math.tan(math.radians(KEY_DRAFT))
+def draft(deg=KEY_DRAFT):
+    return math.tan(math.radians(deg))
 
 
-def key_size(thick, L):
-    """(height, radius at the foot, radius at the tip) of a key for a brushed skin this thick."""
+def key_size(thick, L, deg=KEY_DRAFT):
+    """(height, radius at the foot, radius at the tip) of a key for a brushed
+    skin this thick. deg: how far its side leans in (seams.py has flatter ones)."""
     h = min(max(thick, L["flange_key_mm"]), max(KEY_MOST, L["flange_key_mm"]))
-    r = KEY_WIDE * h
-    return h, r, r - h * draft()
+    tip = KEY_WIDE * h - h * draft()
+    return h, tip + h * draft(deg), tip
 
 
-def least_width(thick, L):
+def least_width(thick, L, deg=KEY_DRAFT):
     """The narrowest flange a key fits on, mm."""
-    _, r, _ = key_size(thick, L)
+    _, r, _ = key_size(thick, L, deg)
     return thick + 1.0 + 2 * r + KEY_RIM
 
 
@@ -162,7 +163,8 @@ class _Map:
     """The parting plane on a grid: how far each spot is from the original's
     outline (below zero inside it), which spots take flange, and the closed-in ones."""
 
-    def __init__(self, co, tris, width, spouts):
+    def __init__(self, co, tris, width, spouts, limit=None):
+        self.limit = limit  # (1 or -1, x): a seam that ends at another one: only what lies past that line, on that side
         O = np.zeros(3)
         self.segs = sp._section_segs(co, tris, O, (0, 0, 1), np.array((1.0, 0, 0)), np.array((0, 1.0, 0)))
         if not len(self.segs):
@@ -227,14 +229,20 @@ class _Map:
         lab, _ = sp._label(~self.inside & ~self.hole & (self.d >= width))
         return (lab > 0) & ~np.isin(lab, np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])))
 
-    def field(self, width, drop=None):
+    def field(self, width, drop=None, short=0.0):
         """Below zero where the flange goes: out to width from the outline, right across a closed gap, and in under the original."""
         f = self.d - width
         f = np.where(self.hole, np.minimum(f, -0.5 * self.cell), f)
         f = np.where(self.off, np.maximum(f, 0.5 * self.cell), f)
         if drop is not None:
             f = np.where(drop, np.maximum(f, 0.5 * self.cell), f)
+        if self.limit:
+            f = np.maximum(f, -self.past(short))
         return f
+
+    def past(self, short=0.0):
+        """How far each spot lies past the seam this one ends at, less a little."""
+        return self.limit[0] * (self.X - self.limit[1]) - short
 
     def closed(self, x, y):
         """Whether a spot beside the original is closed in all round in the parting plane."""
@@ -399,6 +407,9 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     some = np.arange(0, len(pts), max(1, len(pts) // 400))
     best, ways = None, list(_ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False), getattr(M, "rise", 0.0)))
     up = getattr(M, "curve", None)
+    if getattr(M, "limit", None):  # nothing may go into the seam it stands against, nor over the keys of that one's flange
+        s = M.limit[0]
+        ways = [(a, d) for a, d in ways if s * a[0] >= -1e-9 and s * d[0] >= (0.3 if M.away else -1e-9)]
     free = [w for w in ways if not np.any(w[0][:2]) or not _bumps(M, part, others, np.array(w[0][:2]))]
     # leaning keys can leave no way past the parts beside it: then those come off first, and it goes the way that moves aside least
     for way in free or [min(ways, key=lambda w: float(np.hypot(*w[0][:2])))]:
@@ -535,16 +546,20 @@ def _worth(p, cell, most):
 
 # ------------------------------------------------------------ planning
 
-def _keys_on(M, tree, L, thick, width, region, lines, y0):
+def _keys_on(M, tree, L, thick, width, region, lines, y0, deg=KEY_DRAFT, off=()):
     """Where the keys go: along the middle of the flange, evenly, clear of the
-    skin, the edges and the joints."""
-    h, r, _ = key_size(thick, L)
+    skin, the edges and the joints. off: [(x, how far)], where another seam runs into this one."""
+    h, r, _ = key_size(thick, L, deg)
     gap = L["flange_key_gap_mm"]
     lo, hi = thick + 1.0 + r, width - r - KEY_RIM
     ok = _shrink(region, int(math.ceil((r + KEY_RIM) / M.cell))) & (M.d >= lo) & (M.d <= hi) & (M.Y > y0 + r + max(KEY_RIM, thick) + 1)
     for ax, at, _, mask in lines:
         near = np.abs((M.X if ax == 0 else M.Y) - at) < r + 3
         ok &= ~(near & _grow(mask, 3))
+    for x, clear in off:
+        ok &= np.abs(M.X - x) > clear
+    if M.limit:  # past the edge of the seam it ends at
+        ok &= M.past() > thick + 1.0 + r
     if not ok.any():
         return []
     # nearest the middle of the room first, then spread out by at least the spacing
@@ -595,16 +610,23 @@ def _ends(M, region, ax, at, box_mask):
     return out
 
 
-def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None, bend=None):
+def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None, bend=None, seam=None):
     """Everything about the flange but its solids. thick, clear: the planned skin
     and its extra clearance. webs: the closed gaps in the model (gap web finder), if they were looked for.
-    bend: a bend.Bend for this cut, where the parting line follows the shape."""
+    bend: a bend.Bend for this cut, where the parting line follows the shape.
+    seam: for a skin in more than two pieces (seams.py): "first" (the normal to
+    the side brushed first), "within" ((point, normal) of the seam this one ends
+    at, toward its own side), "away" (it stands beside the keys of that seam's
+    flange), "deg" (how far the sides of its keys lean) and "off" ([(point,
+    normal)] of seams that end at this one)."""
+    sm = seam or {}
+    deg = sm.get("deg", KEY_DRAFT)
     say = progress or (lambda t: None)
     L = mb.limits(data)
     if ms._open_edges(latex.data):
         raise RuntimeError("The model has holes in its surface, so the flange cannot be fitted to it. Press Repair mesh on the Scan tab.")
     W, T, gap = (float(settings[k]) for k in SETTINGS)
-    need = least_width(thick, L)
+    need = least_width(thick, L, deg)
     if W < need - 0.05:
         raise RuntimeError(f"The flange is too narrow for keys in a {thick:g} mm skin. Set its width to {math.ceil(need):g} mm or more.")
     pt, n = plane(spec)
@@ -617,21 +639,26 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     s = co @ np.array(n) - pt.dot(n)
     if s.max() < 2 or s.min() > -2:
         raise RuntimeError("That cut misses the model, or only just touches it. Move it nearer the middle.")
-    h, r, tip = key_size(thick, L)
+    h, r, tip = key_size(thick, L, deg)
     vol = vol or (256.0, 256.0, 256.0)
     # the side the flange stands on is the one it has to come away from: try both
     best = None
-    for way in (1, -1):
+    for way in (1, -1) if not sm.get("first") else (1 if n.dot(Vector(sm["first"])) > 0 else -1,):
         say("Working out how the flange comes off")
         F = _frame(pt, n * way)
+        limit = None
+        if sm.get("within"):
+            q, m = _local(F, sm["within"][0]), F.to_3x3().transposed() @ Vector(sm["within"][1])
+            limit = (1.0 if m.x > 0 else -1.0, q.x)
         lc = np.asarray(co, float) @ np.array(F.to_3x3()) - np.array(F.to_3x3()).T @ np.array(F.translation)
         tree = BVHTree.FromPolygons(lc.tolist(), np.asarray(tris).tolist())
         sps = [{"top": _local(F, q["top"]), "dir": (F.to_3x3().transposed() @ Vector(q["dir"])).normalized(), "d": float(q["d"])} for q in spouts]
         up = _Lift(F, bend)
-        M = _Map(_level(lc, up), tris, W, [q for q in sps if abs(q["top"].z) < q["d"] / 2 + thick + clear + 2])
+        M = _Map(_level(lc, up), tris, W, [q for q in sps if abs(q["top"].z) < q["d"] / 2 + thick + clear + 2], limit)
+        M.away = bool(sm.get("away"))
         M.reach, M.gap, M.curve, M.high = W, gap, up, bend.most() if up else 0.0
         M.rise = float(np.ptp(bend.h)) if up else 0.0
-        air = (M.field(W) < 0) & (M.d > gap)
+        air = (M.field(W, None, JOINT) < 0) & (M.d > gap)
         k = max(1, int(round(NARROW / 2 / M.cell)))
         region = _grow(_shrink(air, k), k) & air & (M.Y >= M.y0)  # stretches too narrow for a flange go
         thin = np.zeros_like(region)
@@ -652,7 +679,8 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         p = max(parts, key=lambda q: q.extra)
         y = float(M.Y[p.drop].mean()) - M.y0
         raise RuntimeError(f"The original reaches round behind the flange about {y:.0f} mm up, so it could not be taken off there. Move or turn the cut.")
-    P = {"F": F, "M": M, "tree": tree, "L": L, "W": W, "T": T, "gap": gap, "t": float(thick), "c": float(clear), "key": (h, r, tip), "parts": parts, "lines": lines,
+    off = [(_local(F, q).x, r + thick + 2.0 + (h + 1.0 + T if both else 0.0)) for q, _, both in sm.get("off", ())]
+    P = {"deg": deg, "F": F, "M": M, "tree": tree, "L": L, "W": W, "T": T, "gap": gap, "t": float(thick), "c": float(clear), "key": (h, r, tip), "parts": parts, "lines": lines,
          "region": region, "thin": narrow, "spouts": sps, "notes": [], "point": pt, "normal": Vector(F.col[2][:3]), "y0": M.y0, "bend": bend, "co": _level(lc, M.curve), "tris": np.asarray(tris)}
     drop = np.zeros_like(region)
     for p in parts:
@@ -662,7 +690,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         if p.under is not None:
             P["drop"] = P["drop"] | p.under
     P["fill_mm"] = round(worst + gap + M.cell, 1) if worst > 0 else 0.0
-    P["keys"] = _keys_on(M, tree, L, thick, W, region & ~P["drop"], lines, M.y0)
+    P["keys"] = _keys_on(M, tree, L, thick, W, region & ~P["drop"], lines, M.y0, deg, off)
     # what the seam doesn't free
     nn, d0 = np.array(n), pt.dot(n)
     C = ms.Catching(np.asarray(co, float), np.asarray(tris), float(settings.get("draft_deg", 2.0)))
@@ -729,22 +757,21 @@ def _original(P, latex):
     return ms.sink_base(mb._copy(latex, "ms_tmp_orig", P["F"].inverted() @ latex.matrix_world), P["y0"], up=1)
 
 
-def _keys(P, z0, grow=0.0, up=0.0):
-    """The keys as one object, from z0 up; grow: the rubber over them, measured off their sides and tips."""
+def _keys(P, z0, grow=0.0, up=0.0, on=None):
+    """The keys as one object, from z0 up; grow: the rubber over them, measured
+    off their sides and tips. on: only the keys at these places."""
     h, r, _ = P["key"]
-    M, top, k = P["M"], h + grow, draft()
-    r0 = r + grow / math.cos(math.radians(KEY_DRAFT)) + up  # at z = 0
-    if not P["keys"]:
-        return None
+    M, top, k = P["M"], h + grow, draft(P["deg"])
+    r0 = r + grow / math.cos(math.radians(P["deg"])) + up  # at z = 0
     out = []
-    for x, y in P["keys"]:
+    for x, y in P["keys"] if on is None else on:
         o = _cone(x, y, z0, top + up, r0 - z0 * k, r0 - (top + up) * k)
         if y - r0 + z0 * k < P["y0"] + 0.1:  # level with the bench
             floor = _box(x - 99, P["y0"], z0 - 9, x + 99, y + 99, top + up + 9)
             ms._fast_bool(o, floor, "INTERSECT")
             ms._remove(floor)
         out.append(M.curve.points(o))
-    return _joined(out)
+    return _joined(out) if out else None
 
 
 def _tabs(P):
@@ -762,6 +789,8 @@ def _tabs(P):
                 rect = [x - TAB_W / 2, min(y + dy * a, y + dy * b), x + TAB_W / 2, max(y + dy * a, y + dy * b)]
             if M.curve and _rises(M.curve, rect, 0 if dx else 1) > fit:  # a clip slides on straight, so not where the surface climbs that way
                 continue
+            if M.limit and min(M.limit[0] * (q - M.limit[1]) for q in (rect[0], rect[2])) < 1:
+                continue
             if rect[1] < P["y0"] + 1 or not clear(x + dx * TAB / 2, y + dy * TAB / 2) or any(_over(rect, q, 8) for q in tabs):
                 continue
             tabs.append(rect)
@@ -776,6 +805,8 @@ def _tabs(P):
     for a, b in zip(e[::2], e[1::2] - 1):
         for i, s in ((a, -1), (b, 1)):
             if M.d[i, j] < 0.6 * P["W"] or (keep[i + s:, j] if s > 0 else keep[:i, j]).any():
+                continue
+            if M.limit and M.limit[0] * (M.xs[i] - M.limit[1]) < 8:  # that end stands against the other seam
                 continue
             wide = keep[:, low].any(1)
             x = float(M.xs[np.flatnonzero(wide)[-1 if s > 0 else 0]])
@@ -886,7 +917,7 @@ def build(latex, P, progress=None):
     M, T, gap = P["M"], P["T"], P["gap"]
     k = 2.0 * T + 4 * M.cell
     drop = P["drop"] | P["thin"]  # what can't come off, or is too narrow
-    f = np.maximum(M.field(P["W"], drop), -M.d - k)
+    f = np.maximum(M.field(P["W"], drop, JOINT / 2), -M.d - k)
     far = M.high + T + 5  # a bent one is cut from a thick block, so all that is made along the surface meets exactly
     plate = _slab(f, M.xs, M.ys, *((-far, far) if M.curve else (-T, 0.0)))
     if not M.curve:
@@ -1008,7 +1039,7 @@ def _wider(P, width):
     """The field for something wider than the map was made for."""
     M = P["M"]
     if getattr(M, "wide", 0) != width:
-        W = _Map(P["co"], P["tris"], width, [dict(q, d=q["d"] + 2 * (P["t"] + P["c"])) for q in P["spouts"] if abs(q["top"].z) < q["d"] / 2 + P["t"] + P["c"] + 2])
+        W = _Map(P["co"], P["tris"], width, [dict(q, d=q["d"] + 2 * (P["t"] + P["c"])) for q in P["spouts"] if abs(q["top"].z) < q["d"] / 2 + P["t"] + P["c"] + 2], M.limit)
         M.wide, M.f_w, M.xs_w, M.ys_w = width, W.field(width), W.xs, W.ys
     return M.f_w
 
