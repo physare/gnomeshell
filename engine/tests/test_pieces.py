@@ -8,7 +8,6 @@ without going through each other; and nothing but the preview changes.
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
 import itertools
 import json
-import math
 import os
 import re
 import shutil
@@ -598,25 +597,6 @@ class Engine(_Built):
 
 
 # ------------------------------------------------------------ the colors
-
-class Shading(unittest.TestCase):
-    def test_a_flat_side_beside_a_rounded_edge_is_drawn_flat(self):
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        bpy.ops.mesh.primitive_cube_add(size=100)
-        o = bpy.context.object
-        round_ = o.modifiers.new("round", "BEVEL")
-        round_.width, round_.segments = 2.0, 6
-        bpy.ops.object.modifier_apply(modifier="round")
-        raw = pieces.pack(o)[0]
-        k = struct.unpack("<I", raw[:4])[0]
-        p = np.frombuffer(raw, "<f4", k * 3, 4).reshape(-1, 3, 3)
-        n = np.frombuffer(raw, np.int8, k * 4, 4 + k * 12).reshape(-1, 3, 4)[..., :3] / 127.0
-        f = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-        area = np.linalg.norm(f, axis=1)
-        big = area > 0.5 * area.max()
-        self.assertEqual(big.sum(), 12)
-        self.assertGreater(np.einsum("kij,kj->ki", n[big], f[big] / area[big, None]).min(), math.cos(math.radians(1.0)))
-
 
 class Colors(unittest.TestCase):
     """Materials seen together stay apart, also for color-blind eyes, and clear

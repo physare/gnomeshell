@@ -11,6 +11,7 @@ import itertools
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -108,7 +109,7 @@ class _Mold(unittest.TestCase):
         room = (c[3] - c[0]) * (c[4] - c[1]) * (c[5] - c[2])
         plug = [r for r in self.P["rods"] if not r.get("own")]
         pads = sum(1 for q in self.P["pours"] if q["from"] != "top")
-        if not plug and not pads:  # together they are the block, with nothing left out
+        if not plug and not pads and not self.P["fillers"]:  # together they are the block, with nothing left out
             low = np.clip(self.P["cav"][2] - ms._world_tris(self.original["obj"])[0][:, 2].min(), 0, None)
             self.assertAlmostEqual(sum(ms._volume(q["obj"]) for q in self.plaster) / (room - ms._volume(self.original["obj"])), 1, delta=0.002 + 0.02 * low)
         # one after another off the original, and past the pieces still there
@@ -124,7 +125,7 @@ class _Mold(unittest.TestCase):
             self.assertFalse(any(inside(q["obj"], tip) for q in own(k["female"])))
             self.assertTrue(any(inside(q["obj"], tip) for q in self.dams if q["side"] == k["male"]))
         # at each pour: the dams stand clear of the original and what is poured, and come off their own way
-        sides = [q for q in self.parts.values() if q["kind"] == "box"]
+        sides = [q for q in self.parts.values() if q["kind"] in ("box", "filler")]
         for i, q in enumerate(self.P["pours"]):
             up = [d for d in self.dams if d["dam"] in q["dams"]]
             there = [p for k in self.P["pour"][:i + 1] for p in own(k)] + [self.original]
@@ -352,6 +353,95 @@ class Air(_Mold):
         self.assertEqual(P["pours"][P["pour"].index(0)]["air"], [])  # and the plan itself found a side where none stays
 
 
+class Outside(_Mold):
+    """An outside that follows the shape: less plaster, the same wall, flat ends to stand on and to strap."""
+
+    def shaped(self, make, pieces, least=0.1, **spec):
+        self.make(make, pieces, **spec)
+        plain = sum(self.rep["pours_mm3"])
+        self.make(make, pieces, outside="shape", **spec)
+        self.assertTrue(self.P["fillers"])
+        self.assertAlmostEqual((plain - sum(self.rep["pours_mm3"])) / self.rep["saved_mm3"], 1, delta=0.03)
+        self.assertGreater(self.rep["saved_mm3"], least * plain)
+        self.wall(spec["wall_mm"])
+        self.ends()
+        self.posts(spec["wall_mm"])
+        self.check()
+
+    def posts(self, t):
+        """Between the fillers of two sides the corner stays a post, nowhere thinner than the wall."""
+        F, o, c = np.array(self.P["frame"].to_3x3()), np.array(self.P["frame"].translation), self.P["cav"]
+        for ex, ey in itertools.product((0, 1), (0, 1)):
+            corner, a, b = np.array([c[3 * ex], c[1 + 3 * ey]]), np.array([1 - 2 * ex, 1 - 2 * ey]) / math.sqrt(2), np.array([1 - 2 * ex, 2 * ey - 1]) / math.sqrt(2)
+            for z in np.linspace(c[2] + 40, c[5] - 40, 7):
+                for off in np.linspace(-0.47, 0.47, 7) * t:
+                    for on in np.linspace(abs(off) + 1, 0.7 * t, 5):
+                        q = F @ np.array([*(corner + a * on + b * off), z]) + o
+                        self.assertTrue(any(inside(p["obj"], q) for p in self.plaster), (ex, ey, round(z), round(off), round(on)))
+
+    def wall(self, t):
+        """No filler nearer to the original than the wall, measured from its surface and back."""
+        import plasteroutside as po
+        model = tree(self.original["obj"])
+        for q in self.parts.values():
+            if q["kind"] == "filler":
+                near = min(model.find_nearest(Vector(p))[3] for p in spread(q["obj"], 4000)[0])
+                self.assertGreaterEqual(near, t - 0.3, q["name"])
+                self.assertEqual(ms._welded_open_edges(q["obj"].data), 0)
+        # every screw has plastic round it and past its end, and its hole goes on through the side
+        for f in self.P["fillers"]:
+            o = next(q["obj"] for q in self.parts.values() if q["kind"] == "filler" and q["side"] == f.side)
+            at, wall = tree(o), next(q["obj"] for q in self.parts.values() if q["label"] == pl.SIDE[f.side].capitalize())
+            self.assertTrue(f.screws)
+            for s in f.screws:
+                for d in (2.0, po.SCREW_IN - 1):
+                    p = Vector(np.array(s) + f.inward * d)
+                    self.assertFalse(inside(o, p))
+                    self.assertAlmostEqual(at.find_nearest(p)[3], min(po.PILOT / 2, po.SCREW_IN - d), delta=0.15)
+                self.assertTrue(inside(o, np.array(s) + f.inward * (po.SCREW_IN + 1)))
+                self.assertFalse(inside(wall, np.array(s) - f.inward * 2))
+
+    def ends(self):
+        """It stands on a whole rectangle at both ends, and a strap lies on plaster all the way round."""
+        import plasteroutside as po
+        F, c = np.array(self.P["frame"].to_3x3()), self.P["cav"]
+        for z in (c[2] + 1, c[2] + po.FOOT - 1, c[5] - po.FOOT + 1, c[5] - 1):
+            for u in np.linspace(0.021, 0.983, 24):
+                for x, y in ((u, 0), (u, 1), (0, u), (1, u)):
+                    p = np.array([c[0] + x * (c[3] - c[0]) + (0.5 - x) * 2, c[1] + y * (c[4] - c[1]) + (0.5 - y) * 2, z])
+                    q = F @ p + np.array(self.P["frame"].translation)
+                    self.assertTrue(any(inside(o["obj"], q) for o in self.plaster), (np.round(p), "is not plaster"))
+
+    def test_a_strap_fits_on_the_band(self):
+        import moldbox
+        import plasteroutside
+        self.assertGreaterEqual(plasteroutside.FOOT, moldbox.STRAP_W + 4)
+
+    def test_every_part_of_the_engine_loads_first(self):
+        """They import each other; whichever comes first must not find another half loaded."""
+        engine = os.path.dirname(pl.__file__)
+        for name in ("server", "advisor", "moldbox", "plaster", "plasteroutside", "plasterair", "freecuts", "measure", "pieces", "sheet"):
+            r = subprocess.run([sys.executable, "-c", f"import bpy, sys; sys.path.insert(0, {engine!r}); import {name}"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, (name, r.stderr[-400:]))
+
+    def test_two_halves(self):
+        self.shaped(lambda: shapes.mushroom(0.8), halves(), wall_mm=30)
+
+    def test_quarters(self):
+        self.shaped(lambda: shapes.mushroom(0.8), quarters(), wall_mm=30)
+
+    def test_no_filler_where_a_piece_is_poured_through_a_side(self):
+        self.shaped(lambda: shapes.mushroom(0.8), capped(96, True), 0.05, wall_mm=30)
+        used = {q["from"] for q in self.P["pours"]} - {"top"}
+        self.assertTrue(used and not used & {f.side for f in self.P["fillers"]})
+
+    def test_nothing_to_save_stays_a_block(self):
+        self.make(peg, wall_mm=20, outside="shape")
+        self.assertEqual(self.P["fillers"], [])
+        self.assertIn("stays a plain block", self.P["notes"][-1])
+        self.check()
+
+
 class Free(_Mold):
     """Cuts looked for so that nothing catches."""
 
@@ -467,6 +557,36 @@ class Engine(_Engine):
         sv.keep_build("Agree", sv.STATE["folder"], b, sv.PREVIEW_DIR)
         self.assertEqual(sv.job_load_recent("Agree")["last_build"]["box"]["kind"], "pieces")
 
+    def test_fillers_are_built_counted_and_paid_for(self):
+        sv = self.sv
+        sv.job_load(self.stl["mushroom"], "Shaped.stl")
+        spec = dict(self.spec, outside="shape")
+        plain, a = sv.job_box_preview(self.spec), sv.job_box_preview(spec)
+        self.assertEqual((plain["fillers"], plain["saved_kg"]), ([], 0))
+        self.assertGreaterEqual(len(a["fillers"]), 2)
+        self.assertAlmostEqual(sum(p["kg"] for p in plain["pours"]) - sum(p["kg"] for p in a["pours"]), a["saved_kg"], delta=0.03)
+        import pieces
+        small = dict(sv.load_settings(), bed_mm=100, bed_d_mm=100, bed_h_mm=100)  # fillers too are split for a printer this small
+        b = sv.job_box_build(spec, small)
+        sv._box_clear()  # the app starts every build in a Blender of its own
+        self.assertEqual((b["box"]["fillers"], b["open_pieces"], b["fits_plate"]), (a["fillers"], [], True))
+        self.assertTrue({q["piece"] for q in b["split_pieces"]} & set(a["fillers"]))
+        got = pieces.make(sv._latex(), {"method": "plaster_piece", "seam": "two_piece", "box": {"wall_mm": 30, "outside": "shape"}, "pieces": halves(), "settings": sv.load_settings(), "data": DATA, "spouts": []}, 14000)
+        sv._box_clear()
+        self.assertEqual((got["stop"], [q["label"] for q in got["pieces"] if q["label"].startswith("Filler")]), ([], a["fillers"]))
+        b = sv.job_box_build(spec, sv.load_settings())
+        self.assertEqual((b["box"]["fillers"], b["box"]["pours"], b["open_pieces"], b["fits_plate"]), (a["fillers"], a["pours"], [], True))
+        self.assertTrue(all(any(p["label"].startswith(f) for p in b["previews"]) for f in a["fillers"]))
+        self.assertIn("Screw each filler", b["box"]["steps"][0])
+        s = sv.SHEETS[sv.job_sheet({"method": "plaster_piece", "box": spec})["id"]]["sheets"][0]
+        self.assertIn(f"{len(a['fillers'])} printed fillers", next(r["v"] for r in s["facts"] if r["k"] == "Pieces"))
+        self.assertTrue(any("Filler 1" in t for t in s["parts"]["list"]))
+        self.assertGreaterEqual(a["filler_screws"], len(a["fillers"]))
+        self.assertIn(f"{a['filler_screws']} screws for the fillers", json.dumps(s["materials"]))
+        self.assertIn("the box, the fillers, and the dam.", json.dumps(s["steps"]))
+        cost = next(m for m in sv.job_advise({})["methods"] if m["id"] == "plaster_piece")["estimate"]["cost"]
+        self.assertAlmostEqual(cost["lines"][0]["kg"], sum(p["kg"] for p in a["pours"]), places=3)
+
     def test_a_locked_mold_is_not_built(self):
         sv = self.sv
         sv.job_load(self.stl["vase"], "Locked.stl")
@@ -532,7 +652,7 @@ class Sheets(_Engine):
         print("COST", a["used"], a["buy"], "->", c["used"], c["buy"])
 
 
-GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Free", "Air", "Choices", "Engine", "Sheets")
+GROUPS = ("Simple", "Halves", "Many", "Level", "Catches", "Free", "Air", "Outside", "Choices", "Engine", "Sheets")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or list(GROUPS)
     ok = unittest.main(argv=[sys.argv[0]] + names, exit=False, verbosity=1).result.wasSuccessful()

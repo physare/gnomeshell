@@ -33,6 +33,7 @@ import measure
 import mold_shell as ms
 import moldbox
 import plasterair
+import plasteroutside
 import split as sp
 
 METHOD = "plaster_piece"
@@ -62,7 +63,8 @@ class Trouble(RuntimeError):
 def check(v, data):
     """The choices as they are saved, or why they can't be used."""
     v = v or {}
-    out = {"method": METHOD, "kind": "pieces", "hold": "glue" if v.get("hold") == "glue" else "screws", "relief": bool(v.get("relief"))}
+    out = {"method": METHOD, "kind": "pieces", "hold": "glue" if v.get("hold") == "glue" else "screws", "relief": bool(v.get("relief")),
+           "outside": "shape" if v.get("outside") == "shape" else "block"}
     for k, (label, lo, hi) in RANGE.items():
         x = data["limits"]["plaster_wall_mm"]["value"] if v.get(k) in (None, "") else v[k]
         try:
@@ -408,6 +410,8 @@ def _keys_on(P, G, who, tree, cells, j, k, n, d_j, d_k, tied, size, taken=()):
                 if np.linalg.norm(lean) > 0.05:  # where it leans to has to be plain plaster of k as well
                     end = at - h * (n + lean)
                     good = _in(cells[k], end, -(tip + 1.0)) & (np.min([(end - q) @ m for q, m in _cav_sides(P)], axis=0) > tip + KEY_ROOM)
+                    for f in P["fillers"]:
+                        good &= np.array([bool(g) and f.tree.find_nearest(Vector(e))[3] > tip + KEY_ROOM for e, g in zip(end, good)])
                     good &= np.array([bool(g) and tree.find_nearest(Vector(e))[3] > tip + KEY_ROOM for e, g in zip(end, good)])
                     at = at[good]
                 at = at[_clear(at, -h * (n + lean), r, taken)]
@@ -462,7 +466,9 @@ def _keys_on(P, G, who, tree, cells, j, k, n, d_j, d_k, tied, size, taken=()):
         if len(got) >= 2:
             break
         r *= 0.85
-    return [{"kind": "ridge", "at": [float(x) for x in q], "n": [float(x) for x in n], "along": [float(x) for x in u], "long": far + 6.0, "r": best[1]} for q, far in best[0]], both
+    # out to the side of the box: where a filler ends the plaster of one, more of the other may lie further out
+    reach = lambda q: min(float((q - p) @ m) / -float(u @ m) for p, m in _cav_sides(P)[:4] if float(u @ m) < -1e-6)  # noqa: E731
+    return [{"kind": "ridge", "at": [float(x) for x in q], "n": [float(x) for x in n], "along": [float(x) for x in u], "long": (reach(q) if P["fillers"] else far) + 6.0, "r": best[1]} for q, far in best[0]], both
 
 
 # ------------------------------------------------------------ planning
@@ -620,6 +626,31 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
             P["marks"][k] = pull.patch(cells[k], d, floor)
             if not len(P["marks"][k]):  # so small that no triangle's middle catches: the one it is on
                 P["marks"][k] = pull.co[pull.tris[[pull.tree.find_nearest(Vector(got["at"]))[2]]]]
+    P["pieces"], P["pour"], P["specs"], P["cells"] = pieces, pour, specs, cells
+    # --- the way each is poured
+    say("Looking for air caught in each pour")
+    S, how = plasterair.Space(P, pull.tree), {}
+    for k in pour:
+        mine = _in(cells[k], pull.pts, 0.02)
+        how[k] = _poured_from(P, S, k, _open_at(P, cells, k), pieces[k]["pull"], lambda d: pull.check(mine, d, full=False)["mm"] <= pull.tol)
+    # --- what the plaster is spared where the outside follows the shape
+    P["fillers"] = []
+    if spec["outside"] == "shape":
+        say("Following the shape with the outside")
+        P["fillers"] = plasteroutside.plan(P, pull.tree, t, {q[0]["from"] for q in how.values()})
+        if not P["fillers"]:
+            P["notes"].append("The outside stays a plain block: following the shape would save next to nothing here.")
+        for G in grids:  # the keys keep off them, and a face ends there
+            pts = G["pts"].reshape(-1, 3)
+            for f in P["fillers"]:
+                near = np.array([-1.0 if d > 0 else f.tree.find_nearest(Vector(p))[3] for p, d in zip(pts, f.holds(pts))])
+                G["room"] = np.minimum(G["room"], near.reshape(G["room"].shape))
+        meet = [(a, b, n, G, who & (G["room"] > 0)) for a, b, n, G, who in meet]
+        for f in P["fillers"]:
+            S.inside |= (f.holds(S.world) > 0).reshape(S.inside.shape)
+        if P["fillers"]:
+            for k in pour:
+                how[k] = _poured_from(P, S, k, [how[k][0]["from"]] if how[k][0]["from"] is not None else [], pieces[k]["pull"])
     # --- keys, and dams for what isn't poured yet
     say("Placing the keys")
     P["keys"], loose = [], []
@@ -636,7 +667,6 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     if loose:  # a key lets go one way only, so those pieces come off one after the other
         for i, k in enumerate(reversed(pour), 1):
             pieces[k]["order"] = i
-    P["pieces"], P["pour"], P["specs"], P["cells"] = pieces, pour, specs, cells
     P["dams"] = []
     for a, b, n, G, who in meet:
         D = next((D for D in P["dams"] if D["side"] == a and abs(float(D["n"] @ n)) > 0.99999 and abs(float((D["p"] - G["p"]) @ n)) < 0.02), None)
@@ -647,16 +677,13 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
         D["first"] = min(place[b] for b in D["faces"])  # the pour it goes up for; it stays up until its own piece is poured
     P["dams"].sort(key=lambda D: (D["first"], place[D["side"]]))
     P["pours"], P["air"] = [], {}
-    say("Looking for air caught in each pour")
-    S = plasterair.Space(P, pull.tree)
     for i, k in enumerate(pour):
-        mine = _in(cells[k], pull.pts, 0.02)
-        how, air = _poured_from(P, S, k, _open_at(P, cells, k), pieces[k]["pull"], lambda d: pull.check(mine, d, full=False)["mm"] <= pull.tol)
-        way = how["from"]
+        said, air = how[k]
+        way = said["from"]
         if air:
             P["air"][k] = S.triangles(air, way, solid[0], solid[1])
         up = sorted({a for a, b, *_ in meet if b == k and place[a] > i}, key=place.get)
-        P["pours"].append({"piece": k, **how, "dams": [j for j, D in enumerate(P["dams"]) if D["side"] in up and D["first"] <= i]})
+        P["pours"].append({"piece": k, **said, "dams": [j for j, D in enumerate(P["dams"]) if D["side"] in up and D["first"] <= i]})
         if way is None:
             P["notes"].append(f"Piece {k + 1} has too little room on the outside of the block to pour it through. Move a cut, or make the wall thicker.")
     P["closed"] = [q["piece"] for q in P["pours"] if q["from"] is None]
@@ -742,11 +769,11 @@ def _wider(poly, n, g):
     return out
 
 
-def _slab(P, D, lo, hi, thick, wide=0.0, top=0.0, inset=0.0):
+def _slab(P, D, lo, hi, thick, wide=0.0, top=0.0, inset=0.0, keep=()):
     """A dam's plate: `thick` on its own piece's side of the cut, inside the
     box, as far as the pieces poured against it go and its own thickness on, so
     dams that meet there close. wide: more on both faces. inset: how far short
-    of the box's sides it stops. Returns convex solids."""
+    of the box's sides it stops. keep: half-spaces it has to be in besides. Returns convex solids."""
     p, n = D["p"], D["n"]
     mine, inner = P["cells"][D["side"]], []
     for i, c in enumerate(mine):
@@ -762,7 +789,7 @@ def _slab(P, D, lo, hi, thick, wide=0.0, top=0.0, inset=0.0):
     out = []
     for c in inner:
         for f in faces:
-            o = ms._region(_hs(along(c) + f + walls + [(p - n * wide, n), (p + n * (thick + wide), -n)]), lo, hi, "ms_tmp_slab")
+            o = ms._region(_hs(along(c) + f + walls + list(keep) + [(p - n * wide, n), (p + n * (thick + wide), -n)]), lo, hi, "ms_tmp_slab")
             if len(o.data.polygons) and ms._volume(o) > 1.0:
                 out.append(o)
             else:
@@ -819,6 +846,26 @@ def build(latex, P, preview=False, progress=None):
     cav, w, g, dam = _cav_sides(P), L["box_wall_mm"], L["box_gap_mm"], L["plaster_dam_mm"]
     cells, pieces = P["cells"], P["pieces"]
 
+    # --- the fillers, where the outside follows the shape
+    fillers, rep["saved_mm3"] = [], 0.0
+    if P["fillers"]:
+        say("Shaping the fillers")
+        rep["saved_mm3"] = ms._volume(block)
+        for i, f in enumerate(P["fillers"], 1):
+            cut = f.solid(back=2.0)
+            _bool(block, cut, "DIFFERENCE")
+            ms._remove(cut)
+            o, m = f.solid("ms_look_filler"), Vector(-f.inward)
+            holes = []
+            for at in f.screws:
+                holes.append(moldbox._cone(Vector(at) + m * 2, -m, plasteroutside.PILOT / 2, plasteroutside.PILOT / 2, plasteroutside.SCREW_IN + 2, 24))
+                hole = moldbox._cone(Vector(at) - m * 2, m, L["box_screw_mm"] / 2, L["box_screw_mm"] / 2, w + 6, 24)
+                _bool(walls[f.side]["obj"], hole, "DIFFERENCE")
+                ms._remove(hole)
+            moldbox._take(o, holes)
+            fillers.append(_part(o, f"FILLER_{i}", f"Filler {i}", "filler", walls[f.side]["pull"], walls[f.side]["order"], -f.inward, side=f.side))
+        rep["saved_mm3"] -= ms._volume(block)
+
     # --- the plaster
     say("Parting the plaster along the cuts")
     mine = {}
@@ -852,13 +899,21 @@ def build(latex, P, preview=False, progress=None):
             body = _join(_slab(P, D, lo, hi, dam, top=L["box_rim_mm"], inset=g), "ms_look_dam")
             if body is None:
                 continue
-            # its edges reach into slots in the sides of the box, straight out so a side still comes off
-            whole = _slab(P, D, lo, hi, dam, top=L["box_rim_mm"])
+            # its edges reach into slots in the sides of the box, straight out so a side still comes off; behind a filler there are none
+            c_, up_ = P["cav"], np.array(P["frame"].to_3x3())[:, 2]
+            base_ = np.array(P["frame"].translation)
+            bands = [[(base_ + up_ * (c_[2] + plasteroutside.FOOT - 2.0), -up_)], [(base_ + up_ * (c_[5] - plasteroutside.FOOT + 2.0), up_)]]
+            whole = [(s, None) for s in _slab(P, D, lo, hi, dam, top=L["box_rim_mm"])]
+            if P["fillers"]:
+                whole += [(s, 1) for b in bands for s in _slab(P, D, lo, hi, dam, top=L["box_rim_mm"], keep=b)]
+            filled = {f.side for f in P["fillers"]}
             F, o = np.array(P["frame"].to_3x3()), np.array(P["frame"].translation)
             for i in range(4):
                 q, m = cav[i]
                 along = 1 if i < 2 else 0
-                for s in whole:
+                for s, band in whole:
+                    if (band is not None) != (i in filled):
+                        continue
                     poly = _flat_on(s, q, m)
                     if poly is None or len(poly) < 3:
                         continue
@@ -872,7 +927,7 @@ def build(latex, P, preview=False, progress=None):
                     _bool(walls[i]["obj"], slot, "DIFFERENCE")
                     ms._remove(tab)
                     ms._remove(slot)
-            for s in whole:
+            for s, _ in whole:
                 ms._remove(s)
             for E in made.get(j, []):  # two dams of one piece meet at a corner: the later one stops short
                 for s in _slab(P, E, lo, hi, dam, wide=g, top=L["box_rim_mm"] + 5):
@@ -880,6 +935,10 @@ def build(latex, P, preview=False, progress=None):
                     ms._remove(s)
             made.setdefault(j, []).append(D)
             _bool(body, grown, "DIFFERENCE")
+            for f in P["fillers"]:
+                s = f.solid(more=1.0)
+                _bool(body, s, "DIFFERENCE")
+                ms._remove(s)
             bits = _bits(body, 100 * DAM_LEAST * dam)
             if not bits:
                 continue
@@ -887,7 +946,7 @@ def build(latex, P, preview=False, progress=None):
                 if q["male"] == j and abs(float(np.array(q["n"]) @ n)) > 0.99999 and abs(float((np.array(q["at"]) - p) @ n)) < 0.02:
                     on = _holds(bits, np.array(q["at"]) + n * min(1.0, dam / 2))
                     if on is not None:
-                        s = _clipped(q, cav, lo, hi)
+                        s = _clipped(q, cav, lo, hi, P["fillers"])
                         _bool(on, s, "UNION")
                         ms._remove(s)
             for o_ in bits:
@@ -902,8 +961,10 @@ def build(latex, P, preview=False, progress=None):
         a, b = _holds(mine[q["male"]], at + n * 1.0), _holds(mine[q["female"]], at - n * 1.0)
         if a is None or b is None:
             continue
-        s = _clipped(q, cav, lo, hi)
+        s = _clipped(q, cav, lo, hi)  # the hollow runs right out, past where a filler was
         _bool(b, s, "DIFFERENCE")
+        ms._remove(s)
+        s = _clipped(q, cav, lo, hi, P["fillers"])
         _bool(a, s, "UNION")
         ms._remove(s)
     for q in P["pours"]:
@@ -953,7 +1014,11 @@ def build(latex, P, preview=False, progress=None):
     for q in dams + plaster:
         ins._tidy(q["obj"])
         q["obj"].name = q["obj"].data.name = q["name"]
-    parts = [q for q in parts] + dams
+    for q in fillers:
+        ins._tidy(q["obj"])
+        q["obj"].name = q["obj"].data.name = q["name"]
+    rep["fillers"] = {q["label"]: q["side"] for q in fillers}
+    parts = [q for q in parts] + fillers + dams
     rep["open_parts"] = [q["label"] for q in parts + plaster if ms.mend_closed(q["obj"])]
     if turn is not None:
         ms._remove(latex)
@@ -972,13 +1037,18 @@ def _middle(o):
     return np.mean([np.array(v.co) for v in o.data.vertices], axis=0)
 
 
-def _clipped(q, cav, lo, hi):
+def _clipped(q, cav, lo, hi, fillers=()):
     """A key's solid, no further than the block goes."""
     s = key_solid(q)
     if q["kind"] == "ridge":
         r = ms._region(_hs(cav[:4]), lo, hi, "ms_tmp_clip")
         _bool(s, r, "INTERSECT")
         ms._remove(r)
+        for f in fillers:
+            if f.holds([np.array(q["at"]) + np.array(q["along"]) * x for x in np.linspace(0, q["long"], 9)]).max() > -2:
+                r = f.solid(back=2.0)
+                _bool(s, r, "DIFFERENCE")
+                ms._remove(r)
     return s
 
 
@@ -1129,6 +1199,8 @@ def steps(P, rep):
     hold = f"screw it down from below ({moldbox._count(screws, 'screw')})" if screws else "glue it down"
     lay = "Lay the original on the base, flat back down," if P["spec"]["relief"] and not many else "Stand the original on the base"
     out = [("The model's spouts are printed as part of the base. " if own else "") + f"{lay} and {hold}."]
+    if rep["fillers"]:
+        out.insert(0, "Screw each filler to the inside of its side of the box, through the holes in the side: " + _names([f"{n.lower()} to {SIDE[i]}" for n, i in rep["fillers"].items()]) + ". They stay on it for every pour.")
     of = {}
     for name, k in rep["dam_of"].items():
         of.setdefault(k, []).append(name.split()[-1])

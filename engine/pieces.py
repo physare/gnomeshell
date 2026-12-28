@@ -119,12 +119,6 @@ def pack(obj):
     ms._remove(tmp)
     out.polygons.foreach_set("use_smooth", np.ones(len(out.polygons), bool))
     out.set_sharp_from_angle(angle=math.radians(CREASE_DEG))
-    flat = ms._new_obj("ms_tmp_flat", out)  # a big flat side keeps its own direction: the small faces of a rounded edge would darken it in wedges
-    w = flat.modifiers.new("ms_flat", "WEIGHTED_NORMAL")
-    w.mode, w.keep_sharp = "FACE_AREA", True
-    bpy.context.view_layer.update()
-    out = bpy.data.meshes.new_from_object(flat.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    ms._remove(flat)
     k = len(out.loops)
     at, nor, co = np.empty(k, np.int32), np.empty(k * 3, np.float32), np.empty(len(out.vertices) * 3, np.float32)
     out.loops.foreach_get("vertex_index", at)
