@@ -20,7 +20,7 @@ import mold_shell as ms
 import plaster
 
 FIRST = 700       # points over the surface the search starts with: enough to find the cuts of a simple shape
-SPOTS = 2600      # and with how many it settles what is least when nothing frees every piece
+SPOTS = 2000      # and with how many it settles what is least when nothing frees every piece
 BEAM = 8          # how many sets of cuts are carried on to one more piece
 WIDE = 5          # how many cuts of one piece are carried on
 ROUNDS = 10       # how often the search goes again with the spots that caught after all
@@ -75,11 +75,11 @@ class Search:
         return len(k) > 0
 
     def add(self, pts, nrm, each):
-        deep, tol, new = self.pull.deep, self.pull.tol, np.zeros((len(pts), len(self.ways)), bool)
+        blocked, new = self.pull.blocked, np.zeros((len(pts), len(self.ways)), bool)
         facing = nrm @ self.ways.T
         new[facing < -0.25] = True  # turned well against the pull: it catches, there is no need to ask how deep
         for i, j in zip(*np.nonzero(facing >= -0.25)):
-            new[i, j] = deep(pts[i] + nrm[i] * 0.01, self.ways[j])[0] > tol
+            new[i, j] = blocked(pts[i] + nrm[i] * 0.01, self.ways[j])
         self.pts, self.nrm = np.vstack([self.pts, pts]), np.vstack([self.nrm, nrm])
         self.bad, self.w = np.vstack([self.bad, new]), np.concatenate([self.w, np.full(len(pts), each)])
         self.kept = {}

@@ -151,6 +151,26 @@ class _Pull:
             q = h[0] + D * (far + 2e-3)
         return worst, at
 
+    def blocked(self, p, d):
+        """Whether deep() would be more than a piece may catch: the same, but done as soon as it is known."""
+        ray, near, D = self.tree.ray_cast, self.tree.find_nearest, Vector(d)
+        q, left = Vector(p), 3 * self.size
+        for _ in range(12):
+            h = ray(q, D, left)
+            if h[0] is None:
+                return False
+            if h[1].dot(D) >= 0:
+                q = h[0] + D * 1e-3
+                continue
+            out = ray(h[0] + D * 1e-3, D, left)
+            far = out[3] if out[0] is not None else 0.0
+            if far > 2 * self.tol:  # no spot on the way is deeper than half of it
+                for s in (0.5, 0.3, 0.7, 0.15, 0.85):
+                    if near(h[0] + D * (far * s))[3] > self.tol:
+                        return True
+            q = h[0] + D * (far + 2e-3)
+        return False
+
     def check(self, mine, d, more=(), full=True):
         """A piece touching the model at the samples `mine`, pulled along d: how
         deep it catches at most, how much of it does, and where. more: other
