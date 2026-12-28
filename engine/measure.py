@@ -64,6 +64,21 @@ def _cuts(latex_obj, pieces, draft_deg, catching, box=None):
     return curve, cuts, parts
 
 
+def _two_cuts(latex_obj, first, pieces, draft_deg, had, catching):
+    """The mother mold's cuts round a skin in two halves: the cut the halves
+    part along, then more where a piece catches. had: the cuts
+    already found (_cuts), which often start from the same one."""
+    most = had[max(had)]
+    if all(abs(a - b) < 1e-6 for k in ("point", "normal") for a, b in zip(most[0][k], first[k])):
+        return most
+    p, n = list(first["point"]), list(first["normal"])
+    cuts = [dict(first, id=1, parent=None, point=p, normal=n)]
+    if pieces > 2:
+        halves = [{"id": "1p", "hs": [(p, n)]}, {"id": "1n", "hs": [(p, [-x for x in n])]}]
+        cuts += ms.suggest_more_cuts(latex_obj, halves, 2, max_pieces=pieces, draft_deg=draft_deg, target_pct=0.2, gain=CUT_GAIN, catching=catching)["cuts"]
+    return cuts
+
+
 def _left(catching, pieces, box=None):
     """What still catches (% of the surface) with each piece pulled its best way, and
     [{"hs", "pull"}]. pieces: the sides of the cuts each one lies on, the first cut's first."""
@@ -322,7 +337,7 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None):
     say("Trying cuts for the least overhang")
     out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft, catching, s)
     upright = _upright(latex_obj, catching)
-    places = {"cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]),
+    places = {"two": _cut_lines(co, tris, _two_cuts(latex_obj, upright, int(s.get("auto_max_pieces", 6)), draft, cuts, catching)), "cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]),
               "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
     say("Checking how far a skin has to stretch")
     sm = seam.suggest(latex_obj)

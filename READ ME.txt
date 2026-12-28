@@ -217,6 +217,13 @@ USE
          Pull apart opens the flaps and shows the cards. If a piece would
          catch on a flap, it says so. On a finished skin no flap is added, as
          in a build.
+         On a brushed skin it also says which mother mold pieces would hook
+         behind an arm or a leg, and how much of a hollow they leave there
+         (see Leave room, under Cuts). Places where air stays when you pour,
+         with no vent yet, are red on the cast: add vents under Air vents on
+         the Scan tab. If the rubber of a two-piece skin would lock through a
+         gap, the gap is shown filled with a gap web, and it asks you to add
+         that web on the Scan tab.
          Compare shows a second method beside the first, at the same scale.
          Pick both methods in the lists at the left; each has its own pieces
          and choices, so the same method with two mother molds works too. Pull
@@ -240,7 +247,8 @@ USE
          the first half on it, and both halves. Pull apart slides them open.
          It lists the rubber to brush with both edges included, the printed
          parts, the keys, and what the seam doesn't free: overhang, and closed
-         gaps that need a gap web. A gap the seam runs across comes free.
+         gaps that need a gap web. A gap the seam runs across comes free: the
+         flange fills it from edge to edge.
          The flange stands on two feet that slide on from the sides. If it's
          too big for the printer, or couldn't come off in one piece, it's made
          in parts with clips over the joints. Flange width, Flange thickness
@@ -383,9 +391,14 @@ USE
          of work has the whole job, with a two-piece skin's printed flange and
          seam cards included.
          The shell is rigid, so every piece is followed along its arrow first.
-         One that catches on the skin is named and shown in red, and the shims
-         of such a mother mold are not saved. Change the cuts, turn the arrow
-         or fill the undercut.
+         Where one would lock behind an arm or a leg, the undercut is filled
+         with soft clay over the skin before the shell is laid up: the notes
+         and the order of work say where and about how much, and the shell and
+         shims are drawn over the clay. Put the clay back for the cast. One
+         that catches even so is named and shown in red, and the shims of such
+         a mother mold are not saved. Change the cuts or turn the arrow. With
+         "Leave room where a shell piece would hook" off (Settings), nothing
+         is filled.
          Save shim files puts "<scan> - shims.3mf" and an STL for each shim in
          the scan's folder, split to fit your printer; they print flat on
          their backs. Send shims to printers works as it does for a shell.
@@ -642,6 +655,17 @@ USE
          beside each slider finds the setting with the least overhang;
          "Optimize cut" tries them together. "Cut through the whole
          shell" adds a cut that splits every piece it crosses.
+         The overhang number says how much of the surface faces the wrong way.
+         A moment after each change, the Cuts tab also says which pieces of a
+         hard shell would hook behind the model, and how deep.
+       - Leave room: a hard piece can't come out from behind a bent arm or
+         between two legs, however you place flat cuts. Build shell leaves a
+         hollow in the shell there, so the piece pulls straight off. Before
+         you cast, fill the hollow over the skin with thickened rubber or soft
+         clay; the finished build says how much. A cut nearer the hook makes
+         it smaller. Up to 2 mm counts as free, because the rubber gives. Turn
+         it off with "Leave room where a shell piece would hook" under
+         Settings, Printer & cutting. Test slices keep to the skin itself.
        - Draw a cut: pick the pencil in the tool rail (or press D) and drag
          a line across the model. The cut goes through that line straight
          away from you, so turn the view until you see the seam edge-on

@@ -45,6 +45,7 @@ import pour  # noqa: E402
 import web as gapweb  # noqa: E402
 import seam  # noqa: E402
 import flap  # noqa: E402
+import room  # noqa: E402
 import skin  # noqa: E402
 import flange  # noqa: E402
 import handlaid  # noqa: E402
@@ -70,7 +71,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.39.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.40.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -113,6 +114,7 @@ DEFAULT_SETTINGS = {
     "pour_d_mm": 20.0,
     "pour_h_mm": 30.0,
     "split_big_pieces": True,
+    "piece_room": True,          # room behind an arm or a leg that would hook a rigid shell piece (room.py)
     "seam_t_mm": 0.56,
     "seam_w_mm": 50.0,
     "seam_gap_mm": 0.0,
@@ -850,6 +852,35 @@ def _with_flaps(latex, outer, cards, settings, collar=False):
     return o, collar or ext > 0
 
 
+def _with_room(outer, specs, settings, collar=False, finest=room.CELL):
+    """What the shell is built round with room behind whatever would hold a
+    rigid piece (room.py): (object, whether the pour collar is on it already,
+    what was done). Every piece comes off as it is, or the setting is off:
+    outer itself, untouched. Kept until something it depends on changes."""
+    specs = [q for q in specs or []]
+    if not specs or not settings.get("piece_room", True):
+        return outer, collar, []
+    ext, flare = float(settings.get("pour_extend_mm") or 0), float(settings.get("pour_flare_deg") or 0)
+    co, tris = ms._world_tris(outer)
+    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), [[q.get("hs"), q.get("cells"), q.get("pull")] for q in specs], finest, collar or [ext, flare]])
+    kept = STATE.get("roomy") or {}
+    had = bpy.data.objects.get(room.NAME)
+    if kept.get("key") == key and (not kept["made"] or had is not None):
+        return (had, collar or ext > 0, kept["info"]) if kept["made"] else (outer, collar, kept["info"])
+    if had is not None:
+        ms._remove(had)
+    progress("Checking that every mother mold piece can pull off")
+    base = outer
+    if ext > 0 and not collar and any(ms.held_pieces(outer, specs)):
+        base = ms.make_pour_extension(outer, ext, flare)  # the collar follows the skin's own opening
+    o, info = room.join(base, specs, progress=progress, finest=finest)
+    made = o is not base
+    if base is not outer:
+        ms._remove(base)
+    STATE["roomy"] = {"key": key, "made": made, "info": info}
+    return (o, collar or ext > 0, info) if made else (outer, collar, info)
+
+
 EDGE_CATCH_MM2 = 60.0  # judgment: less of the rubber edge than this in a piece's way isn't worth a word
 
 
@@ -991,7 +1022,7 @@ SHIM_PARTS = "shim parts"  # the last shims saved, kept for Send shims to printe
 def _hand_inputs(latex, hand, settings):
     """Everything a hand-laid mother mold depends on, to compare later."""
     two, cards = hand.get("two_piece") or None, _flap_cards(latex, hand.get("seam_cards"))
-    keys = ("bed_mm", "bed_d_mm", "bed_h_mm") + (SEAM_KEYS if cards else ()) + (FLANGE_KEYS if two else ())
+    keys = ("bed_mm", "bed_d_mm", "bed_h_mm", "piece_room") + (SEAM_KEYS if cards else ()) + (FLANGE_KEYS if two else ())
     lim = handlaid.LIMITS + ((TWO_LIMITS,) if two else ()) + ("box_gap",)
     return json.loads(json.dumps({
         "model": _shape_key(latex), "skin": _skin(latex), "spouts": _spouts(latex), "mother": hand.get("mother"),
@@ -1048,7 +1079,47 @@ def _hand_drop(R):
 
 
 def _hand_plan(R, mother, pieces, settings):
-    return handlaid.plan(R["outer"], {"mother": mother, "pieces": pieces}, _advisor_data(), R["spouts"], _printer(settings), R["clear"], R["two"], progress)
+    """handlaid.plan, and once more with the undercuts filled when a piece would
+    lock behind the model (room.py). R's skin is then the filled one."""
+    plan = lambda q: handlaid.plan(R["outer"], {"mother": mother, "pieces": q}, _advisor_data(), R["spouts"], _printer(settings), R["clear"], R["two"], progress)  # noqa: E731
+    P = plan(pieces)
+    if handlaid.ready(P) or not settings.get("piece_room", True):
+        return P
+    was, best, fills, filled = R["outer"], P, [], {}
+    R["outer"] = moldbox._copy(was, "ms_look_unfilled")
+    for wide in (False, True, True):  # what is still left is filled a step wider
+        last = best if not fills else Q
+        fills.append({"wide": wide, "pieces": [dict(q, pull=[float(x) for x in p["pull"]], catch=p["catch"]) for q, p in zip(last["specs"], last["pieces"])]})
+        info = _hand_room(R, {"fill": fills[-1:]})
+        if not info:
+            fills.pop()
+            break
+        for q in info:
+            had = filled.get(q["piece"])
+            filled[q["piece"]] = dict(had or q, fill_mm3=q["fill_mm3"] + (had["fill_mm3"] if had else 0))
+        Q = plan([dict(q, pull=f["pull"]) for q, f in zip(pieces, fills[-1]["pieces"])])
+        if handlaid.ready(Q):
+            break
+    if not fills or not handlaid.ready(Q) and len(handlaid.faults(Q)) >= len(handlaid.faults(P)):
+        ms._remove(R["outer"])
+        R["outer"] = was
+        return P
+    ms._remove(was)
+    return dict(Q, fill=fills, filled=[filled[k] for k in sorted(filled)])
+
+
+def _hand_room(R, P):
+    """Fill what the pieces of a hand-laid mother mold would lock behind, on R's skin: what was done."""
+    out = []
+    for f in P.get("fill") or []:
+        held = [q["catch"] and {"depth_mm": max(1, round(q["catch"]["mm"])), "area_mm2": round(100 * q["catch"]["cm2"]), "at": q["catch"]["at"]} for q in f["pieces"]]
+        o, info = room.join(R["outer"], f["pieces"], 0.0, progress, "ms_look_filled", held=held, wide=f["wide"])
+        if o is R["outer"]:
+            return out
+        ms._remove(R["outer"])
+        R["outer"] = o
+        out += info
+    return out
 
 
 def _hand_made(latex, hand, settings):
@@ -1246,6 +1317,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     plain = outer
     outer, collar = _with_flaps(latex, outer, seam_cards, settings, bool(two))
     flaps = outer is not plain
+    # the shell itself goes round what a rigid piece would hook behind; a test slice still tries the skin's own fit
+    round_, round_collar, roomy = (outer, collar, []) if slices_only else _with_room(outer, piece_specs, settings, collar)
 
     # report progress from inside the build
     steps = {"n": 0}
@@ -1288,8 +1361,8 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
             if not pieces:
                 raise RuntimeError("None of the slices reached the shell. Check the cuts and try again.")
         else:
-            pieces, report = ms.build_shell(outer, auto_cut=False, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame,
-                                            test_slices=False, **kw)
+            pieces, report = ms.build_shell(round_, auto_cut=False, units="MM", explode_mm=0, cuts=cut_list, pieces=pieces, frame=frame,
+                                            test_slices=False, **dict(kw, pour_extend_mm=0.0 if round_collar else kw["pour_extend_mm"]))
             # test slices are a contour skin round the latex whatever the shell style, as with Test slices only
             if pieces and (piece_specs or kw["test_slice_whole"]):
                 progress("Cutting the test slices")
@@ -1487,7 +1560,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
         "slices": [{"name": o.name, "through": o.get("slice_through", "")} for o in ms._pieces(tests=True)],
         "open_pieces": open_pieces + two_bad,
         "insert": insert_info, "two_piece": two_info,
-        "seam_cards": len(seam_files), "flap_room": flap_info,
+        "seam_cards": len(seam_files), "flap_room": flap_info, "room": roomy, "room_words": room.words(roomy),
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "scan_dims": [round(x, 1) for x in latex.dimensions],
         "skin": skin_plan if outer is not latex else None,
@@ -2638,6 +2711,11 @@ def job_suggest(max_tilt):
     return {"point": list(res["point"]), "normal": list(res["normal"]), "overhang_pct": round(res["overhang_pct"], 2)}
 
 
+def job_held(pieces):
+    """What would hold each piece of a rigid shell, for the Cuts tab."""
+    return {"held": ms.held_pieces(_outer_or_scan(_latex())[0], pieces, STATE.setdefault("hold", {}))}
+
+
 def job_autosplit(pieces, next_id, frame, settings):
     latex = _latex()
     progress("Looking for more cuts")
@@ -2956,7 +3034,7 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 4", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+    return ["places 5", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height")]
 
 
@@ -3270,7 +3348,7 @@ def _measure_again_worker(a):
 BUILT_FILE = "built.json"
 SHEETS = {}  # the sheets made since GnomeShell started, for their windows: {id: sheet}
 SHELL_KEYS = ("wall_mm", "bottom_trim_mm", "pour_extend_mm", "pour_flare_deg", "shell_style", "test_slice_mm", "test_slice_style", "test_slice_at",
-              "test_slice_band", "test_slice_whole", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")
+              "test_slice_band", "test_slice_whole", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "piece_room", "peg_d_mm", "peg_len_mm", "peg_clear_mm")
 BOX_KEYS = ("hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm")
 CONTOUR_KEYS = ("contour_mm", "strip_w_mm", "strip_t_mm", "notch_gap_mm", "foot_mm", "bump_r_mm", "stand_h_mm", "stand_wall_mm", "stand_lift_mm")
 TWO_LIMITS = "flange_"  # and the limits by these names, for a two-piece skin
@@ -4081,7 +4159,9 @@ def _pieces_tools(J):
     return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
                 cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
                 with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
+                with_room=lambda outer, collar, voxel: _with_room(outer, J.get("pieces"), s, collar, voxel),
                 hand_round=lambda o, P=None: _hand_round(planned(o), J.get("two") if J["seam"] == "two_piece" else None, J.get("placed"), s, P),
+                hand_room=_hand_room,
                 hand_plan=lambda R: _hand_plan(R, J["mother"], J.get("pieces"), s),
                 catches=lambda plain, outer: _edge_catches(plain, outer, J.get("pieces") or [], s.get("draft_deg", 2.0)))
 
@@ -4118,7 +4198,7 @@ def _pieces_look(latex, a):
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
+        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
         print("@@look", flush=True)
     return {"ok": True}
 
@@ -4580,6 +4660,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_load_recent, data["name"]))
             if p == "/api/prep":
                 return self._send(200, self._busy(job_prep, data["op"], data.get("value")))
+            if p == "/api/held":  # asked on its own after a change, so it never makes another request wait its turn
+                return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_held, data.get("pieces") or []))
             if p == "/api/suggest":
                 return self._send(200, self._busy(job_suggest, data.get("max_tilt", 30)))
             if p == "/api/base":

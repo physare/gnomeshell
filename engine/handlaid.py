@@ -567,6 +567,27 @@ def _sound(obj):
         if all(e.is_manifold for e in bm.edges):
             bm.to_mesh(obj.data)
         bm.free()
+    if not ms._welded_open_edges(obj.data):
+        return
+    # still two walls touching along an edge: the few faces round it are taken out, and the holes closed over
+    v0, bm = ms._volume(obj), bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    for _ in range(4):
+        bad = {v for e in bm.edges if not e.is_manifold for v in e.verts}
+        if not bad:
+            break
+        bmesh.ops.delete(bm, geom=list(bad), context="VERTS")
+        ms._loose_geometry(bm)
+        ms.fill_holes(bm)
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    if all(e.is_manifold for e in bm.edges):
+        bm.normal_update()
+        was = obj.data.copy()
+        bm.to_mesh(obj.data)
+        if ms._welded_open_edges(obj.data) or abs(ms._volume(obj) - v0) > 0.001 * v0:
+            obj.data = was
+    bm.free()
 
 
 def _on(r, face):
@@ -584,7 +605,7 @@ def build(outer, P, plates=(), progress=None):
     t = P["t"]
     mine = _shell(outer, P, say)
     lo, hi = P["lo"] - (20, 20, 20), P["hi"] + 20
-    rep = {"notes": list(P["notes"])}
+    rep = {"notes": fill_note(P) + list(P["notes"])}
     say("Setting the keys and the bolt holes")
     edge = None
     if any(q["kind"] == "ridge" for q in P["keys"]):
@@ -756,13 +777,29 @@ def _list(a, word):
     return f"{word}{'s' if len(k) > 1 else ''} {f'{k[0]} to {k[-1]}' if row else pl._names(k)}"
 
 
+def fill_cm3(P):
+    return max(1, round(sum(q["fill_mm3"] or 0 for q in P.get("filled") or []) / 1000))
+
+
+def fill_note(P):
+    """What the clay is for, or nothing."""
+    q = P.get("filled")
+    if not q:
+        return []
+    who = _list([w["piece"] for w in q], "piece")
+    return [f"{who[0].upper() + who[1:]} would lock up to {max(w['depth_mm'] for w in q)} mm behind the model. Fill the undercuts there on the skin with about {fill_cm3(P)} cm³ of soft clay before the shell is laid up, "
+            "and put the clay back between skin and shell for the cast. A cut nearer the undercut makes it smaller."]
+
+
 def steps(P, rep):
     """The order of the work, from the cured skin to the open mother mold (judgment)."""
     st, name, out = stages(P, rep), P["name"].lower(), []
     many, two = len(P["pieces"]) > 1, bool(P["two"])
+    if P.get("filled"):
+        out.append(f"Fill the undercuts on the skin with soft clay, about {fill_cm3(P)} cm³, until each piece can pull straight off. Lay the {name} over the clay.")
     size = f"{P['t']:.1f}".rstrip("0").rstrip(".")
     if not many:
-        return [f"Release the skin, and lay up the {name} over it, {size} mm thick, down to the bench. Let it set.", "Lift the mother mold straight off the skin."]
+        return out + [f"Release the skin, and lay up the {name} over it, {size} mm thick, down to the bench. Let it set.", "Lift the mother mold straight off the skin."]
     for i, q in enumerate(st):
         who = _list(q["pieces"], "piece")
         if q["shims"]:

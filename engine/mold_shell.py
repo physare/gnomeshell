@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 39, 0),
+    "version": (0, 40, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -46,6 +46,7 @@ Everything also works from Python (e.g. through a Blender MCP):
 import math
 import os
 import struct
+import zlib
 
 import bmesh
 import bpy
@@ -473,6 +474,107 @@ class _PullSearch:
         if not np.isfinite(score[k]):
             return float("inf"), self.dirs[k]
         return float(over[k]), self.dirs[k]
+
+
+FLEX_MM = 2.0            # judgment: how far a rigid piece can be eased sideways past something, the rubber giving way
+HOLD_MM2 = 40.0          # judgment: less of the surface than this held isn't worth a word
+HOLD_POINTS = 1500       # spots looked at on a piece
+HOLD_STEPS = (4.0, 7.0, 11.0, 16.0, 24.0, 36.0, 54.0, 80.0)  # how deep, mm
+
+
+class Hold:
+    """Whether a rigid mold piece can really come off. The overhang score says
+    how much of the surface catches; a hook round an arm is a small
+    share of a figure, yet it holds the piece for good. Here a spot of the piece
+    travels along the pull: if the model is in its way, and still is when the
+    piece is eased FLEX_MM to any side, the spot is held. How far it would have
+    to be eased to get by is how deep the hook is. It is the whole model that can
+    be in the way, not just the part this piece covers."""
+
+    def __init__(self, co, tris, cen, nrm, area, flex=FLEX_MM):
+        self.tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
+        self.cen, self.nrm, self.area, self.flex = cen, nrm, area, flex
+        z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
+        self.on = ~((nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2))  # the open base touches no shell
+        self.eps = max(0.02, float(np.ptp(co, axis=0).max()) * 2e-4)
+
+    def _stuck(self, at, pull, ring, r):
+        """Of these spots, the ones that still can't get by when eased r to any side."""
+        ray = self.tree.ray_cast
+        return np.array([all(ray(p + d * r, pull)[0] is not None for d in ring) for p in at], bool)
+
+    def spots(self, mask, pull, most=HOLD_POINTS):
+        """(the spots, as rows of cen; which are held; how much surface each stands for)"""
+        idx = np.flatnonzero(mask & self.on)
+        if not len(idx):
+            return idx, np.zeros(0, bool), 0.0
+        w = self.area[idx]
+        n, whole = min(most, len(idx)), float(w.sum())
+        # evenly by surface, always the same ones
+        pick = np.unique(idx[np.minimum(np.searchsorted(np.cumsum(w), (np.arange(n) + 0.5) / n * whole), len(idx) - 1)])
+        d = Vector([float(x) for x in pull]).normalized()
+        u = d.orthogonal().normalized()
+        v = d.cross(u)
+        self._ring = [u * math.cos(a) + v * math.sin(a) for a in np.arange(8) * math.pi / 4]
+        self._at = [Vector(c) + Vector(m) * self.eps for c, m in zip(self.cen[pick].tolist(), self.nrm[pick].tolist())]
+        ray = self.tree.ray_cast
+        held = np.array([ray(p, d)[0] is not None for p in self._at], bool)
+        for r in (0.5 * self.flex, self.flex):
+            k = np.flatnonzero(held)
+            if len(k):
+                held[k] = self._stuck([self._at[i] for i in k], d, self._ring, r)
+        return pick, held, whole / len(pick)
+
+    def check(self, mask, pull):
+        """What holds a piece, for the screen: None, or its area, how deep it
+        hooks, and where."""
+        pick, held, each = self.spots(mask, pull)
+        got = float(held.sum()) * each
+        if got < max(HOLD_MM2, 2.5 * each):
+            return None
+        k, d, deep = np.flatnonzero(held), Vector([float(x) for x in pull]).normalized(), np.full(int(held.sum()), self.flex)
+        left = np.arange(len(k))
+        for r in HOLD_STEPS:
+            left = left[self._stuck([self._at[k[i]] for i in left], d, self._ring, r)]
+            if not len(left):
+                break
+            deep[left] = r
+        most = float(np.percentile(deep, 90))
+        P = self.cen[pick[k[deep >= most]]]
+        mid = P[np.argmin(np.linalg.norm(P - np.median(P, axis=0), axis=1))]
+        return {"area_mm2": round(got), "depth_mm": round(most), "at": [round(float(x), 1) for x in mid]}
+
+
+def cells_mask(cen, cells):
+    """Which of these points lie in a piece made of these blocks."""
+    out = np.zeros(len(cen), bool)
+    for hs in cells:
+        m = np.ones(len(cen), bool)
+        for pt, n in hs:
+            m &= (cen - np.array(pt, float)) @ np.array(n, float) >= 0
+        out |= m
+    return out
+
+
+def held_pieces(obj, specs, kept=None):
+    """For each piece ({"hs" or "cells", "pull"}): what holds it, or None.
+    kept: a dict to keep the model's own part of the work in, for asking again
+    about other pieces of the same one."""
+    co, tris = _world_tris(obj)
+    key = (zlib.crc32(np.ascontiguousarray(co).tobytes()), len(tris))
+    H = (kept or {}).get(key)
+    if H is None:
+        H = Hold(co, tris, *_tri_data(co, tris))
+        if kept is not None:
+            kept.clear()
+            kept[key] = H
+    cen, nrm = H.cen, H.nrm
+    out_ = cen + nrm * 0.1  # just off the surface, where the shell is: a face that lies on a cut belongs to the piece it looks at
+    out = []
+    for q in specs or []:
+        pull = np.array(q.get("pull") or (0, 0, 0), float)
+        out.append(None if np.linalg.norm(pull) < 1e-6 else H.check(cells_mask(out_, q.get("cells") or [q.get("hs") or []]), pull))
+    return out
 
 
 def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, frame=None,
