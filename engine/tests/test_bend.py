@@ -362,6 +362,11 @@ console.log(JSON.stringify(q.pts.map((p) => b.side(...p))));"""
 class Hand(unittest.TestCase):
     """A mother mold laid up by hand over a skin that parts along the shape: its shims stand along the same surface."""
 
+    @classmethod
+    def tearDownClass(cls):
+        found.cache_clear()  # loading a scan emptied the scene, and Parts comes after this
+        made.cache_clear()
+
     def _made(self, line):
         sv = Shell.sv
         shims, looks, i = sv._hand_made(sv._latex(), {"mother": "bandage", "pieces": Shell.PCS, "two_piece": dict(Shell.TWO, line=line)}, sv.load_settings())
