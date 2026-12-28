@@ -3781,7 +3781,7 @@ function piecesArgs(id, pick) {
   const model = brushed ? pick.model || (skinIs() || !k.chosen ? "original" : "finished") : null;
   const ownTwo = brushed && mine ? twoSpec() : null, cardsOn = brushed && !ownTwo && SEAM.cards.length > 0;
   const several = !ownTwo && !cardsOn && brushed && x.seam.id === "multi_piece" && M.multi ? ADV.r.measures.mother.seams.more : null; // more pieces, as the advisor found them
-  const seam = ownTwo || several ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: several ? "flat" : "shape", ...(several ? { more: several } : {}) } : null;
+  const seam = ownTwo || several ? "two_piece" : cardsOn ? "slit" : x.seam.id, two = seam === "two_piece" && brushed ? ownTwo || { point: P.upright[0].point, normal: P.upright[0].normal, line: "shape", ...(several ? { more: several } : {}) } : null;
   const cards = seam !== "slit" || !brushed ? [] : cardsOn ? seamSpecs() :
     [...(show.main && P.slit ? [{ point: P.slit.point, out: P.slit.out, top: P.slit.top }] : []), ...(show.limbs || []).map((i) => P.limbs[i]).filter((o) => o?.card).map(limbCard).map(cardSpec)];
   // the cuts: the person's own once there are any, unless they don't part the shell where the skin parts
@@ -4395,7 +4395,7 @@ const spareCrossed = () => { // "Cut 1 crosses place 2. Cut 3 crosses places 1 a
 };
 function spareSay() { // under the list: which cuts run across what is marked
   const box = $("#spareWhy"); if (!box) return;
-  const has = S.spare?.length && S.cuts.length, said = has ? spareCrossed() : "", wait = has && EDGES?.wait && S.two?.line !== "flat" && twoMore().length === 0;
+  const has = S.spare?.length && S.cuts.length, said = has ? spareCrossed() : "", wait = has && EDGES?.wait && S.two?.line !== "flat";
   const html = !has ? "" : wait ? `<li><span>The parting line is being worked out.</span></li>` : said ? `<li class="less"><span>${said} Find best first cut, Slice automatically and Suggest a parting cut look for cuts that keep off.</span></li>` :
     `<li class="good"><span>Every cut keeps off ${S.spare.length > 1 ? "the marked places" : "the marked place"}.</span></li>`;
   if (box.innerHTML !== html) box.innerHTML = html;
@@ -4510,8 +4510,8 @@ function sparePlace(t) { // one panel, on the two tabs it matters on
 // this shows them round the original. The cuts go on working from the planned
 // skin itself: the room for the edges is added by the engine when it builds.
 var TWO = { r: null, key: null, seq: 0, stage: 1 }; // var: the render loop and showScan run before this line
-const twoDefaults = () => ({ on: false, cut: null, line: "shape", more: [] }); // more: the cuts that part one side again
-const twoKept = (v) => (v?.on && !v.line ? { ...v, line: "flat" } : v); // from before the parting line could follow the shape
+const twoDefaults = () => ({ on: false, cut: null, line: "shape", more: [], v: 2 }); // more: the cuts that part one side again
+const twoKept = (v) => (v?.on && (!v.line || (v.more?.length && !(v.v >= 2))) ? { ...v, line: "flat", v: 2 } : v); // from before the parting line could follow the shape, or could with more than two pieces
 function twoOn() { return !!(TWO?.r?.previews && S.step === "cut" && curTab() === "mold" && $("#tTwo").checked && !insViewOn() && !boxOn() && !handOn()); }
 // the cut the halves part along: the one picked, else the first that runs right through and stands upright, else one that leans (it says so)
 const twoCuts = () => boxCuts().filter((x) => x.c.kind !== "level");
@@ -4534,7 +4534,7 @@ function twoSpec() { // what a build gets, or null
   return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray(), line: S.two.line === "flat" ? "flat" : "shape", ...(twoMore().length ? { more: twoMore().map(seamSpec) } : {}) } : null;
 }
 const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
-  ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k]), spec?.line === "shape" && !spec.more ? S.spare : 0]);
+  ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k]), spec?.line === "shape" ? S.spare : 0]);
 // ---- the rubber edges on the Cuts tab
 // With the two-piece skin on, what catches is counted on the skin with its
 // edges and keys, the surface the engine carves the shell round. The engine
@@ -4700,8 +4700,6 @@ function twoRender() {
   $("#twoMore").hidden = n < 3; $("#twoMoreLabel").textContent = n > 3 ? "Seams besides the parting cut" : "Second seam";
   $("#twoMoreSuggest").textContent = n > 3 ? "Suggest both seams" : "Suggest a second seam";
   if (n > 2) $("#twoMoreCut").innerHTML = twoSeams().map((x) => `<button type="button" data-v="${x.c.id}" aria-pressed="${more.some((q) => q.c.id === x.c.id)}">Cut ${x.i + 1}</button>`).join("") || '<span class="faint small">No cut runs square through one side</span>';
-  $$("#twoLine button").forEach((b) => { b.disabled = n > 2 && b.dataset.v === "shape"; });
-  if (n > 2) press("twoLine", "flat");
   { const g = TWO.said, t = n > 2 && g && more.some((q) => q.c.id === g.id) ? g.text : ""; $("#twoMoreWhy").textContent = t; $("#twoMoreWhy").hidden = !t; }
   $("#twoBody").hidden = !on;
   const said_ = ["", "", "two halves", "three pieces", "four pieces"][twoCount()] || "";
@@ -4715,7 +4713,7 @@ function twoRender() {
   $("#twoShow").hidden = !orig || fresh; $("#twoShow").disabled = !!twoTrouble();
   $("#twoShow").textContent = r ? "Show the flange again" : "Show the flange";
   $("#twoOut").hidden = !fresh;
-  const said = n > 2 ? "With more than two pieces the parting line stays on the flat cut, so the other seams stand square on it." : (fresh && r.line?.text) || "";
+  const said = (fresh && r.line?.text) || "";
   $("#twoLineWhy").textContent = said; $("#twoLineWhy").hidden = !said;
   if (!fresh) return;
   $("#twoKv").innerHTML = twoNumbers(r);

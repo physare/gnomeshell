@@ -314,7 +314,7 @@ def _keeps_off(sc, m, seam_):
     if not k or seam_ in ("glove", "one_piece"):
         return
     one = "the marked place" if k["places"] == 1 else "every marked place"
-    ids = k["slit"] and [0] if seam_ == "slit" else sorted({*k["upright"], *(k["more"] if seam_ == "multi_piece" else [])}) if seam_ in KINDS else []
+    ids = k["slit"] and [0] if seam_ == "slit" else k["more"] if seam_ == "multi_piece" else k["upright"] if seam_ in KINDS else []
     if ids:
         what = "the marked place" if k["places"] == 1 else "a marked place" if ids == [0] else said_places(ids, k["places"])
         sc.note(f"No {'side for the slit' if seam_ == 'slit' else 'seam that was tried'} keeps off {one}, so the seam crosses {what}.", False)
