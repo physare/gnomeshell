@@ -8,14 +8,14 @@ import { register } from "node:module";
 
 const web = new URL("../../web/", import.meta.url);
 register("data:text/javascript," + encodeURIComponent(`export const resolve = (s, c, next) => (s === "three" ? { url: ${JSON.stringify(new URL("vendor/three.module.min.js", web).href)}, shortCircuit: true } : next(s, c));`));
-const { evaluate, group, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine } = await import(new URL("tree.js", web));
+const { bendSide, evaluate, group, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine } = await import(new URL("tree.js", web));
 const { hanging } = await import(new URL("marks.js", web));
 
 const read = (f) => readFileSync(`${process.argv[2]}/${f}`), b = read("model.f32"), pos = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
 const places = JSON.parse(read("places.json")), tri = prepTriangles(pos), bins = binFaces(tri), tol = Math.sin(places.draft_deg * Math.PI / 180);
 let verts = pos;
 if (existsSync(`${process.argv[2]}/bare.f32`)) { const q = read("bare.f32"); verts = new Float32Array(q.buffer.slice(q.byteOffset, q.byteOffset + q.length)); tri.whole = prepTriangles(verts).total; }
-const sizes = {}, opts = { wall: 6.35, trim: 1, pour: 0, flare: 0 }, out = {}, ms = [];
+const sizes = {}, opts = { wall: 6.35, trim: 1, pour: 0, flare: 0, bend: places.bend ? bendSide(places.bend) : null }, out = {}, ms = [];
 const look = (cuts) => {
   const t = performance.now(), T = group(evaluate(cuts, tri, verts, opts), []);
   T.pull = T.pieces.map((P, i) => bestPull(tri, bins, P.faces, P.natural, T.adj[i].map((e) => e.dir), tol).dir);
@@ -26,7 +26,7 @@ for (const [n, list] of Object.entries(places.cuts)) {
   const cuts = cutsFromEngine(list, tri, verts, opts), T = look(cuts);
   if (T.pieces.length !== +n) throw new Error(`${T.pieces.length} pieces, not ${n}`);
   sizes[n] = T.pieces.map((P) => P.faces.reduce((a, i) => a + tri.area[i], 0));
-  out[n] = [100 * T.bad / tri.whole, 100 * hanging(places, { n }, tri).reduce((a, i) => a + tri.area[i], 0) / tri.whole];
+  out[n] = [100 * T.bad / tri.whole, 100 * hanging(places, { n }, tri, opts.bend).reduce((a, i) => a + tri.area[i], 0) / tri.whole];
 }
 const again = cutsFromEngine(Object.values(places.cuts).at(-1), tri, verts, opts); again[0].pos += 0.01; look(again);
 console.log(JSON.stringify({ out, sizes, ms }));
