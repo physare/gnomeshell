@@ -1,4 +1,4 @@
 {
-  "version": "0.46.1",
-  "notes": "- The Mold tab, the build sheet and the advice use plainer wording.\n- Choices on the Mold tab line up in even rows.\n- Long lists on the Mold tab (products, prices and limits) show their first rows and Show all. Prices and limits can be searched.\n- Skin in pieces, Hand-laid mother mold and Mold box now stand under their own heading, Mold design."
+  "version": "0.47.0",
+  "notes": "- The build sheet has pictures of the mold pieces without opening the preview first. The sheet opens at once, and the picture is added when it is ready.\n- After comparing two methods in the preview, the sheet of either one has a picture of both.\n- The sheet shows the photo from your newest recorded result for this model and method.\n- Untick Pictures on the sheet to print without them."
 }

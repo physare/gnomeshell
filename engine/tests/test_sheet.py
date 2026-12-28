@@ -16,6 +16,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
@@ -314,6 +315,35 @@ class Scan(_Engine):
             self.sheet("lead")
         with self.assertRaises(RuntimeError):
             sv.job_sheet({"method": "latex", "scan": "Another"})
+
+    def test_pictures_come_after_the_words(self):
+        sv = self.sv
+        sv.job_load(self.stl, "Pics.stl")
+        sid = sv.job_sheet({"method": "latex", "pending": True})["id"]
+        self.assertEqual({k: sv.sheet_state(sid)[k] for k in ("rev", "pending")}, {"rev": 1, "pending": True})
+        sv.sheet_progress({"id": sid, "text": "Working"})
+        self.assertEqual(sv.sheet_state(sid)["progress"], "Working")
+        jpg = "data:image/jpeg;base64,AA=="
+        again = sv.job_sheet({"method": "latex", "id": sid, "pieces_picture": jpg, "compare": {"data": jpg, "extra": 1}})["id"]
+        self.assertEqual(again, sid)  # the open window keeps its address
+        sv.sheet_progress({"id": sid, "done": True})
+        d = sv.sheet_data(sid)
+        self.assertEqual((d["rev"], d["pending"], d["pieces_picture"], d["compare"], d["photo"]), (2, False, jpg, {"data": jpg}, None))
+        self.assertNotIn("folder", d)
+        self.assertEqual(sv.sheet_state("nope"), {"gone": True})
+
+    def test_photo_of_the_newest_result_for_this_method(self):
+        sv = self.sv
+        rows = [{"id": k, "scan": scan, "created": when, "photos": [{"id": "p"}], "result": {"method": method}}
+                for k, scan, when, method in (("old", "Pics", "2026-01-01", "latex"), ("new", "Pics", "2026-02-01", "latex"),
+                                              ("other", "Elsewhere", "2026-03-01", "latex"), ("rubber", "Pics", "2026-04-01", "silicone_pour"))]
+        path = os.path.join(tempfile.mkdtemp(), "p.jpg")
+        with open(path, "wb") as f:
+            f.write(b"x")
+        store = mock.Mock(read=lambda: {"results": rows}, photo=lambda rid, pid: path if rid == "new" else None)
+        with mock.patch.object(sv, "_results", lambda: store):
+            self.assertEqual(sv._sheet_photo("Pics", "latex"), {"data": "data:image/jpeg;base64,eA==", "date": "2026-02-01"})
+            self.assertIsNone(sv._sheet_photo("Pics", "urethane_brush"))
 
     def test_insert_silicone_is_the_inserts_own(self):
         import insert as ins

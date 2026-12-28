@@ -75,7 +75,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.46.1"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.47.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -3682,14 +3682,50 @@ def job_sheet(v):
         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
     data = advisor.with_products(data, advice["picks"])
+    sid = v.get("id") if v.get("id") in SHEETS else uuid.uuid4().hex[:12]  # the same sheet again, once its pictures are made
+    old, compared = SHEETS.get(sid) or {}, v.get("compare") or {}
     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
+               rev=old.get("rev", 0) + 1, pending=bool(v.get("pending")), progress=None, at=time.time(), photo=_sheet_photo(STATE["name"], method),
+               compare={"data": compared["data"]} if str(compared.get("data") or "").startswith("data:image/") else None,
                picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
                pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None, pieces_mother=v.get("pieces_mother"))
-    sid = uuid.uuid4().hex[:12]
     SHEETS[sid] = out
     for k in list(SHEETS)[:-30]:
         del SHEETS[k]
     return {"id": sid}
+
+
+def _sheet_photo(name, method):
+    """The photo of the newest result recorded for this scan with this method: {"data", "date"}, or None."""
+    try:
+        store = _results()
+        for r in sorted(store.read()["results"], key=lambda r: r["created"], reverse=True):
+            if r.get("scan") == name and r["result"]["method"] == method and r.get("photos"):
+                path = store.photo(r["id"], r["photos"][0]["id"])
+                if path:
+                    with open(path, "rb") as f:
+                        return {"data": "data:image/jpeg;base64," + base64.b64encode(f.read()).decode("ascii"), "date": r["created"]}
+    except (RuntimeError, OSError):
+        pass  # the results can't be read: the sheet does without
+    return None
+
+
+def sheet_progress(v):
+    """What the app's window says about the pictures it is still making for a sheet."""
+    d = SHEETS.get(v.get("id"))
+    if d:
+        d.update(progress=str(v.get("text") or "")[:300] or None, pending=not v.get("done"), at=time.time())
+    return {"ok": bool(d)}
+
+
+def sheet_state(sid):
+    d = SHEETS.get(sid)
+    return {"gone": True} if not d else {"rev": d["rev"], "pending": d["pending"], "progress": d["progress"], "quiet_s": round(time.time() - d["at"])}
+
+
+def sheet_data(sid):
+    d = SHEETS.get(sid)
+    return dict({k: x for k, x in d.items() if k != "folder"}, id=sid) if d else {"gone": True}
 
 
 def _hand_now(latex, v, args, s, method, built):
@@ -3716,9 +3752,7 @@ def sheet_page(sid):
     """The sheet's page with its contents in it, so it is whole as soon as it opens."""
     with open(os.path.join(WEB, "sheet.html"), encoding="utf-8") as f:
         page = f.read()
-    d = SHEETS.get(sid)
-    d = {k: x for k, x in d.items() if k != "folder"} if d else {"gone": True}
-    return page.replace("/*SHEET*/null", json.dumps(dict(d, id=sid)).replace("<", "\\u003c"))
+    return page.replace("/*SHEET*/null", json.dumps(dict(sheet_data(sid), id=sid)).replace("<", "\\u003c"))
 
 
 def sheet_pdf(v):
@@ -3735,7 +3769,7 @@ def sheet_pdf(v):
     with tempfile.TemporaryDirectory(prefix="gnomesheet_", ignore_cleanup_errors=True) as tmp:
         made = os.path.join(tmp, "sheet.pdf")
         cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer", f"--user-data-dir={os.path.join(tmp, 'profile')}",
-               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}"]
+               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}{'' if v.get('pictures', True) else '&pics=0'}"]
         if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
             cmd.insert(1, "--no-sandbox")
         try:
@@ -4784,6 +4818,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, builds_list())
         if p == "/api/pieces":
             return self._send(200, pieces_state(int(self.path.partition("?id=")[2] or 0)))
+        if p == "/api/sheet_state":
+            return self._send(200, sheet_state(self.path.partition("?id=")[2]))
+        if p == "/api/sheet_data":
+            return self._send(200, sheet_data(self.path.partition("?id=")[2]))
         if p == "/api/tabs":
             return self._send(200, tabs_load())
         if p == "/api/info":
@@ -4937,6 +4975,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
             if p == "/api/pieces":
                 return self._send(200, pieces_stop() if data.get("stop") else pieces_start(data))
+            if p == "/api/sheet_progress":
+                return self._send(200, sheet_progress(data))
             if p == "/api/pieces_picture":
                 return self._send(200, pieces_picture(data))
             if p == "/api/build_cancel":
