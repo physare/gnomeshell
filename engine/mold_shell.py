@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 43, 0),
+    "version": (0, 43, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -910,6 +910,23 @@ def repair_scan(bm):
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     return did
+
+
+def sink_base(o, z0, by=0.05, up=2):
+    """Lower the underside of a solid a hair below the floor, so cutting it out
+    leaves no film there. A scanned base is never quite level: whatever faces
+    down close to the floor is part of it, the steep sides of its dents too.
+    up: the axis that points up."""
+    me = o.data
+    low = max(0.02, 0.004 * max(o.dimensions))
+    under = {k for f in me.polygons if f.normal[up] < -0.2 and f.center[up] < z0 + low for k in f.vertices}
+    for v in me.vertices:
+        if v.index in under and v.co[up] < z0 + low:
+            v.co[up] = z0 - by
+        elif v.co[up] < z0 + 0.02:
+            v.co[up] -= by
+    me.update()
+    return o
 
 
 def _halfspace(point, normal, size):
