@@ -35,6 +35,7 @@ import seam  # noqa: E402
 import server  # noqa: E402
 import shapes  # noqa: E402
 import skin  # noqa: E402
+from solids import shared  # noqa: E402
 
 EVERY = {**shapes.ALL, **shapes.POSED}
 METHODS = tuple(advisor.load_data()["materials"])
@@ -283,6 +284,73 @@ class Build(_Built):
                 self.assertGreater(np.dot(next(q for q in got["pieces"] if q["name"] == n)["pull"], list(real[n]["pull_direction"])), 0.999)
             for q in got["pieces"]:
                 ms._remove(q["obj"])
+
+
+class Printed(_Built):
+    """A piece too big for the printer, in the parts it is printed in, with their pegs."""
+    BED = {"bed_mm": 120, "bed_d_mm": 120, "bed_h_mm": 120}
+
+    def check(self, got, parts, told):
+        whole = {q["name"]: q for q in got["pieces"]}
+        self.assertEqual({q["of"] for q in parts}, {q["name"] for q in got["pieces"] if q["label"] in {t["piece"] for t in told}})
+        for q in parts:
+            self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
+            self.assertFalse(q["shown"])  # the whole piece is what shows first, and gives way to these
+            self.assertEqual(q["swap"], [q["of"]])
+            self.assertEqual(q["role"], "print")  # never counted as a piece of the mold
+            self.assertEqual((q["pull"], q["order"]), (whole[q["of"]]["pull"], whole[q["of"]]["order"]))
+            self.assertEqual(q["moves"][: len(whole[q["of"]]["moves"])], whole[q["of"]]["moves"])
+        for t in told:
+            mine = [q for q in parts if whole[q["of"]]["label"] == t["piece"]]
+            self.assertEqual(len(mine), t["parts"])
+            self.assertAlmostEqual(sum(ms._volume(q["obj"]) for q in mine) / ms._volume(whole[mine[0]["of"]]["obj"]), 1, delta=0.03)
+            for i, a in enumerate(mine):  # a peg sits in its hole with room round it
+                for b in mine[i + 1:]:
+                    self.assertLess(shared(ms._world_tris(a["obj"]), ms._world_tris(b["obj"]), 300)[0], 20, (a["name"], b["name"]))
+
+    def test_the_shell_is_split_as_the_build_splits_it(self):
+        o, seen = self.load("mushroom", {"model": "original", "material": "latex", "thickness_mm": 3.2, "clearance_mm": 0.5})
+        J = pj.job(o, "latex", seen, settings=dict(self.BED, split_big_pieces=True))
+        J["thickness_mm"] = 3.2
+        got = pieces.make(o, J, 60000)
+        parts, told = pieces.printed(got["pieces"], J, lambda t: None)
+        self.assertTrue(told)
+        self.assertGreater(sum(t["pegs"] for t in told), 0)
+        self.check(got, parts, told)
+        vol = J["printer"]
+        for q in parts:
+            co = ms._world_tris(q["obj"])[0]
+            self.assertTrue(server.sp.fits((*server.sp._footprint(co, vol=vol), float(np.ptp(co[:, 2]))), vol)[0], q["name"])
+        for q in got["pieces"] + parts:
+            q["obj"].name = "MINE_" + q["name"]
+        r = server.job_build(J["cuts"], J["settings"], J["pieces"])
+        self.assertEqual({(t["piece"].replace("Mother mold ", "SHELL_"), t["parts"]) for t in told}, {(t["piece"], t["parts"]) for t in r["split_pieces"]})
+        for a, b in zip(told, r["split_pieces"]):
+            self.assertLessEqual(abs(a["pegs"] - b["pegs"]), 1)  # on the lighter piece one can find its place, or not, where there is just room for it
+        real = {q.name: q for q in ms._pieces()}
+        self.assertEqual({q["name"] for q in parts}, {n for n in real if n[-1].isalpha()})
+        for a, b in itertools.combinations([n for n in real if n[-1].isalpha()], 2):  # nor does a peg of the build run into a part without a hole for it, where two cuts meet
+            if a[:-1] == b[:-1]:
+                self.assertLess(shared(ms._world_tris(real[a]), ms._world_tris(real[b]), 300)[0], 20, (a, b))
+        for of in {q["of"] for q in parts}:  # part for part they can differ: a small bit may be joined to the part on its other side
+            self.assertAlmostEqual(sum(ms._volume(q["obj"]) for q in parts if q["of"] == of) / sum(ms._volume(v) for n, v in real.items() if n[:-1] == of), 1, delta=0.02, msg=of)
+        # nothing is split where the choice is off, or where it all fits
+        self.assertEqual(pieces.printed(got["pieces"], dict(J, settings=dict(J["settings"], split_big_pieces=False)), None), ([], []))
+        self.assertEqual(pieces.printed(got["pieces"], dict(J, printer=(900.0, 900.0, 900.0)), None), ([], []))
+
+    def test_a_mold_box_is_split_as_its_build_splits_it(self):
+        o, seen = self.load("mushroom", {"model": "original", "material": "latex", "thickness_mm": 3.2, "clearance_mm": 0.5})
+        J = pj.job(o, "urethane_pour", seen, settings=dict(self.BED, split_big_pieces=True))
+        got = pieces.make(o, J, 40000)
+        parts, told = pieces.printed(got["pieces"], J, lambda t: None)
+        self.assertTrue(told)
+        for q in parts:
+            self.assertEqual(ms._open_edges(q["obj"].data), 0, q["name"])
+            self.assertEqual(q["role"], "print")
+        for q in got["pieces"] + parts:
+            q["obj"].name = "MINE_" + q["name"]
+        r = server.job_box_build(J["box"], J["settings"])
+        self.assertEqual({(t["piece"], t["parts"], t.get("strips", 0)) for t in told}, {(t["piece"], t["parts"], t.get("strips", 0)) for t in r["split_pieces"]})
 
 
 class Flaps(_Built):
@@ -567,6 +635,27 @@ class Engine(_Built):
         n = server.pieces_start(body)
         self.assertNotIn(n["id"], (j["id"], k["id"]))
         self.assertEqual(self.wait(n["id"])["state"], "done")
+
+    def test_the_parts_for_the_printer_come_after_the_rest(self):
+        o, seen = self.load("mushroom", {"model": "finished"})
+        body = self.ask(o, seen, settings=dict(Printed.BED, split_big_pieces=True))
+        j, looks = server.pieces_start(body), {}
+        end = time.time() + 150
+        while time.time() < end and j["state"] == "running":
+            if j["look"]:
+                looks[j["look"]["rev"]] = j["look"]
+            time.sleep(0.05)
+            j = server.pieces_state(j["id"])
+        self.assertEqual(j["state"], "done", j)
+        looks[j["look"]["rev"]] = j["look"]
+        last, before = looks[max(looks)], looks[max(k for k in looks if not looks[k].get("split"))]
+        self.assertTrue(last["split"])
+        self.assertFalse(before["rough"])
+        self.assertEqual([q["url"] for q in last["pieces"] if q["role"] != "print"], [q["url"] for q in before["pieces"]])  # what was there stays as it was
+        self.assertEqual(sum(q["role"] == "print" for q in last["pieces"]), sum(t["parts"] for t in last["split"]))
+        self.assertEqual(sum(q["role"] == "shell" for q in last["pieces"]), sum(q["role"] == "shell" for q in before["pieces"]))
+        n = server.pieces_start(dict(body, settings=dict(body["settings"], bed_mm=600, bed_d_mm=600, bed_h_mm=600)))
+        self.assertNotEqual(n["id"], j["id"])  # another printer, other parts
 
     def test_says_what_is_wrong(self):
         o, seen = self.load("dome", {"model": "finished"})

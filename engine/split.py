@@ -845,16 +845,27 @@ def split_regrouped(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=N
             side = float(np.median((co - p) @ n)) >= 0
             info.append((BVHTree.FromPolygons([tuple(x) for x in co], [tuple(t) for t in tris[cap]]) if len(cap) else None, side))
         pairs = {}
+        u = Vector(n).orthogonal().normalized()
+        v = Vector(n).cross(u)
+        round_ = [(u * math.cos(a) + v * math.sin(a)) * (r + clear + PEG_WALL) for a in np.arange(12) * math.pi / 6]
+
+        def meet(q):
+            """The two parts whose faces the whole peg would stand on, with a little wall round it."""
+            on = lambda j: info[j][0] is not None and all(info[j][0].find_nearest(q + d, 0.1)[0] is not None for d in [Vector((0, 0, 0))] + round_)  # noqa: B023, E731
+            got = [next((j for j in range(len(info)) if info[j][1] == side and on(j)), None) for side in (False, True)]  # noqa: B023
+            return None if None in got else tuple(got)
         for q in spots:
-            lo = hi = None
-            for j, (tree, side) in enumerate(info):
-                if tree is not None and tree.find_nearest(q, 0.1)[0] is not None:
-                    if side:
-                        hi = j
-                    else:
-                        lo = j
-            if lo is not None and hi is not None:
-                pairs.setdefault((lo, hi), []).append(q)
+            at = q
+            for m, (p2, n2) in enumerate(planes):  # not across another cut: there it would run into a part that has no hole for it
+                off, need = float((np.array(at) - p2) @ n2), r + clear + PEG_WALL + 0.05
+                if m != k and abs(float(n @ n2)) < 0.5 and abs(off) < need:
+                    way = Vector(n2) - Vector(n) * float(n @ n2)
+                    at = at + way * ((need if off >= 0 else -need) - off) / way.length_squared
+            for x in (at, q) if at is not q else (q,):  # moved, or where it was: another cut may not reach here
+                both = meet(x)
+                if both:
+                    pairs.setdefault(both, []).append(x)
+                    break
         for (lo, hi), qs in pairs.items():
             got = _add_pegs(parts[lo], parts[hi], qs, Vector(n), peg_len, r, clear)
             if got is None:
@@ -868,6 +879,7 @@ def split_regrouped(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=N
 
 # ---- every part closed: mend it, or move the cut a little and cut again ----
 
+PEG_WALL = 0.8  # mm of wall that has to stay round a peg's hole
 NUDGES_MM = (2.0, -2.0, 4.0, -4.0, 6.0, -6.0)
 
 
@@ -921,6 +933,33 @@ def split_closed(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=None
     report["nudged_mm"] = off
     report["open_parts"] = bad
     return parts
+
+
+def for_printer(obj, vol, settings, progress=None, say=None):
+    """A shell piece too big for the printer, cut into parts that fit and are
+    pegged together: (the parts from the bottom up, split_closed's report). None:
+    it fits, or no cut makes it fit. The build and the preview both go by this. The
+    piece itself stays; say is told when it really has to be split."""
+    co, _ = ms._world_tris(obj)
+    fx, fy = _footprint(co[::max(1, len(co) // 20000)], vol=vol)
+    if fits((fx, fy, float(np.ptp(co[:, 2]))), vol)[0]:
+        return None
+    if say:
+        say()
+    cuts = suggest(obj, vol, float(settings["peg_d_mm"]), peg_out=float(settings["peg_len_mm"]))
+    if not cuts:
+        return None
+    ms.mend_closed(obj)  # a flaw in the piece would carry into every part
+    rep = {}
+    parts = split_closed(obj, cuts, vol, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]), report=rep, progress=progress)
+    size = float(np.ptp(co, axis=0).max())
+
+    def place(q):  # their letters: from the bottom up, and at one height across and back, the same whenever it is split again
+        c = ms._world_tris(q)[0]
+        low, mid = float(c[:, 2].min()), (c.min(0) + c.max(0)) / 2
+        return [round(float(x) / (0.05 * size)) for x in (low, mid[0], mid[1])] + [low]
+    parts.sort(key=place)
+    return parts, rep
 
 
 # ---- a whole model (not a shell piece): keep the cuts, tidy what they leave

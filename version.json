@@ -1,4 +1,4 @@
 {
-  "version": "0.51.0",
-  "notes": "- A parting line that follows the shape now works for skins in three and four pieces too. The first seam goes around detail, thin parts and marked places, and stays flat where another seam ends on it, so the flanges still meet cleanly.\n- Flat cut stays a choice. Skins in three or four pieces saved before keep the flat cut they were planned with.\n- The advice for these skins goes by the curved line as well."
+  "version": "0.52.0",
+  "notes": "- The preview of the pieces shows what your printer really makes. A piece too big for it can be seen whole or as printed, in its parts with their pegs, for mother molds and mold boxes. Pull apart shows the pegs.\n- Fixed: where two printer cuts meet in a mother mold piece, a peg could stick into a part that has no hole for it. Pegs now keep clear of the other cut. Build a shell again before you print it if its pieces were split for the printer both upright and level."
 }
