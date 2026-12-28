@@ -594,7 +594,7 @@ export function cutsFromEngine(list, tri, verts, opts, id0 = 1) {
 }
 
 // what is worked out once for each triangle. p: nine numbers for each, its three corners
-export function prepTriangles(p) {
+export function prepTriangles(p, buried) {
   const n = p.length / 9;
   const cen = new Float32Array(n * 3), nor = new Float32Array(n * 3), area = new Float32Array(n);
   let mx = 0, my = 0, mz = 0, at = 0;
@@ -603,6 +603,7 @@ export function prepTriangles(p) {
     a.fromArray(p, i * 9); b.fromArray(p, i * 9 + 3); c.fromArray(p, i * 9 + 6);
     x.subVectors(b, a).cross(c.clone().sub(a)); const l = x.length();
     area[i] = l / 2; if (l > 0) x.divideScalar(l);
+    if (buried && buried.has(i)) area[i] = 0; // inside another body of the model: not surface (mold_shell.buried)
     nor.set([x.x, x.y, x.z], i * 3);
     const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3, cz = (a.z + b.z + c.z) / 3;
     cen.set([cx, cy, cz], i * 3); mx += cx * area[i]; my += cy * area[i]; mz += cz * area[i]; at += area[i];

@@ -165,7 +165,70 @@ def _world_tris(obj):
     return co, tris
 
 
-def _tri_data(co, tris):
+_BURIED = {}  # what was found for the models seen last
+
+
+def buried(co, tris):
+    """Which triangles lie inside another body of the same model. A scan made of
+    several closed parts pushed into one another (a figure into its base) keeps
+    the surface inside: no rubber or shell ever touches it, so it must not count
+    as surface, as overhang or as a hook. One closed body has none."""
+    key = (len(co), len(tris), zlib.crc32(np.ascontiguousarray(co).tobytes()), zlib.crc32(np.ascontiguousarray(tris).tobytes()))
+    if key not in _BURIED:
+        if len(_BURIED) >= 4:
+            _BURIED.pop(next(iter(_BURIED)))
+        _BURIED[key] = _find_buried(np.asarray(co, float), np.asarray(tris))
+    return _BURIED[key]
+
+
+def _find_buried(co, tris):
+    out = np.zeros(len(tris), bool)
+    # which body each corner belongs to: the lowest corner it is joined to
+    low = np.arange(len(co))
+    while True:
+        new, m = low.copy(), low[tris].min(1)
+        for k in range(3):
+            np.minimum.at(new, low[tris[:, k]], m)
+        new = new[new]
+        if np.array_equal(new, low):
+            break
+        low = new
+    body = low[tris[:, 0]]
+    ids = np.unique(body)
+    if len(ids) < 2:
+        return out
+    a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
+    n = np.cross(b - a, c - a)
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
+    if np.einsum("ij,ij->", a, np.cross(b, c)) < 0:
+        n = -n
+    at = (a + b + c) / 3 + n * 0.05  # just off the surface
+    way = Vector((0.5773, 0.5774, 0.5772))
+    for i in ids:
+        mine = body == i
+        t = tris[mine]
+        edges = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+        if np.any(np.unique(edges[:, 0].astype(np.int64) * len(co) + edges[:, 1], return_counts=True)[1] != 2):
+            continue  # an open part holds nothing
+        lo, hi = co[t].reshape(-1, 3).min(0), co[t].reshape(-1, 3).max(0)
+        near = np.flatnonzero(~mine & ~out & np.all((at >= lo) & (at <= hi), axis=1))
+        if not len(near):
+            continue
+        tree = BVHTree.FromPolygons(co.tolist(), t.tolist())
+        for k, p in zip(near.tolist(), at[near].tolist()):
+            p, crossed = Vector(p), 0
+            while crossed < 64:
+                hit = tree.ray_cast(p, way)[0]
+                if hit is None:
+                    break
+                crossed, p = crossed + 1, hit + way * 1e-3
+            out[k] = crossed % 2 == 1  # out through it an odd number of times: it started inside
+    return out
+
+
+def _tri_data(co, tris, every=False):
+    """Middle, outward direction and area of each triangle. What is buried inside
+    the model has no area, unless every is asked for."""
     a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
     cross = np.cross(b - a, c - a)
     area2 = np.linalg.norm(cross, axis=1)
@@ -173,6 +236,8 @@ def _tri_data(co, tris):
     cen = ((a + b + c) / 3.0)[keep]
     nrm = (cross[keep] / area2[keep, None])
     area = 0.5 * area2[keep]
+    if not every:
+        area[buried(co, tris)[keep]] = 0.0
     # make normals point out of the latex (into the shell)
     mid = (cen * area[:, None]).sum(0) / area.sum()
     if np.sum(area * np.einsum("ij,ij->i", cen - mid, nrm)) < 0:
@@ -221,7 +286,7 @@ class Hidden:
 
     def __init__(self, co, tris, points=FINE):
         a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
-        upto = np.cumsum(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1))
+        upto = np.cumsum(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1) * ~buried(co, tris))
         total = float(upto[-1])
         j = np.arange(points) + 0.5
         k = np.minimum(np.searchsorted(upto, j * (total / points)), len(tris) - 1)
@@ -260,6 +325,9 @@ class Catching:
         self.cen, self.nrm, self.area = _tri_data(co, tris)
         self.tol = math.sin(math.radians(draft_deg))
         self.total = float(self.area.sum())
+        # no shell touches the open base, so nothing "hides" it: a wide one that leans a hair would hide itself
+        z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
+        self.base = (self.nrm[:, 2] < -0.98) & (self.cen[:, 2] < z0 + 0.01 * H + 0.2)
         self._mesh, self._maps, self._seen, self._search = (co, tris), {}, {}, None
         self.spots = np.minimum(np.searchsorted(np.cumsum(self.area), (np.arange(SPOTS) + 0.5) * (self.total / SPOTS)), len(self.area) - 1)
         self.spot = self.total / SPOTS  # the surface each of them stands for
@@ -275,7 +343,7 @@ class Catching:
         d = d / math.sqrt(float(d @ d))
         key = ("all", *np.round(d, 6))
         if key not in self._seen:
-            self._seen[key] = (self.nrm @ d < -self.tol) | self._map(FINE)(d, self.cen, self.nrm)
+            self._seen[key] = (self.nrm @ d < -self.tol) | (self._map(FINE)(d, self.cen, self.nrm) & ~self.base)
         return self._seen[key]
 
     def held(self, d):
@@ -285,7 +353,7 @@ class Catching:
         key = tuple(np.round(d, 6))
         if key not in self._seen:
             nrm = self.nrm[self.spots]
-            self._seen[key] = (nrm @ d >= -self.tol) & self._map(QUICK)(d, self.cen[self.spots], nrm)
+            self._seen[key] = (nrm @ d >= -self.tol) & self._map(QUICK)(d, self.cen[self.spots], nrm) & ~self.base[self.spots]
         return self._seen[key]
 
     def over(self, faces, d):
@@ -495,7 +563,7 @@ class Hold:
         self.tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
         self.cen, self.nrm, self.area, self.flex = cen, nrm, area, flex
         z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
-        self.on = ~((nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2))  # the open base touches no shell
+        self.on = ~((nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2)) & (area > 0)  # the open base and what is buried touch no shell
         self.eps = max(0.02, float(np.ptp(co, axis=0).max()) * 2e-4)
 
     def _stuck(self, at, pull, ring, r):
