@@ -391,9 +391,14 @@ USE
          of work has the whole job, with a two-piece skin's printed flange and
          seam cards included.
          The shell is rigid, so every piece is followed along its arrow first.
-         One that catches on the skin is named and shown in red, and the shims
-         of such a mother mold are not saved. Change the cuts, turn the arrow
-         or fill the undercut.
+         Where one would lock behind an arm or a leg, the undercut is filled
+         with soft clay over the skin before the shell is laid up: the notes
+         and the order of work say where and about how much, and the shell and
+         shims are drawn over the clay. Put the clay back for the cast. One
+         that catches even so is named and shown in red, and the shims of such
+         a mother mold are not saved. Change the cuts or turn the arrow. With
+         "Leave room where a shell piece would hook" off (Settings), nothing
+         is filled.
          Save shim files puts "<scan> - shims.3mf" and an STL for each shim in
          the scan's folder, split to fit your printer; they print flat on
          their backs. Send shims to printers works as it does for a shell.
