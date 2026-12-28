@@ -332,18 +332,43 @@ class App(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.sv.job_second_seam(dict(self.TWO, more=[dict(self.TWO["more"][0], side=s) for s in (1, -1)]))
 
-    def test_the_cuts_tab_and_the_hand_laid_one(self):
+    def test_the_cuts_tab(self):
         sv = self.sv
         self.assertIsNone(sv.job_edges(self.TWO)["why"])
         self.assertIsNone(sv.job_edges(self.TWO)["bend"])  # the first seam stays flat
         for h in sv.job_held(self.PCS, self.TWO)["held"]:
             self.assertFalse(h and h["behind"] == "edge", h)
         with self.assertRaises(RuntimeError) as e:
-            sv._hand_round(sv._latex(), self.TWO, [], self.S)
-        self.assertIn("Two halves", str(e.exception))
-        with self.assertRaises(RuntimeError) as e:
             sv.job_build(self.CUTS[:1], self.S, self.PCS, [[1, 0, 0], [0, 1, 0]], two_piece=self.TWO)
         self.assertIn("seams runs along a cut", str(e.exception))
+
+    def test_a_hand_laid_mother_mold_on_panel_preview_and_sheet(self):
+        import pieces as mp
+        import sheet
+        sv = self.sv
+        sv.save_settings(self.S)
+        r = sv.job_hand_preview({"mother": "bandage", "pieces": self.PCS, "two_piece": self.TWO, "seam_cards": []})
+        self.assertTrue(r["ready"], r["stop"])
+        self.assertEqual(r["pieces"], 3)
+        q = next(q for q in sv.SHEETS[sv.job_sheet({"method": "latex", "seam_cards": [], "shell": {"cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "insert": None, "two_piece": self.TWO}})["id"]]["sheets"]
+                 if q["mother"]["id"] == "bandage")
+        self.assertIn(f"{sheet._n(len(r['shims']), 'printed shim')}, {r['keys']} keys, {r['bolts']} bolts", str(q["facts"]))
+        text = [t["text"] for t in q["steps"]]
+        where = lambda s: next(i for i, t in enumerate(text) if s in t)  # noqa: E731
+        # one order: the first side of the skin, its mother mold, the first flange off, the rest of the skin, the rest of the mother mold
+        order = [where("Brush piece 1"), where("Lay up piece 1"), next(i for i, t in enumerate(text) if "first flange" in t and "straight back off its keys" in t), where("Brush piece 2"), where("Brush piece 3"), min(where("Lay up piece 2"), where("Lay up piece 3")), where("Part the skin at its edges")]
+        self.assertEqual(order, sorted(order), text)
+        self.assertEqual(sum(t.startswith("Brush piece") for t in text), 3)
+        self.assertEqual(sum("Lay up piece" in t for t in text), 3)
+        self.assertFalse(any("Set the mother mold of piece" in t or "half" in t for t in text), text)
+        J = sv._pieces_tools({"method": "latex", "mother": "bandage", "model": "original", "thickness_mm": T, "clearance_mm": 0.5, "seam": "two_piece", "cards": [], "two": self.TWO,
+                              "skin_pieces": None, "cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "box": None, "insert": None, "back": None, "settings": self.S,
+                              "data": DATA, "spouts": [], "printer": sv._printer(self.S), "measured": None})
+        got = mp.make(sv._latex(), J, 60000)
+        self.assertEqual({k: got["hand"][k] for k in ("pieces", "keys", "bolts", "shims", "off")}, {k: r[k] for k in ("pieces", "keys", "bolts", "shims", "off")})
+        self.assertEqual(sum(x["role"] == "shell" for x in got["pieces"]), 3)
+        self.assertEqual(sum(x["role"] == "shim" for x in got["pieces"]), len(r["shims"]))
+        self.assertEqual(sum(x["name"].startswith("SKIN_HALF") for x in got["pieces"]), 3)
 
     def test_build_preview_and_sheet_say_the_same(self):
         import json
