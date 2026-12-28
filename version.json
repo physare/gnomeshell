@@ -1,4 +1,4 @@
 {
-  "version": "0.50.0",
-  "notes": "- Hand-laid mother molds now also go over skins in three and four pieces. Before, they worked with two halves at most.\n- The panel and the build sheet give one order of work for both: what is brushed first gets its mother mold while the first flange still stands, and the rest follows once the whole skin is brushed."
+  "version": "0.51.0",
+  "notes": "- A parting line that follows the shape now works for skins in three and four pieces too. The first seam goes around detail, thin parts and marked places, and stays flat where another seam ends on it, so the flanges still meet cleanly.\n- Flat cut stays a choice. Skins in three or four pieces saved before keep the flat cut they were planned with.\n- The advice for these skins goes by the curved line as well."
 }

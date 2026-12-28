@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.50.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.51.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -794,7 +794,7 @@ keepoff.provider = _keep_now
 
 def _follows(two):
     """Whether the parting line is to follow the shape. A layout from before there was a choice has the flat cut."""
-    return bool(two) and two.get("line") == "shape" and not seams.more(two)  # a second seam stands against a flat one
+    return bool(two) and two.get("line") == "shape"
 
 
 def _bend(latex, two, settings, gaps=None):
@@ -805,13 +805,14 @@ def _bend(latex, two, settings, gaps=None):
         return None
     flange.plane(two)
     lim, W = {k: v["value"] for k, v in _advisor_data()["limits"].items()}, float(settings["flange_w_mm"])
-    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS], _keep_key()]), STATE.setdefault("bends", [])
+    ends = seams.ends(two, _skin(latex).get("thickness_mm") or 0, _skin(latex).get("clearance_mm") or 0, _advisor_data())
+    key, kept = json.dumps([_shape_key(latex), _spouts(latex), two["point"], two["normal"], W, [lim[k] for k in BEND_LIMITS], _keep_key(), [[[float(x) for x in p], w] for p, w in ends]]), STATE.setdefault("bends", [])
     B = next((b for k, b in kept if k == key), None)
     if B is None:
         gaps = _gaps_of(latex) if gaps is None else gaps
         progress("Finding a parting line that follows the shape")
         H = float(latex.dimensions.z) + W
-        B = bends.find(*ms._world_tris(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex))
+        B = bends.find(*ms._world_tris(latex), two["point"], two["normal"], gaps, lim, W, (flange.TAB, min(80.0, max(25.0, 0.3 * H))), _spouts(latex), ends)
     else:
         kept[:] = [q for q in kept if q[0] != key]  # the last one asked for goes last (_line)
     kept.append((key, B))
@@ -3224,7 +3225,7 @@ def _advice_skin(latex, s, lim):
     if not _skin_mm(latex):
         return None
     c = _skin(latex)
-    return [_skin_mm(latex), _spouts(latex), "edges 3", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
+    return [_skin_mm(latex), _spouts(latex), "edges 4", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
         [lim[k] for k in sorted(lim) if k.startswith(TWO_LIMITS)]
 
 

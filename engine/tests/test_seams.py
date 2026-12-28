@@ -3,7 +3,7 @@ original with closed gaps that face different ways: the seams that stand square
 on each other, flanges that meet cleanly and come off in the order they are
 used, pieces that fit without overlapping, and a mother mold with room for all.
 
-    python engine/tests/test_seams.py [Which|Three|Four|Laid|Order|App|Advice ...]
+    python engine/tests/test_seams.py [Which|Three|Four|Curved|Laid|Order|App|Advice ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -207,6 +207,29 @@ class Four(_Solid):
         self.mother(4)
 
 
+class Curved(_Solid):
+    """Three pieces with a first seam that follows the shape: flat where the second one ends on it, bent elsewhere."""
+
+    def test_solids(self):
+        o, P, parts, skins = self.solids(3, True)
+        B = P["bend"]
+        self.assertGreater(B.most(), 8)
+        # flat all the way up where the second flange, its rubber and its keys stand
+        x, y = np.meshgrid(np.linspace(-9, 9, 9) + float(np.array(FRONT["point"]) @ B.R[0]), np.linspace(-5, 200, 80))
+        self.assertLess(np.abs(B.at(x, y)).max(), 1e-6)
+        # and the pieces lie along the bent surface, each on its own side
+        for q, w in zip(skins, P["skin"]):
+            way = 1 if np.array(w["hs"][0][1]) @ B.R[2] > 0 else -1
+            self.assertGreater(float(np.percentile(B.side(spread(q["obj"], 5000)[0], way), 0.3)), -L["flange_key_mm"] - 1.0)
+            self.assertGreater((np.abs(B.side(spread(q["obj"], 5000)[0])) < 0.05).mean(), 0.05)
+
+    def test_each_flange_as_it_is_used(self):
+        self.used(3, True)
+
+    def test_the_mother_mold_has_room(self):
+        self.mother(3, True)
+
+
 class Laid(unittest.TestCase):
     """A mother mold laid up by hand round these skins, in the pieces the skin has."""
 
@@ -226,7 +249,7 @@ class Laid(unittest.TestCase):
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         shutil.rmtree(cls.home, ignore_errors=True)
 
-    def laid(self, n, line="flat"):
+    def laid(self, n, line="flat", mark=None):
         sv = self.sv
         o = crossed(n == 4)
         was = ms._world_tris(o)[0].min(0)
@@ -241,6 +264,13 @@ class Laid(unittest.TestCase):
         two = THREE if n == 3 else FOUR
         two = dict(at(two), more=[at(q) for q in two["more"]], line=line)
         cuts = seams.pieces(two)
+        self.addCleanup(sv.STATE.__setitem__, "keep_off", [])
+        if mark:  # a place on the first seam, for it to go around
+            h = tree(latex).ray_cast(Vector((*np.array(two["point"][:2]) + 300 * np.array(mark[:2]), 110)), -Vector(mark))
+            sv.STATE["keep_off"] = keepoff.moved([{"id": 1, "discs": [[*h[0], *h[1], 9.0]]}], sv.STATE["frame"].inverted())
+            B = sv._bend(latex, two, sv.load_settings())
+            self.assertGreater(B.most(), 8)
+            self.assertEqual(B.report["kept_off"]["bent"], [])
         hand = {"mother": "bandage", "two_piece": two, "pieces": [{"hs": [[[*p], [*m]] for p, m in q["hs"]], "pull": [*seams.way_off(q)], "order": 1} for q in cuts]}
         shims, looks, i = sv._hand_made(latex, hand, sv.load_settings())
         shells = [q for q in looks if q["kind"] == "hand"]
@@ -274,6 +304,9 @@ class Laid(unittest.TestCase):
 
     def test_three(self):
         self.laid(3)
+
+    def test_three_with_a_curved_first_seam(self):
+        self.laid(3, "shape", (-1, 0, 0))
 
     def test_four(self):
         self.laid(4)
@@ -335,7 +368,7 @@ class App(unittest.TestCase):
     def test_the_cuts_tab(self):
         sv = self.sv
         self.assertIsNone(sv.job_edges(self.TWO)["why"])
-        self.assertIsNone(sv.job_edges(self.TWO)["bend"])  # the first seam stays flat
+        self.assertIsNone(sv.job_edges(dict(self.TWO, line="flat"))["bend"])
         for h in sv.job_held(self.PCS, self.TWO)["held"]:
             self.assertFalse(h and h["behind"] == "edge", h)
         with self.assertRaises(RuntimeError) as e:
@@ -364,6 +397,7 @@ class App(unittest.TestCase):
         J = sv._pieces_tools({"method": "latex", "mother": "bandage", "model": "original", "thickness_mm": T, "clearance_mm": 0.5, "seam": "two_piece", "cards": [], "two": self.TWO,
                               "skin_pieces": None, "cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "box": None, "insert": None, "back": None, "settings": self.S,
                               "data": DATA, "spouts": [], "printer": sv._printer(self.S), "measured": None})
+        J["bend"] = sv._bend(sv._latex(), self.TWO, self.S)  # as _pieces_look has it, from the model itself
         got = mp.make(sv._latex(), J, 60000)
         self.assertEqual({k: got["hand"][k] for k in ("pieces", "keys", "bolts", "shims", "off")}, {k: r[k] for k in ("pieces", "keys", "bolts", "shims", "off")})
         self.assertEqual(sum(x["role"] == "shell" for x in got["pieces"]), 3)
@@ -402,6 +436,7 @@ class App(unittest.TestCase):
         J = sv._pieces_tools({"method": "latex", "mother": "printed", "model": "original", "thickness_mm": T, "clearance_mm": 0.5, "seam": "two_piece", "cards": [], "two": self.TWO,
                               "skin_pieces": None, "cuts": self.CUTS, "pieces": self.PCS, "frame": [[1, 0, 0], [0, 1, 0]], "box": None, "insert": None, "back": None, "settings": self.S,
                               "data": DATA, "spouts": [], "printer": sv._printer(self.S), "measured": None})
+        J["bend"] = sv._bend(sv._latex(), self.TWO, self.S)  # as _pieces_look has it, from the model itself
         got = mp.make(o, J, 60000)
         names = [x["name"] for x in got["pieces"]]
         self.assertEqual({n for n in names if n.startswith("FLANGE")}, {p["name"] for p in r["previews"] if p["kind"] in ("flange", "foot", "clip")})

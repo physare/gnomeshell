@@ -23,6 +23,7 @@ go along a pull 45 degrees off their own.
 
 Everything is made by flange.py, one seam at a time. What is here says which
 seams there are, which piece lies where, and what joins which."""
+import functools
 import math
 
 import numpy as np
@@ -37,6 +38,7 @@ import skin
 
 SQUARE = 2.0            # degrees a second seam may stand off square on the first. Judgment: its flange has to slide along the rubber there
 KEY_FLAT = 48.0         # degrees the sides of a key lean in where the piece it stands toward comes off between two seams
+FLAT_BESIDE = 6.0       # mm: the first seam, where it follows the shape, stays flat this far past the rubber of a seam that ends on it
 END_LEAST = 25.0        # mm a second seam has to stay from either end of the original
 
 
@@ -81,23 +83,35 @@ def pieces(two):
     return out
 
 
-def plan(latex, two, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None):
-    """The plan of the first seam (flange.plan), with those of the others under "more" and the pieces under "skin"."""
+def ends(two, thick, clear, data):
+    """Where the other seams end on the first, for bend.find: there it stays flat, so they meet as two flat ones do."""
+    wide = float(thick) + float(clear) + float(data["limits"]["flange_relief_mm"]["value"]) + FLAT_BESIDE
+    return [(q["point"], wide) for q in more(two)]
+
+
+def plan(latex, two, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None, bend=None):
+    """The plan of the first seam (flange.plan), with those of the others under
+    "more" and the pieces under "skin". bend: the first seam's, where it follows the shape (flat at every other seam: ends)."""
+    with ms.bending(bend):
+        return _plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress, bend)
+
+
+def _plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress, bend):
     say = progress or (lambda t: None)
     p0, n0, extra = check(two)
     parts = pieces(two)
     first = Vector(parts[0]["hs"][0][1])
     split = {q["side"] for q in extra}
     whole = (1 if first.dot(n0) > 0 else -1) not in split
-    ends = [(q["point"], q["normal"], (first.dot(n0) > 0) == (q["side"] > 0)) for q in extra]
+    off = [(q["point"], q["normal"], (first.dot(n0) > 0) == (q["side"] > 0)) for q in extra]
     co = ms._world_tris(latex)[0]
     for q in extra:
         mine = co[(co - np.array(p0)) @ np.array(n0) * q["side"] > 0] @ np.array(q["normal"]) - q["point"].dot(q["normal"])
         if not len(mine) or mine.max() < END_LEAST or mine.min() > -END_LEAST:
             raise RuntimeError(f"The second seam comes within {END_LEAST:g} mm of the end of the original on its side. Move that cut nearer the middle.")
     say("Planning the first seam")
-    P = fl.plan(latex, {"point": p0, "normal": n0}, thick, clear, data, settings, spouts, vol, webs, progress, None,
-                {"first": first, "deg": fl.KEY_DRAFT if whole else KEY_FLAT, "off": ends})
+    P = fl.plan(latex, {"point": p0, "normal": n0}, thick, clear, data, settings, spouts, vol, webs, progress, bend,
+                {"first": first, "deg": fl.KEY_DRAFT if whole else KEY_FLAT, "off": off})
     P["more"], P["skin"] = [], parts
     for k, q in enumerate(extra):
         say(f"Planning {'the second' if k == 0 else 'the third'} seam")
@@ -116,7 +130,7 @@ def plan(latex, two, thick, clear, data, settings, spouts=(), vol=None, webs=Non
 def made(latex, two, thick, clear, data, settings, spouts=(), vol=None, webs=None, progress=None, bend=None):
     """The plan for a skin in as many pieces as it has seams for: flange.plan's for two halves."""
     if more(two):
-        return plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress)
+        return plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress, bend)
     return fl.plan(latex, two, thick, clear, data, settings, spouts, vol, webs, progress, bend)
 
 
@@ -189,7 +203,7 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
     for one was found. With places marked for seams to keep off (keepoff.now) also
     "kept_off": {"crossed": those it could not keep off, "held": the least gaps
     that stay locked when it need not}. bend: the parting line of the two halves it is held
-    against. With more seams the first one stays flat."""
+    against. The first seam counts as flat here, because where it can bend depends on where the others end on it."""
     from mathutils.bvhtree import BVHTree
     p0, n0 = fl.plane(two)
     m = Vector((0, 0, 1)).cross(n0).normalized()
@@ -235,6 +249,16 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
 
 # ------------------------------------------------------------ solids
 
+def _bent(fn):
+    """Work on a plan goes by the bend of its first seam."""
+    @functools.wraps(fn)
+    def run(latex, P, *a, **k):
+        with ms.bending(P.get("bend") if P.get("more") else None):
+            return fn(latex, P, *a, **k)
+    return run
+
+
+@_bent
 def build(latex, P, progress=None):
     """The printed parts of every flange, numbered on, in the scan's own coordinates."""
     if not P.get("more"):
@@ -273,7 +297,8 @@ def _placed(o, F):
 def _keys_of(S, q, z0, grow=0.0):
     """The keys of one seam that this piece of the skin has to do with, as one solid. None: there are none."""
     F = S["F"]
-    mine = [(x, y) for x, y in S["keys"] if ms.cells_mask(np.array([(F @ Vector((x, y, s)))[:] for s in (0.5, -0.5)]), [q["hs"]]).any()]
+    up = S["M"].curve
+    mine = [(x, y) for x, y in S["keys"] if ms.cells_mask(np.array([(F @ Vector((x, y, float(up.z(x, y, s)))))[:] for s in (0.5, -0.5)]), [q["hs"]]).any()]
     return _placed(fl._keys(S, z0, grow, on=mine), F) if mine else None
 
 
@@ -283,6 +308,7 @@ def _do(o, tool, op):
         ms._remove(tool)
 
 
+@_bent
 def skins(latex, P, spouts=(), progress=None):
     """The pieces of the skin at the planned thickness. Returns (parts, rubber the edges and keys add in mm³), as flange.halves does."""
     if not P.get("more"):
@@ -323,6 +349,7 @@ def skins(latex, P, spouts=(), progress=None):
     return out, max(0.0, v - lone)
 
 
+@_bent
 def join(outer, P, name="SKIN_FLANGED"):
     """The outside of the skin with the room for every edge and its keys: what the mother mold is carved round."""
     if not P.get("more"):
@@ -345,7 +372,7 @@ def info(P, parts, extra_mm3=None):
         return out
     each = [fl.info(S, [q for q in parts if q["seam"] == k], None) for k, S in enumerate([P] + P["more"])]
     out.update(pieces=len(P["skin"]), keys=sum(q["keys"] for q in each), key_mm=max(q["key_mm"] for q in each), fill_mm=max(q["fill_mm"] for q in each),
-               bases=[dict(q["base"], point=q["point"], normal=q["normal"]) for q in each if q["base"]], bend=None, steps=steps(P, parts), work=work(P, parts), stages=stages(P, parts),
+               bases=[dict(q["base"], point=q["point"], normal=q["normal"]) for q in each if q["base"]], steps=steps(P, parts), work=work(P, parts), stages=stages(P, parts),
                seams=[{"point": q["point"], "normal": q["normal"], "keys": q["keys"], "side": S.get("side"), "parts": [w["label"] for w in parts if w["seam"] == k]}
                       for k, (q, S) in enumerate(zip(each, [P] + P["more"]))])
     return out
