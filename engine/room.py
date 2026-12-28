@@ -112,15 +112,15 @@ def volume(tree, spec, pts, steps=70):
     less, share = _taken_in(H, 1.0), min(1.0, step / c)
     d, runs = -F.col[2], []
     for i, j in np.argwhere(np.isfinite(H)):
-        o, h, solid = F @ Vector((lo[0] + i * c, lo[1] + j * c, 0.0)), float(hi[2]), False
+        o, h, deep = F @ Vector((lo[0] + i * c, lo[1] + j * c, 0.0)), float(hi[2]), 0  # deep: how many bodies of the model it is inside
         while h > lo[2]:
             hit = ray(o + F.col[2] * h, d)
             to = float(lo[2]) if hit[0] is None else h - hit[3]
-            if not solid and min(h, H[i, j]) > to and h < hi[2]:
+            if not deep and min(h, H[i, j]) > to and h < hi[2]:
                 runs.append((i, j, to, min(h, float(H[i, j]))))
             if hit[0] is None:
                 break
-            solid, h = hit[1].dot(d) < 0, to - 1e-3 * c
+            deep, h = max(0, deep + (1 if hit[1].dot(d) < 0 else -1)), to - 1e-3 * c
     if not runs:
         return 0.0
     r = np.array(runs)
@@ -203,7 +203,9 @@ def join(outer, specs, flex=ms.FLEX_MM, progress=None, name=NAME, finest=CELL, h
                 if len(part.data.polygons):
                     ms._fast_bool(o, part, "UNION")
                 ms._remove(part)
-        out.append(dict(why, piece=k, fill_mm3=round(max(0.0, ms._volume(o) - was))))
+        # where parts of the model run into one another, the union takes more volume away than the hollow adds
+        added = volume(tree, spec, co) if ms.buried(co, np.asarray(tris)).any() else ms._volume(o) - was
+        out.append(dict(why, piece=k, fill_mm3=round(max(0.0, added))))
     ms.mend_closed(o)
     if ms._open_edges(o.data) or not len(o.data.polygons):  # better the shell as it was than one that isn't closed
         ms._remove(o)

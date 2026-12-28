@@ -12,7 +12,7 @@ const { evaluate, group, binFaces, bestPull, countCatching, prepTriangles, cutsF
 const { hanging } = await import(new URL("marks.js", web));
 
 const read = (f) => readFileSync(`${process.argv[2]}/${f}`), b = read("model.f32"), pos = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
-const places = JSON.parse(read("places.json")), tri = prepTriangles(pos), bins = binFaces(tri), tol = Math.sin(places.draft_deg * Math.PI / 180);
+const places = JSON.parse(read("places.json")), tri = prepTriangles(pos, new Set(places.buried)), bins = binFaces(tri), tol = Math.sin(places.draft_deg * Math.PI / 180);
 let verts = pos;
 if (existsSync(`${process.argv[2]}/bare.f32`)) { const q = read("bare.f32"); verts = new Float32Array(q.buffer.slice(q.byteOffset, q.byteOffset + q.length)); tri.whole = prepTriangles(verts).total; }
 const sizes = {}, opts = { wall: 6.35, trim: 1, pour: 0, flare: 0 }, out = {}, ms = [];

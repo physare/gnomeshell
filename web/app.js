@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.44.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.44.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -2012,7 +2012,7 @@ async function showScan(info, keepCuts, restore, quiet) {
   groups.latex.clear(); sizerReset(); if (!keepCuts) baseReset(); else if (baseH()) updateBase();
   latexMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
   groups.latex.add(latexMesh);
-  latexTri = prepTriangles(g.attributes.position.array);
+  latexTri = prepTriangles(g.attributes.position.array, new Set(info.buried));
   latexBins = binFaces(latexTri);
   await skinLoad();
   maskNewMesh(info);
@@ -3380,7 +3380,7 @@ async function skinLoad() {
   if (S.scan !== scan || S.scan.skin !== k) return; // another scan opened meanwhile
   g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
   outMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
-  outTri = prepTriangles(g.attributes.position.array); outBins = binFaces(outTri);
+  outTri = prepTriangles(g.attributes.position.array, new Set(k.buried)); outBins = binFaces(outTri);
   const ghost = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: SKIN_COL, transparent: true, opacity: 0.34, roughness: 0.6, depthWrite: false }));
   ghost.renderOrder = 2;
   const gaps = b && new THREE.Mesh(b, new THREE.MeshStandardMaterial({ color: BRIDGE_COL, transparent: true, opacity: 0.85, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
@@ -4324,7 +4324,7 @@ async function edgesOf(spec) { // the skin parted along this cut with its edges 
     const g = await loadSTL(r.url).catch(() => null); if (!g) return null;
     g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
     got.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
-    got.tri = prepTriangles(g.attributes.position.array); got.bins = binFaces(got.tri);
+    got.tri = prepTriangles(g.attributes.position.array, new Set(r.buried)); got.bins = binFaces(got.tri);
     got.tri.whole = (EDGES.skin ? EDGES.plain.tri : outTri).total; // the share that catches is of the skin itself, so edges can only add to it
   }
   EDGES.off.push(got);

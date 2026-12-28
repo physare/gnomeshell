@@ -72,7 +72,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.44.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.44.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -822,7 +822,9 @@ def _edged(latex, two, settings):
             P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress)
             obj = flange.join(outer, P, f"{EDGED}_{n}")
             had.update(plan=P, name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
-            ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), *ms._world_tris(obj))
+            co, tris = ms._world_tris(obj)
+            ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), co, tris)
+            had["buried"] = np.flatnonzero(ms.buried(co, tris)).tolist()
         except RuntimeError as e:
             had["why"] = str(e)
     else:
@@ -840,7 +842,7 @@ def _edged(latex, two, settings):
 def job_edges(two):
     """The Cuts tab's surface with the rubber edges of a two-piece skin on it."""
     got = _edged(_latex(), two, load_settings())
-    return {k: got.get(k) for k in ("url", "why")}
+    return {k: got.get(k) for k in ("url", "why", "buried")}
 
 
 def _round_two(latex, two, settings):
@@ -2303,7 +2305,7 @@ def _skin_info(latex):
         ms._write_stl(os.path.join(PREVIEW_DIR, "BRIDGE.stl"), co, np.asarray(tris)[over])
         made["over"] = int(over.sum())
         STATE["skin_rev"] = STATE.get("skin_rev", 0) + 1
-    return dict(out, url=f"/api/preview/SKIN.stl?rev={STATE['skin_rev']}", bridges=made["bridges"],
+    return dict(out, url=f"/api/preview/SKIN.stl?rev={STATE['skin_rev']}", bridges=made["bridges"], buried=np.flatnonzero(ms.buried(co, np.asarray(tris))).tolist(),
                 bridge_url=f"/api/preview/BRIDGE.stl?rev={STATE['skin_rev']}" if made["over"] else None,
                 dims=[round(float(x), 1) for x in np.ptp(co, axis=0)])
 
@@ -2367,6 +2369,7 @@ def _scan_info(latex):
         "frame": [list(r) for r in STATE.get("frame") or Matrix.Identity(4)],
         "loaded_dims": (_read_json(os.path.join(STATE["folder"], "prep.json"), {}) or {}).get("loaded_dims"),
         "stl_url": f"/api/preview/LATEX.stl?rev={STATE['latex_rev']}",
+        "buried": np.flatnonzero(ms.buried(co_, tris)).tolist(),  # inside another body of the model: not surface
         "skin": _skin_info(latex),
         "cast": job_cast(),
     }
@@ -3409,7 +3412,7 @@ def _measured_again(item, settings, limits):
                 _apply_matrix(latex, Matrix.Scale(grow, 4))
             _settle(latex)
             co, tris = ms._world_tris(latex)
-            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris)[2].sum()))
+            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=True)[2].sum()))
         except Exception:
             traceback.print_exc()
             continue
@@ -3458,7 +3461,7 @@ def _shape_key(latex):
     """One shape from another, the same before and after a trip through a file:
     triangles, size, middle, spread and volume."""
     co, tris = ms._world_tris(latex)
-    cen, _, area = ms._tri_data(co, tris)
+    cen, _, area = ms._tri_data(co, tris, every=True)
     w = np.asarray(area) / float(np.sum(area))
     mid = w @ cen
     return [len(tris)] + [round(float(x), 3) for x in (*np.ptp(co, axis=0), *(mid - co.min(0)), *np.sqrt(w @ (cen - mid) ** 2))] + [round(float(ms._tri_volume(co, tris)))]

@@ -65,11 +65,16 @@ class Catching {
     for (let i = 0, sum = 0; i < tri.n; i++) {
       const o = i * 9, ax = P[o + 3] - P[o], ay = P[o + 4] - P[o + 1], az = P[o + 5] - P[o + 2], bx = P[o + 6] - P[o], by = P[o + 7] - P[o + 1], bz = P[o + 8] - P[o + 2];
       const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
-      upto[i] = sum += Math.sqrt(x * x + y * y + z * z) / 2;
+      upto[i] = sum += tri.area[i] > 0 ? Math.sqrt(x * x + y * y + z * z) / 2 : 0;
     }
     const spots = this.spots = new Int32Array(SPOTS);
     spread(upto, SPOTS, (i, k) => { spots[i] = k; });
     this.spot = tri.total / SPOTS; // the surface each of them stands for
+    // no shell touches the open base, so nothing "hides" it: a wide one that leans a hair would hide itself
+    let z0 = Infinity, z1 = -Infinity;
+    for (let i = 2; i < P.length; i += 3) { if (P[i] < z0) z0 = P[i]; if (P[i] > z1) z1 = P[i]; }
+    this.base = new Uint8Array(tri.n);
+    for (let i = 0; i < tri.n; i++) if (tri.nor[i * 3 + 2] < -0.98 && tri.cen[i * 3 + 2] < z0 + 0.01 * (z1 - z0) + 0.2) this.base[i] = 1;
     this.first = new Int32Array(tri.n).fill(-1);
     for (let i = SPOTS - 1; i >= 0; i--) this.first[spots[i]] = i;
   }
@@ -81,7 +86,7 @@ class Catching {
     const key = `${d.x.toFixed(6)},${d.y.toFixed(6)},${d.z.toFixed(6)}`, had = this.masks.get(key);
     if (had) { this.masks.delete(key); this.masks.set(key, had); return had; } // the last used are kept
     const { n, nor } = this.tri, t = -this.tol, m = this.map(FINE).mark(d, this.tri, null, new Uint8Array(n));
-    for (let i = 0, o = 0; i < n; i++, o += 3) if (nor[o] * d.x + nor[o + 1] * d.y + nor[o + 2] * d.z < t) m[i] = 1;
+    for (let i = 0, o = 0; i < n; i++, o += 3) if (nor[o] * d.x + nor[o + 1] * d.y + nor[o + 2] * d.z < t) m[i] = 1; else if (this.base[i]) m[i] = 0;
     this.masks.set(key, m);
     if (this.masks.size > Math.max(16, 6e7 / n)) this.masks.delete(this.masks.keys().next().value);
     return m;
@@ -100,7 +105,7 @@ class Catching {
     if (m) return m;
     m = this.ahead(d, this.spots);
     const { nor } = this.tri, t = -this.tol;
-    for (let i = 0; i < SPOTS; i++) { const o = this.spots[i] * 3; if (m[i] && nor[o] * d.x + nor[o + 1] * d.y + nor[o + 2] * d.z < t) m[i] = 0; }
+    for (let i = 0; i < SPOTS; i++) { const o = this.spots[i] * 3; if (m[i] && (this.base[this.spots[i]] || nor[o] * d.x + nor[o + 1] * d.y + nor[o + 2] * d.z < t)) m[i] = 0; }
     if (this.seen.size > 4000) this.seen.clear();
     this.seen.set(key, m);
     return m;

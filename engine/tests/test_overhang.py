@@ -2,7 +2,7 @@
 relief's thickness without its backing, on shapes whose answer is known.
 
     blender -b --factory-startup --python engine/tests/test_overhang.py
-or, with the bpy package installed:  python engine/tests/test_overhang.py [Hidden|OneNumber|ReliefThickness ...]
+or, with the bpy package installed:  python engine/tests/test_overhang.py [Hidden|Buried|OneNumber|ReliefThickness ...]
 OneNumber also needs node, for the screen's own count.
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -26,6 +26,7 @@ sys.path[:0] = [os.path.dirname(HERE), HERE]
 import advisor  # noqa: E402
 import measure  # noqa: E402
 import mold_shell as ms  # noqa: E402
+import room  # noqa: E402
 import shapes  # noqa: E402
 
 PI = math.pi
@@ -134,6 +135,19 @@ class Hidden(unittest.TestCase):
             hid = C.mask(d) & (C.nrm @ (d / np.linalg.norm(d)) >= -C.tol)
             self.assertLess(100 * C.area[hid].sum() / C.total, 0.02, d)
 
+    def test_a_wide_base_that_leans_a_hair_does_not_hide_itself(self):
+        def build(bm):
+            slab(bm, (-200, -200, 0), (200, 200, 20))
+            slab(bm, (-10, -10, 20), (10, 10, 400))
+            for v in bm.verts:
+                if abs(v.co.z) < 1e-6:
+                    v.co.z = 0.01 * v.co.x  # 0.6 degrees, inside the 2 that are let go
+        C = catching(made(build))
+        under = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < 4)
+        self.assertGreater(under.sum(), 1000)
+        for d in ((-1, 0, 0), (1, 0, 0), (-0.9, 0.3, 0)):
+            self.assertEqual(C.over(under, d), 0.0, d)
+
     def test_it_agrees_with_rays(self):
         for name in ("figure", "intricate"):
             shapes.clear()
@@ -149,12 +163,52 @@ class Hidden(unittest.TestCase):
                 self.assertLess(100 * np.mean(got & ~np.array(ray)), 0.6, (name, d))  # and it hardly ever sees what is not there
 
 
+def two_bodies():
+    """A block with a narrower one pushed 10 mm down into it, as parts of a scan are."""
+    return made(lambda bm: (slab(bm, (-20, -20, 0), (20, 20, 40)), slab(bm, (-10, -10, 30), (10, 10, 70))))
+
+
+def cap_on_a_stalk():
+    """A mushroom made of overlapping bodies, its foot holding a second block inside."""
+    def build(bm):
+        slab(bm, (-30, -30, 0), (30, 30, 40))
+        slab(bm, (-28, -28, 2), (28, 28, 38))
+        slab(bm, (-10, -10, 36), (10, 10, 80))
+        slab(bm, (-16, -16, 76), (16, 16, 90))
+    return made(build)
+
+
+class Buried(unittest.TestCase):
+    """What lies inside another body of the model is not surface."""
+
+    def test_it_is_left_out(self):
+        C = catching(two_bodies())
+        self.assertAlmostEqual(C.total, 2 * 40 * 40 + 4 * 40 * 40 + 4 * 20 * 30, delta=1)  # the outside of the two together
+        base = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < 1)
+        self.assertEqual(C.over(~base, (0, 0, 1)), 0.0)  # the upper block's underside is inside the lower one
+
+    def test_one_body_has_nothing_buried(self):
+        for make in (shapes.figure, shapes.hip_arm):
+            shapes.clear()
+            self.assertFalse(ms.buried(*ms._world_tris(make())).any())
+
+    def test_nothing_hooks_on_it_and_a_hook_still_does(self):
+        self.assertEqual(ms.held_pieces(two_bodies(), [{"hs": [], "pull": (0, 0, 1)}]), [None])
+        o = cap_on_a_stalk()
+        specs = [{"hs": [], "pull": (0, 0, 1)}]
+        self.assertIsNotNone(ms.held_pieces(o, specs)[0])  # under the cap
+        _, info = room.join(o, specs)
+        under = (32 * 32 - 20 * 20) * 36  # the hollow under the cap: not the stalk, and though the union takes volume away
+        self.assertGreater(info[0]["fill_mm3"], 0.5 * under)
+        self.assertLess(info[0]["fill_mm3"], 1.2 * under)
+
+
 class OneNumber(unittest.TestCase):
     """The advisor, the marks on the model and the Cuts tab, for the same pieces."""
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_same_percentage_everywhere(self):
-        for make in (shapes.figure, shapes.relief, shapes.hip_arm, ball_behind_plate, lambda: plaque(BLOCK, FIN), shapes.intricate):  # the plaque's upright walls lie right between two bins of the pull search
+        for make in (shapes.figure, shapes.relief, shapes.hip_arm, ball_behind_plate, lambda: plaque(BLOCK, FIN), cap_on_a_stalk, shapes.intricate):  # the plaque's upright walls lie right between two bins of the pull search
             shapes.clear()
             o = make()
             co, tris = ms._world_tris(o)
@@ -162,7 +216,7 @@ class OneNumber(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 co[tris].astype("<f4").tofile(os.path.join(d, "model.f32"))
                 with open(os.path.join(d, "places.json"), "w") as f:
-                    json.dump({"cuts": cuts, "overhang": parts, "draft_deg": 2.0}, f)
+                    json.dump({"cuts": cuts, "overhang": parts, "draft_deg": 2.0, "buried": np.flatnonzero(ms.buried(co, tris)).tolist()}, f)
                 r = subprocess.run(["node", os.path.join(HERE, "overhang_on_screen.mjs"), d], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             for n, x in curve:
@@ -251,6 +305,6 @@ class ReliefThickness(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Hidden", "OneNumber", "ReliefThickness")], exit=False, verbosity=1).result.wasSuccessful()
+    ok = unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a in ("Hidden", "Buried", "OneNumber", "ReliefThickness")], exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)
