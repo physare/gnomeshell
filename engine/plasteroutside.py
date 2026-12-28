@@ -24,7 +24,7 @@ import moldbox
 FOOT = 34.0        # the band left at the bottom and at the top: a strap (moldbox.STRAP_W) and a little
 STEEP = 4.0        # how fast a filler may get deeper: 4 mm for each mm along the side, 14 degrees of draft
 LEAST = 18.0       # a side where a filler would be no deeper than this gets none: too little saved, and no hold for its screws
-CORNER = 4.0       # how far a filler stays off the line where the next side's begins
+CORNER = 0.71      # how far a filler stays off the line where the next side's begins, in walls: the post between the two is a wall thick
 SCREW_IN = 14.0    # how deep the holes for its screws go into it
 PILOT = 3.4        # how wide they are
 
@@ -126,7 +126,7 @@ def plan(P, tree, wall, without=()):
                     D[i, j] = h[3]
         U, Z = np.meshgrid(us, zs, indexing="ij")
         h = _erode(D, cell, wall + 0.5 * cell)  # half a cell to spare, for what lies between the spots
-        h = np.minimum(h, np.minimum(U - c[a], c[a + 3] - U) - CORNER)
+        h = np.minimum(h, np.minimum(U - c[a], c[a + 3] - U) - CORNER * wall)
         h = np.minimum(h, size[ax] / 2 - wall)
         h = np.minimum(h, STEEP * (np.minimum(Z - c[2], c[5] - Z) - FOOT))
         h = _drafted(np.clip(h, 0, None), cell)

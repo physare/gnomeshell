@@ -365,7 +365,19 @@ class Outside(_Mold):
         self.assertGreater(self.rep["saved_mm3"], least * plain)
         self.wall(spec["wall_mm"])
         self.ends()
+        self.posts(spec["wall_mm"])
         self.check()
+
+    def posts(self, t):
+        """Between the fillers of two sides the corner stays a post, nowhere thinner than the wall."""
+        F, o, c = np.array(self.P["frame"].to_3x3()), np.array(self.P["frame"].translation), self.P["cav"]
+        for ex, ey in itertools.product((0, 1), (0, 1)):
+            corner, a, b = np.array([c[3 * ex], c[1 + 3 * ey]]), np.array([1 - 2 * ex, 1 - 2 * ey]) / math.sqrt(2), np.array([1 - 2 * ex, 2 * ey - 1]) / math.sqrt(2)
+            for z in np.linspace(c[2] + 40, c[5] - 40, 7):
+                for off in np.linspace(-0.47, 0.47, 7) * t:
+                    for on in np.linspace(abs(off) + 1, 0.7 * t, 5):
+                        q = F @ np.array([*(corner + a * on + b * off), z]) + o
+                        self.assertTrue(any(inside(p["obj"], q) for p in self.plaster), (ex, ey, round(z), round(off), round(on)))
 
     def wall(self, t):
         """No filler nearer to the original than the wall, measured from its surface and back."""
