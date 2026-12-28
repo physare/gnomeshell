@@ -4079,7 +4079,7 @@ function boxNumbers(r) {
     if (r.pours.length > 1) r.pours.forEach((p, i) => rows.push([`Piece ${r.pour_pieces[i].join(" and ")}`, plasterMix(p)]));
     rows.push([r.pours.length > 1 ? "To mix, all" : "To mix", plasterMix(r.pours.reduce((a, p) => ({ kg: a.kg + p.kg, water_kg: a.water_kg + p.water_kg }), { kg: 0, water_kg: 0 }))]);
     const air = r.pour_air?.reduce((a, v) => a + v, 0) ?? 0;
-    rows.push(["Waste included", `${+r.waste_pct}%`], ["Air caught in the pours", air ? `${+(air / 1000).toFixed(1)} cm³` : "none"], ...(r.saved_kg ? [["Plaster saved by the outside", `${advKg(r.saved_kg)} dry, ${advKg(r.lighter_kg)} off the finished mold`], ["Printed fillers", r.fillers.length]] : []), ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
+    rows.push(["Waste included", `${+r.waste_pct}%`], ["Air caught in the pours", air ? `${+(air / 1000).toFixed(1)} cm³` : "none"], ...(r.saved_kg ? [["Plaster saved by the outside", `${advKg(r.saved_kg)} dry, ${advKg(r.lighter_kg)} off the finished mold`], ["Printed fillers", `${r.fillers.length}, held by ${advPlural(r.filler_screws, "screw")}`]] : []), ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
     if (r.off.length > 1) rows.push(["Come off in this order", r.off.map((q) => q.join(" and ")).join(", then ")]);
     rows.push(["Box, outside", `${r.box_mm.join(" × ")} mm`], ["Pour opening", r.plug ? "printed plug" : "through the base"], ["Original held by", r.screws ? `${advPlural(r.screws, "screw")}, ${r.screw_mm} mm holes` : "glue"],
       ["Wet plaster can lift it with", `up to ${advKg(r.lift_kg)}`], ["Clamp with", `${advPlural(r.straps, "strap")}, ${r.strap_mm} mm round, or ${r.rods} threaded rods, 1/4 in or M6, longer than ${r.rod_mm} mm`]);
@@ -7507,8 +7507,9 @@ function builtTree() {
   const two = parts.filter((u) => TWO_LOOK[u.kind]);
   if (two.length) tree.push({ id: "twoparts", name: "Two-piece skin", folder: true, kids: two.map((u) => leaf(u, u.kind === "half" ? "pour" : "seam")) });
   if (seams.length) tree.push({ id: "seams", name: "Seam cards", folder: true, kids: seams });
-  const box = parts.filter((u) => ["box", "bed", "vent"].includes(u.kind)), rub = parts.filter((u) => u.kind === "rubber");
+  const box = parts.filter((u) => ["box", "bed", "vent", "filler", "dam"].includes(u.kind)), rub = parts.filter((u) => u.kind === "rubber"), plaster = parts.filter((u) => u.kind === "plaster");
   if (box.length) tree.push({ id: "moldbox", name: "Mold box", folder: true, kids: box.map((u) => leaf(u, "holder")) });
+  if (plaster.length) tree.push({ id: "plaster", name: "Plaster pieces", folder: true, kids: plaster.map((u) => leaf(u, "pour")) });
   if (rub.length) tree.push({ id: "rubber", name: "Rubber", folder: true, kids: rub.map((u) => leaf(u, "pour")) });
   if (tests.length) tree.push({ id: "tests", name: "Test slices", folder: true, kids: tests.map((u) => leaf(u, "test")) });
   return tree;

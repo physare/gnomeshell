@@ -581,6 +581,9 @@ class Engine(_Engine):
         s = sv.SHEETS[sv.job_sheet({"method": "plaster_piece", "box": spec})["id"]]["sheets"][0]
         self.assertIn(f"{len(a['fillers'])} printed fillers", next(r["v"] for r in s["facts"] if r["k"] == "Pieces"))
         self.assertTrue(any("Filler 1" in t for t in s["parts"]["list"]))
+        self.assertGreaterEqual(a["filler_screws"], len(a["fillers"]))
+        self.assertIn(f"{a['filler_screws']} screws for the fillers", json.dumps(s["materials"]))
+        self.assertIn("the box, the fillers, and the dam.", json.dumps(s["steps"]))
         cost = next(m for m in sv.job_advise({})["methods"] if m["id"] == "plaster_piece")["estimate"]["cost"]
         self.assertAlmostEqual(cost["lines"][0]["kg"], sum(p["kg"] for p in a["pours"]), places=3)
 
