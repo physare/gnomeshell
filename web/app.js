@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.46.1"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.47.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3829,20 +3829,41 @@ function modelPicture(w = 1000, h = 1000) { // the model on white, light enough 
     return c.toDataURL("image/png");
   } finally { g.dispose(); mat.dispose(); R.dispose(); R.forceContextLoss(); }
 }
+// The sheet opens with its words at once. A picture of the pieces that the preview
+// has not made yet is worked out after that, and goes onto the open sheet.
+async function sheetAsk(method, shot, more) {
+  let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
+  // the mother mold's counts come from the pieces the preview made, never from the number of cuts
+  const counted = shot?.mother === "printed" ? { printed: shot.count } : {};
+  return api("/api/sheet", { mother_pieces: counted, hand: shot?.hand || null, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, compare: PIECES.comparison(method), box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+    shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null, ...more });
+}
+let sheetQueue = Promise.resolve(); // one picture at a time: the engine makes one preview at a time
+async function sheetPicture(id, method, scan) {
+  let last = "", at = 0;
+  const tell = (text, done) => api("/api/sheet_progress", { id, text, done }).catch(() => {});
+  const say = (text) => { if (text !== last || Date.now() - at > 3000) { last = text; at = Date.now(); tell(`Making the picture of the mold pieces: ${text}`); } };
+  try {
+    if (S.scan?.name !== scan) throw new Error("Another scan was opened.");
+    const shot = await PIECES.picture(method, say);
+    if (S.scan?.name !== scan) throw new Error("Another scan was opened.");
+    for (let n = 0; ; n++) { // the engine may be busy with something else for a moment
+      try { await sheetAsk(method, shot, { id }); break; } catch (e) { if (n > 60 || !/Still working/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 1000)); }
+    }
+    await tell(null, true);
+  } catch (e) { await tell(`The picture of the mold pieces was not made. ${e.message}`, true); }
+}
 async function sheetOpen(method) {
   const win = window.open("/sheet.html", "_blank"); // opened by the click itself, or the browser blocks it
   if (!win) { toast("The build sheet's window was blocked. Allow pop-ups for GnomeShell, then press Build sheet again."); return; }
-  let ok = false;
+  let id = null;
+  const shot = piecesShot(method), scan = S.scan.name;
   await withBusy("Making the build sheet", async () => {
-    const shot = piecesShot(method);
-    let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
-    // the mother mold's counts come from the pieces the preview made, never from the number of cuts
-    const counted = shot?.mother === "printed" ? { printed: shot.count } : {};
-    const r = await api("/api/sheet", { mother_pieces: counted, hand: shot?.hand || null, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
-      shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
-    win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
+    const r = await sheetAsk(method, shot, { pending: !shot });
+    id = r.id; win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`);
   }, true);
-  if (!ok) win.close();
+  if (!id) { win.close(); return; }
+  if (!shot) sheetQueue = sheetQueue.then(() => sheetPicture(id, method, scan));
 }
 const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value, products: ADV.picks || {} });
 function advLimits() {

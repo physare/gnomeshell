@@ -3,7 +3,8 @@
 import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
-const D = window.SHEET, Q = new URLSearchParams(location.search);
+const Q = new URLSearchParams(location.search);
+let D = window.SHEET, pics = Q.get("pics") !== "0", shown = 0;
 const U = LEN[Q.get("units")] ? Q.get("units") : "mm";
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
 const txt = (t) => esc(convText(t, U)).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? kgText : lText)(+v, U === "in").replace(" ", "\u00a0"));
@@ -27,12 +28,13 @@ function partsHTML(p) {
     + (p.notes || []).map((n) => `<p class="sub">${esc(n)}</p>`).join("")
     + (p.extra.length ? `<ul class="parts sub">${p.extra.map((n) => `<li>${sq}${esc(n)}</li>`).join("")}</ul>` : "");
 }
+const figure = (title, src, alt, cls) => `<section class="figure ${cls}"><h2>${esc(title)}</h2><img src="${src}" alt="${esc(alt)}"></section>`;
 function render(k) {
   const s = D.sheets[k], r = s.record;
   document.title = `${s.name} - build sheet - ${s.method.name.toLowerCase()}`;
   const page = `
     <div class="kicker"><span>Build sheet</span><span>${esc(when())}</span></div>
-    <div class="head${D.picture ? "" : " bare"}">${D.picture ? `<img class="pic" src="${D.picture}" alt="Picture of the model">` : ""}
+    <div class="head${pics && D.picture ? "" : " bare"}">${pics && D.picture ? `<img class="pic" src="${D.picture}" alt="Picture of the model">` : ""}
       <div><h1 class="${s.name.length > 42 ? "long" : ""}">${esc(s.name)}</h1>${rows(s.facts, "facts")}</div></div>
     <section><h2>Materials</h2><table><thead><tr><th>Item</th><th>Product</th><th>Amount</th><th>Note</th></tr></thead><tbody>
       ${s.materials.map((q) => `<tr><td>${esc(q.what)}</td><td class="prod">${q.product ? esc(q.product) : '<span class="none"><i></i></span>'}</td><td class="amt"${q.note ? "" : ' colspan="2"'}>${amount(q)}</td>${q.note ? `<td>${txt(q.note)}</td>` : ""}</tr>`).join("")}
@@ -45,7 +47,9 @@ function render(k) {
       <section class="move"><h2>${esc(s.parts.title)}</h2>${partsHTML(s.parts)}</section>
       <section class="move"><h2>Risks</h2><ul class="risks">${s.risks.map((q) => `<li class="${q.stop ? "stop" : ""}">${txt(q.text)}${star(q)}</li>`).join("")}</ul></section>
     </div></div>
-    ${D.pieces_picture && (D.pieces_mother || null) === (s.mother?.id || null) ? `<section class="pieces"><h2>Mold pieces</h2><img src="${D.pieces_picture}" alt="The pieces of this mold, pulled apart, with a key to the material colors"></section>` : ""}
+    ${pics && D.pieces_picture && (D.pieces_mother || null) === (s.mother?.id || null) ? figure("Mold pieces", D.pieces_picture, "The pieces of this mold, pulled apart, with a key to the material colors", "pieces") : ""}
+    ${pics && D.compare ? figure("Methods compared", D.compare.data, "The pieces of the two compared molds, side by side", "compare") : ""}
+    ${pics && D.photo ? figure(`Photo from a result recorded ${when(D.photo.date)}`, D.photo.data, "Photo of a mold from a recorded result", "photo") : ""}
     <section class="record"><h2>Mold result</h2>
       <div class="blanks">${r.fields.map((f) => `<div>${esc(f)}<i></i></div>`).join("")}</div>
       <div class="ticks"><b>How it came off</b>${r.outcomes.map((t) => `<span>${sq}${esc(t)}</span>`).join("")}</div>
@@ -72,15 +76,30 @@ else if (D) {
     $("#mother").value = k;
     $("#mother").onchange = (e) => { k = +e.target.value; render(k); $("#said").textContent = ""; };
   }
+  // what is still being made is asked for until it is here
+  const print = () => { $("#print").textContent = D.pending && pics ? "Print without the new picture" : "Print"; };
+  $("#pics").checked = pics;
+  $("#pics").onchange = (e) => { pics = e.target.checked; render(k); print(); };
+  const watch = async () => {
+    let st; try { st = await (await fetch(`/api/sheet_state?id=${D.id}`)).json(); } catch (e) { $("#said").textContent = "GnomeShell is not running, so no more pictures are coming."; D.pending = false; print(); return; }
+    if (st.gone) { D.pending = false; print(); return; }
+    if (st.rev !== shown) { const next = await (await fetch(`/api/sheet_data?id=${D.id}`)).json(); if (!next.gone) { D = next; shown = st.rev; render(k); } }
+    D.pending = st.pending && st.quiet_s < 90;
+    $("#said").textContent = st.pending && !D.pending ? "The picture of the mold pieces was not made. GnomeShell's window stopped answering." : st.progress || "";
+    print();
+    if (D.pending) setTimeout(watch, 700);
+  };
+  shown = D.rev;
   await document.fonts.ready;
-  render(k);
+  render(k); print();
+  if (D.pending) watch();
   document.fonts.ready.then(() => render(k)); // the fonts it uses are loaded now: measured again
   $("#print").onclick = () => window.print();
   $("#pdf").onclick = async () => {
     const b = $("#pdf"), said = $("#said");
     b.disabled = true; said.textContent = "Saving the PDF…";
     try {
-      const r = await fetch("/api/sheet_pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: D.id, k, units: U }) });
+      const r = await fetch("/api/sheet_pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: D.id, k, units: U, pictures: pics }) });
       const j = await r.json();
       said.textContent = j.error ? j.error : `Saved ${j.file} in the scan's folder.`;
     } catch (e) { said.textContent = "GnomeShell is not running, so the PDF was not saved."; }
