@@ -424,9 +424,18 @@ export function initPieces(root, ctx) {
 
   // ---- the lists
   // the flange's parts, feet and clips are one row: they are used together
+  // a piece too big for the printer is there twice, whole and in the parts it is printed in: one or the other is out
+  const splits = (p) => new Set((p.mold?.items || []).filter((x) => x.q.role === "print").map((x) => x.q.of));
+  const inList = (p, x, of) => (p.printed ? !of.has(x.q.name) : x.q.role !== "print");
+  function asPrinted(p, on) {
+    const of = splits(p); p.printed = on;
+    p.mold.items.forEach((x) => { if (x.q.role === "print") x.on = on; else if (of.has(x.q.name)) x.on = !on && (x.q.shown || p.mold.items.some((y) => y.q.of === x.q.name && y.on)); });
+    p.mold.picked = null; view.apply(); list(p); options(p);
+  }
   const setOf = (p, x) => (x.q.role === "flange" ? p.mold.items.filter((q) => q.q.role === "flange") : [x]);
   function list(p) {
-    const m = p.mold, items = (m?.items || []).filter((x) => setOf(p, x)[0] === x);
+    const m = p.mold, of = splits(p), all = m?.items || [], at_ = (x) => (x.q.role === "print" ? all.findIndex((y) => y.q.name === x.q.of) : all.indexOf(x)); // a part stands where its whole piece did
+    const items = all.filter((x) => setOf(p, x)[0] === x && inList(p, x, of)).sort((a, b) => at_(a) - at_(b));
     at(p, "List").innerHTML = items.map((x) => `<div class="pv-row${x.on ? "" : " off"}${m.picked?.includes(x.q.name) ? " sel" : ""}" role="listitem" data-row="${x.q.name}">
       <button type="button" class="pv-name" data-pick="${x.q.name}" aria-pressed="${!!m.picked?.includes(x.q.name)}"><i class="sw" style="background:#${x.color.getHexString()}" aria-hidden="true"></i><span><span>${esc(setOf(p, x).length > 1 ? "Printed flange" : x.q.label)}</span><span class="faint small">${x.q.material === "original" ? "As loaded" : esc(name(x.q.material))}${setOf(p, x).length > 1 ? `, ${setOf(p, x).length} parts` : ""}${x.q.approx ? '<span class="pv-approx">Approximate</span>' : ""}</span></span></button>
       ${x.q.approx || x.q.about ? `<span class="help" tabindex="0" role="img" aria-label="Help" data-tip="${esc(x.q.approx || x.q.about)}">?</span>` : "<span></span>"}
@@ -437,7 +446,8 @@ export function initPieces(root, ctx) {
     const o = p.args?.options || {}, row = (label, id, list, now, tip) => (list.length < 2 ? "" : `<div class="row-label">${label}${tip ? ` <span class="help" tabindex="0" role="img" aria-label="Help" data-tip="${esc(tip)}">?</span>` : ""}</div><div class="pills" role="group" aria-label="${label}" data-choice="${id}">${list.map((x) => `<button type="button" data-v="${x.id}" aria-pressed="${x.id === now}">${esc(x.name)}</button>`).join("")}</div>`);
     at(p, "Opts").innerHTML = row("Mother mold", "mother", o.mothers || [], p.args?.mother) +
       row("Cuts", "cuts", o.cuts || [], p.args?.cuts_from, "Yours: the cuts on the Cuts tab. Suggested: the ones the Mold advisor recommends for this method. Looking at them here changes nothing on the Cuts tab.") +
-      row("Loaded model", "model", o.models || [], p.args?.model, "Original: the skin is drawn over the model as loaded. Finished skin: the model is a scan of the skin itself, and what is inside it is worked out from the material's thickness. This choice is for the preview only.");
+      row("Loaded model", "model", o.models || [], p.args?.model, "Original: the skin is drawn over the model as loaded. Finished skin: the model is a scan of the skin itself, and what is inside it is worked out from the material's thickness. This choice is for the preview only.") +
+      (p.look?.split?.length ? row("Printed pieces", "printed", [{ id: "whole", name: "Whole" }, { id: "parts", name: "As printed" }], p.printed ? "parts" : "whole", `Too big for your printer, so the build splits ${p.look.split.length > 1 ? "them" : "it"}: ${p.look.split.map((q) => `${q.piece} into ${q.parts} parts${q.strips ? ` with ${q.strips} strips over the joints` : ""}${q.pegs ? ` with ${q.pegs} peg${q.pegs > 1 ? "s" : ""}` : ""}`).join(", ")}. In the build a cut can lie a little elsewhere, or a small bit can go with the part next to it. Pull apart shows the pegs.`) : "");
     const ms = ctx.methods();
     at(p, "Methods").hidden = two; at(p, "Pick").hidden = !two;
     at(p, "Methods").innerHTML = ms.map((m) => `<button type="button" data-v="${m.id}" aria-pressed="${m.id === p.method}">${esc(m.name)}</button>`).join("");
@@ -467,7 +477,8 @@ export function initPieces(root, ctx) {
     if (seq !== p.seq || !P.on) { geo.forEach((q) => q.geo.dispose()); return false; }
     const other = panes.some((q) => q !== p && q.look && open_().includes(q)), first = !p.look || fresh; p.look = look;
     if (fresh) p.mold.clear();
-    p.mold.put(geo, look.size, look.air); list(p); say(p);
+    if (!look.split?.length) p.printed = false;
+    p.mold.put(geo, look.size, look.air); list(p); options(p); say(p);
     if (first) view.frame(other ? null : view.best()); // the second mold comes into the view as it is turned now
     return true;
   }
@@ -527,8 +538,8 @@ export function initPieces(root, ctx) {
     const args = ctx.args(method, choiceOf(method));
     if (shots[method]?.key === ctx.sheetKey(args)) return shots[method];
     let j = await ctx.api("/api/pieces", args.body);
-    while (j.state === "running") { say(j.progress || "Working"); await wait(); j = await ctx.api(`/api/pieces?id=${j.id}`); }
-    if (j.state !== "done") throw new Error(j.error || "It was stopped before it finished.");
+    while (j.state === "running" && (!j.look || j.look.rough)) { say(j.progress || "Working"); await wait(); j = await ctx.api(`/api/pieces?id=${j.id}`); }
+    if (j.state !== "done" && !(j.state === "running" && j.look)) throw new Error(j.error || "It was stopped before it finished."); // the parts for the printer may still come: the picture does without
     say("Drawing the picture");
     const geo = await Promise.all(j.look.pieces.map(readPiece));
     const host = document.createElement("div"), canvas = document.createElement("canvas");
@@ -585,8 +596,9 @@ export function initPieces(root, ctx) {
     if (d.pick) pick(p, d.pick);
     else if (d.eye) { const q = x(d.eye), to = !q.on; setOf(p, q).forEach((i) => { i.on = to; }); if (q.on) { q.q.swap.forEach((n) => { if (x(n)) x(n).on = false; }); if (q.q.only === "apart" && view.s < 0.6) slide(0.7); } view.apply(); list(p); }
     else if (d.only) { const keep = setOf(p, x(d.only)); p.mold.items.forEach((q) => { q.on = keep.includes(q); }); if (x(d.only).q.only === "apart" && view.s < 0.6) slide(0.7); view.apply(); view.frame(); list(p); }
-    else if ("all" in d) { p.mold.items.forEach((q) => { q.on = q.q.shown; }); view.apply(); view.frame(); list(p); }
+    else if ("all" in d) { p.printed = false; p.mold.items.forEach((q) => { q.on = q.q.shown; }); options(p); view.apply(); view.frame(); list(p); }
     else if (b.closest(".pv-half .pills:not([data-choice])")) change(p, d.v);
+    else if (b.closest('[data-choice="printed"]')) { asPrinted(p, d.v === "parts"); if (p.printed && view.s < 0.3) slide(0.3); }
     else if (b.closest("[data-choice]")) { const k = b.closest("[data-choice]").dataset.choice; stop(p); p.choice[p.method] = { ...p.choice[p.method], [k]: d.v }; ask(p, true); }
     else if (b.closest("#pvCut")) {
       const n = { front: [0, 1], side: [1, 0] }[d.v], along = n && view.items.some((x) => x.q.moves.some((m) => Math.abs(m.pull[0] * n[0] + m.pull[1] * n[1]) > 0.9 && ["shell", "half", "rubber"].includes(x.q.role)));

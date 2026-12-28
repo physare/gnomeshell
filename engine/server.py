@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.51.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.52.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1547,19 +1547,10 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
     if not slices_only and settings.get("split_big_pieces", True):
         vol = _printer(settings)
         for o in list(ms._pieces()):
-            co, _ = ms._world_tris(o)
-            fx, fy = sp._footprint(co[::max(1, len(co) // 20000)], vol=vol)
-            if sp.fits((fx, fy, float(np.ptp(co[:, 2]))), vol)[0]:
+            got = sp.for_printer(o, vol, settings, progress, lambda: progress(f"Splitting {o.name.replace('SHELL_', 'piece ')} to fit your printer"))  # noqa: B023
+            if got is None:
                 continue
-            progress(f"Splitting {o.name.replace('SHELL_', 'piece ')} to fit your printer")
-            cuts = sp.suggest(o, vol, float(settings["peg_d_mm"]), peg_out=float(settings["peg_len_mm"]))
-            if not cuts:
-                continue
-            ms.mend_closed(o)  # a flaw in the piece would carry into every part
-            rep = {}
-            parts = sp.split_closed(o, cuts, vol, float(settings["peg_d_mm"]), float(settings["peg_len_mm"]), float(settings["peg_clear_mm"]),
-                                    report=rep, progress=progress)
-            parts.sort(key=lambda q: float(ms._world_tris(q)[0][:, 2].min()))
+            parts, rep = got
             # plain copies: values still tied to the piece would crash once it's removed
             props = {k: (o[k].to_list() if hasattr(o[k], "to_list") else o[k].to_dict() if hasattr(o[k], "to_dict") else o[k])
                      for k in o.keys()}
@@ -4296,7 +4287,7 @@ PIECES_LIMITS = ("box_", "block_", "relief_", "flange_", "plaster_") + handlaid.
 def _pieces_key(shape, args, spouts, limits):
     s = args["settings"]
     keep = {k: v for k, v in args.items() if k not in ("settings", "scan")}
-    keys = [k for k in SHELL_KEYS if not k.startswith(("test_slice", "split_", "peg_"))] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS + SEAM_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
+    keys = [k for k in SHELL_KEYS if not k.startswith("test_slice")] + list(BOX_KEYS + CONTOUR_KEYS + FLANGE_KEYS + SEAM_KEYS) + ["draft_deg", "pour_d_mm", "vent_d_mm", "vent_min_mm3"]
     return json.dumps([shape, spouts, keep, {k: s.get(k) for k in keys}, limits], sort_keys=True)
 
 
@@ -4447,18 +4438,33 @@ def _pieces_look(latex, a):
                 continue
             raise
         out = []
-        for q in got["pieces"]:
-            raw, lo, hi = moldpieces.pack(q["obj"])
-            f = f"{rev}-{q['name']}.bin"
-            with open(os.path.join(PREVIEW_DIR, f), "wb") as fh:
-                fh.write(raw)
-            out.append(dict({k: v for k, v in q.items() if k != "obj"}, url=f"/api/preview/{os.path.basename(PREVIEW_DIR)}/{f}",
-                            lo=[round(float(x), 2) for x in lo], hi=[round(float(x), 2) for x in hi]))
+
+        def put(pieces):
+            for q in pieces:
+                raw, lo, hi = moldpieces.pack(q["obj"])
+                f = f"{rev}-{q['name']}.bin"  # noqa: B023
+                with open(os.path.join(PREVIEW_DIR, f), "wb") as fh:
+                    fh.write(raw)
+                out.append(dict({k: v for k, v in q.items() if k != "obj"}, url=f"/api/preview/{os.path.basename(PREVIEW_DIR)}/{f}",  # noqa: B023
+                                lo=[round(float(x), 2) for x in lo], hi=[round(float(x), 2) for x in hi]))
+
+        def look(rev, **more):
+            _write_json(os.path.join(PREVIEW_DIR, "look.json"), dict({"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]}, **more))  # noqa: B023
+            print("@@look", flush=True)
+        put(got["pieces"])
+        look(rev)
+        if last:  # what is too big for the printer, in the parts it is printed in: added once the rest can be seen
+            try:
+                parts, split = moldpieces.printed(got["pieces"], J, progress)
+            except Exception:
+                traceback.print_exc()
+                parts, split = [], []
+            if parts:
+                put(parts)
+                look(rev + 1, split=split)
         for o in list(bpy.data.objects):
             if o is not latex:
                 ms._remove(o)
-        _write_json(os.path.join(PREVIEW_DIR, "look.json"), {"hand": got.get("hand"), "rev": rev, "rough": not last, "pieces": out, "air": got["air"], "notes": got["notes"], "stop": got["stop"], "kind": got["kind"], "size": got["size"]})
-        print("@@look", flush=True)
     return {"ok": True}
 
 
