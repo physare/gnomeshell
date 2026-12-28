@@ -25,7 +25,7 @@ import advisor  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import plaster as pl  # noqa: E402
 import shapes  # noqa: E402
-from test_moldbox import egg, peg, shared, tree, vase  # noqa: E402
+from test_moldbox import egg, peg, shared, spread, tree, vase  # noqa: E402
 
 DATA = advisor.load_data()
 SET = {"pour_d_mm": 20, "vent_d_mm": 6, "vent_min_mm3": 100, "peg_d_mm": 8, "peg_len_mm": 10, "peg_clear_mm": 0.2}
@@ -82,6 +82,22 @@ class _Mold(unittest.TestCase):
             for b in others:
                 self.clear(a, b, np.array(a["pull"]) * s, most)
 
+    def holds(self, pour, wet, round_):
+        """What is round the wet plaster is closed: just outside its skin there is always something, but for the opening."""
+        trees = [tree(o["obj"]) for o in round_ if o not in wet]
+        model, F, c = tree(self.original["obj"]), np.array(self.P["frame"].to_3x3()), self.P["cav"]
+        for q in wet:
+            pts, nrm = spread(q["obj"], 1500)
+            loc = (pts - np.array(self.P["frame"].translation)) @ F
+            if pour["from"] == "top":
+                open_ = loc[:, 2] > c[5] - 0.1
+            else:
+                ax, end = pour["from"] // 2, pour["from"] % 2
+                open_ = loc[:, ax] > c[ax + 3] - 0.1 if end else loc[:, ax] < c[ax] + 0.1
+            out = [p for p, n, o in zip(pts, nrm, open_) if not o and model.find_nearest(Vector(p))[3] > 1.5
+                   and not any(pl._inside(t, p + n * far) for far in (1.0, pl.TAB + 1.2) for t in trees)]  # an open slot in a side is filled with clay
+            self.assertLess(len(out), 0.012 * len(pts), (q["name"], "runs out near", np.round(out[:4], 0).tolist()))
+
     def check(self):
         """What every mold that is ready has to live up to."""
         self.assertTrue(pl.ready(self.P, self.rep), pl.faults(self.P, self.rep))
@@ -109,7 +125,7 @@ class _Mold(unittest.TestCase):
         # at each pour: the dams stand clear of the original and what is poured, and come off their own way
         sides = [q for q in self.parts.values() if q["kind"] == "box"]
         for i, q in enumerate(self.P["pours"]):
-            up = [d for d in self.dams if d["side"] in q["sides"]]
+            up = [d for d in self.dams if d["dam"] in q["dams"]]
             there = [p for k in self.P["pour"][:i + 1] for p in own(k)] + [self.original]
             for a, b in itertools.combinations(up, 2):
                 self.clear(a, b)
@@ -118,6 +134,7 @@ class _Mold(unittest.TestCase):
                     self.clear(d, p)
             for d in up:
                 self.comes_off(d, there, far=(1, 8, 40))
+            self.holds(q, own(q["piece"]), up + there + sides)
         # the sides come off with the dams and the plaster in the box
         for s in sides:
             for d in self.dams + self.plaster:

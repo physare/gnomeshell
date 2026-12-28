@@ -1622,7 +1622,7 @@ def _plaster_info(P, rep):
     return {"spec": P["spec"], "kind": "pieces", "suggest": "pieces", "fit": {}, "notes": rep["notes"], "material": mat["name"], "waste_pct": P["L"]["waste_pct"],
             "ready": plaster.ready(P, rep), "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "off": plaster.off_order(P, rep),
             "pours": pours, "pours_mm3": [round(v, 1) for v in rep["pours_mm3"]], "pour_pieces": [rep["numbers"][k] for k in P["pour"]], "pour_from": [q["from"] for q in P["pours"]],
-            "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["sides"]] for q in P["pours"]],
+            "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["dams"]] for q in P["pours"]],
             "box_mm": rep["box_mm"], "lift_kg": round(rep["lift_mm3"] / 1e6 * mat["facts"]["wet_density_g_cc"]["value"], 3), "screws": len(P["screws"]), "screw_mm": P["L"]["box_screw_mm"],
             "straps": P["straps"], "strap_mm": P["strap_mm"], "rods": P["rods_n"], "rod_mm": P["rod_mm"], "keys": rep["keys"], "key_mm": rep["key_mm"][-1] if rep["key_mm"] else None,
             "plug": any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]), "steps_mix": (raw := plaster.steps(P, rep)), "steps": plaster.with_mix(raw, pours)}

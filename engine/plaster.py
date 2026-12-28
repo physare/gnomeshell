@@ -590,14 +590,18 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     P["pieces"], P["pour"], P["specs"], P["cells"] = pieces, pour, specs, cells
     P["dams"] = []
     for a, b, n, G, who in meet:
-        if not any(D["side"] == a and abs(float(D["n"] @ n)) > 0.99999 and abs(float((D["p"] - G["p"]) @ n)) < 0.02 for D in P["dams"]):
-            P["dams"].append({"side": a, "p": G["p"], "n": n})
-    P["dams"].sort(key=lambda D: place[D["side"]])
+        D = next((D for D in P["dams"] if D["side"] == a and abs(float(D["n"] @ n)) > 0.99999 and abs(float((D["p"] - G["p"]) @ n)) < 0.02), None)
+        if D is None:
+            P["dams"].append(D := {"side": a, "p": G["p"], "n": n, "faces": []})
+        D["faces"].append(b)
+    for D in P["dams"]:
+        D["first"] = min(place[b] for b in D["faces"])  # the pour it goes up for; it stays up until its own piece is poured
+    P["dams"].sort(key=lambda D: (D["first"], place[D["side"]]))
     P["pours"] = []
     for i, k in enumerate(pour):
         way, half = _open_at(P, cells, k)
         up = sorted({a for a, b, *_ in meet if b == k and place[a] > i}, key=place.get)
-        P["pours"].append({"piece": k, "from": way, "sides": up})
+        P["pours"].append({"piece": k, "from": way, "dams": [j for j, D in enumerate(P["dams"]) if D["side"] in up and D["first"] <= i]})
         if way is None:
             P["notes"].append(f"Piece {k + 1} has too little room on the outside of the block to pour it through. Move a cut, or make the wall thicker.")
     P["closed"] = [q["piece"] for q in P["pours"] if q["from"] is None]
@@ -683,10 +687,11 @@ def _wider(poly, n, g):
     return out
 
 
-def _slab(P, D, lo, hi, thick, wide=0.0, keep=(), top=0.0, inset=0.0):
+def _slab(P, D, lo, hi, thick, wide=0.0, top=0.0, inset=0.0):
     """A dam's plate: `thick` on its own piece's side of the cut, inside the
-    box. wide: more on both faces. inset: how far short of the box's sides it
-    stops. keep: half-spaces besides. Returns one solid for each of the piece's blocks."""
+    box, as far as the pieces poured against it go and its own thickness on, so
+    dams that meet there close. wide: more on both faces. inset: how far short
+    of the box's sides it stops. Returns convex solids."""
     p, n = D["p"], D["n"]
     mine, inner = P["cells"][D["side"]], []
     for i, c in enumerate(mine):
@@ -695,14 +700,18 @@ def _slab(P, D, lo, hi, thick, wide=0.0, keep=(), top=0.0, inset=0.0):
                       for a, m in c])
     cav = _cav_sides(P)
     walls = [(q + m * (inset if i < 4 else -top if i == 5 else 0.0), m) for i, (q, m) in enumerate(cav)]
+    along = lambda c: [(a, m) for a, m in c if abs(float(m @ n)) < 0.99999]  # noqa: E731
+    # what is poured against it, side by side: pieces that meet on the face overlap a little, so they join
+    faces = [[(a - m * L_, m) for a, m in along(c)] for b in D["faces"] for c in P["cells"][b] for L_ in (P["L"]["plaster_dam_mm"],)
+             if any(float(m @ n) < -0.99999 and abs(float((a - p) @ n)) < 0.02 for a, m in c)]
     out = []
     for c in inner:
-        c = [(a, m) for a, m in c if not (float(m @ n) > 0.99999 and abs(float((a - p) @ n)) < 0.02)]
-        o = ms._region(_hs(c + walls + [(p - n * wide, n), (p + n * (thick + wide), -n)] + list(keep)), lo, hi, "ms_tmp_slab")
-        if len(o.data.polygons):
-            out.append(o)
-        else:
-            ms._remove(o)
+        for f in faces:
+            o = ms._region(_hs(along(c) + f + walls + [(p - n * wide, n), (p + n * (thick + wide), -n)]), lo, hi, "ms_tmp_slab")
+            if len(o.data.polygons) and ms._volume(o) > 1.0:
+                out.append(o)
+            else:
+                ms._remove(o)
     return out
 
 
@@ -783,7 +792,7 @@ def build(latex, P, preview=False, progress=None):
         grown = ms._offset_solid(round_, L["plaster_dam_gap_mm"], max(0.4, size / 450.0), "ms_look_grown", merge=0.05)
         ms._remove(round_)
         made = {}
-        for D in P["dams"]:
+        for at_, D in enumerate(P["dams"]):
             j, p, n = D["side"], D["p"], D["n"]
             body = _join(_slab(P, D, lo, hi, dam, top=L["box_rim_mm"], inset=g), "ms_look_dam")
             if body is None:
@@ -828,7 +837,7 @@ def build(latex, P, preview=False, progress=None):
                         ms._remove(s)
             for o_ in bits:
                 m = len(dams) + 1
-                dams.append(_part(o_, f"DAM_{m}", f"Dam {m}", "dam", pieces[j]["pull"], 0, n, side=j))
+                dams.append(_part(o_, f"DAM_{m}", f"Dam {m}", "dam", pieces[j]["pull"], 0, n, side=j, dam=at_))
         ms._remove(grown)
 
     # --- keys in the plaster, and what stands in the windows
@@ -875,7 +884,7 @@ def build(latex, P, preview=False, progress=None):
     rep["pours_mm3"] = [sum(ms._volume(o) for o in mine[k]) for k in P["pour"]]
     rep["pieces"] = len(plaster)
     rep["dams"] = [q["label"] for q in dams]
-    rep["dam_of"] = {q["label"]: q["side"] for q in dams}
+    rep["dam_of"] = {q["label"]: q["dam"] for q in dams}  # which of the plan's dams each printed one is
     rep["keys"] = len(P["keys"])
     rep["key_mm"] = sorted({round(2 * q["r"], 1) for q in P["keys"]})
     marks = []
@@ -1045,14 +1054,14 @@ def steps(P, rep):
     set_, box = [], "Set the four sides round the base, clamp the ends, and seal the joints."
     dams = lambda a: f"dam{'s' if len(a) > 1 else ''} {_names(a)}"  # noqa: E731
     for i, q in enumerate(P["pours"]):
-        need = [d for k in q["sides"] for d in of.get(k, [])]
+        need = [d for k in q["dams"] for d in of.get(k, [])]
         nos = rep["numbers"][q["piece"]]
         who = "the mold" if not many else f"piece{'s' if len(nos) > 1 else ''} {_names(nos)}"
         if i:
             out.append(f"Take off the sides{f' and {dams(set_)}' if set_ else ''}. Seal the new plaster faces and keys, and put separator on them, or the pieces bond.")
         if need:
             seal = "Fill the gap along the original and any open slot in the sides with clay."
-            prop = " Prop each level dam from below." if any(D["n"][2] < -0.7 and D["side"] in q["sides"] for D in P["dams"]) and q["from"] == "top" else ""
+            prop = " Prop each level dam from below." if any(P["dams"][k]["n"][2] < -0.7 for k in q["dams"]) and q["from"] == "top" else ""
             out.append(f"Stand {dams(need)} against the original, keys toward {who}.{prop} {box if not i else 'Set the sides back and clamp them.'} {seal}")
         else:
             out.append(box if not i else "Set the sides back, clamp them, and fill the open slots with clay.")
