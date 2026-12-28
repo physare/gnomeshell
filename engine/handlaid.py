@@ -331,7 +331,7 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
             mask &= ~((np.abs((M.X if ax == 0 else M.Y) - at) < 0.8 * M.cell) & flange._grow(m, 3))
         # keys: plaster.py's own, in the flange beyond the shell's wall
         room = {"cell": M.cell, "near": np.maximum(0.0, M.skin - t), "room": reach - M.skin, "pts": M.pts, "p": o, "u": F[:, 0], "v": F[:, 1], "gu": M.xs, "gv": M.ys}
-        fake = {"L": {"plaster_dam_mm": shim}, "frame": Matrix.Identity(4), "cav": [*(P["lo"] - 50), *(P["hi"] + 50)]}
+        fake = {"fillers": [], "L": {"plaster_dam_mm": shim}, "frame": Matrix.Identity(4), "cav": [*(P["lo"] - 50), *(P["hi"] + 50)]}
         ks, both = pl._keys_on(fake, room, mask, tree, cells, b, a, n, d1, d2, order[a] == order[b], L["hand_key_mm"], P["keys"])
         if not both:
             loose.append((a, b))

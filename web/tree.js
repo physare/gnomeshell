@@ -611,5 +611,5 @@ export function prepTriangles(p, buried) {
   mx /= at; my /= at; mz /= at;
   let s = 0; for (let i = 0; i < n; i++) s += area[i] * ((cen[i * 3] - mx) * nor[i * 3] + (cen[i * 3 + 1] - my) * nor[i * 3 + 1] + (cen[i * 3 + 2] - mz) * nor[i * 3 + 2]);
   if (s < 0) for (let i = 0; i < nor.length; i++) nor[i] = -nor[i];
-  return { n, cen, nor, area, total: at, pos: p };
+  return { n, cen, nor, area, total: at, whole: at, pos: p }; // whole: what the share that catches is of. Rubber edges on a skin are not part of it (edgesOf in app.js)
 }

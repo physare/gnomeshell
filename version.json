@@ -1,4 +1,4 @@
 {
-  "version": "0.43.2",
+  "version": "0.44.1",
   "notes": "- A scan made of parts pushed into one another (a figure into its base) no longer counts the surface buried inside it. It was read as overhang and as hooks: one scan showed more than twice its true overhang. Advice measured before is measured again.\n- A wide open base is no longer counted as hidden behind itself.\n- The amount to fill behind a hook is right on such a scan in the build report too."
 }

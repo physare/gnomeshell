@@ -7,6 +7,7 @@ or, with the bpy package installed:  python engine/tests/test_hooks.py [Measured
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
 import copy
+import functools
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import advisor  # noqa: E402
+import flange  # noqa: E402
 import measure  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import room  # noqa: E402
@@ -112,6 +114,72 @@ class SameNumber(unittest.TestCase):
                 self.assertAlmostEqual(left, got["out"][str(k)][0], delta=0.05, msg=(name, k))
                 mine = [float(C.area[ms.cells_mask(C.cen, [q["hs"]])].sum()) for q in P["overhang"][str(k)]]
                 np.testing.assert_allclose(mine, got["sizes"][str(k)], rtol=0.01, atol=5, err_msg=name)
+
+
+@functools.lru_cache(None)
+def edges_on(name, d=3.2, clear=0.5):
+    """(measure.mother for a skin in two halves, its places, the skin, the skin with its rubber edges)"""
+    o = {**shapes.ALL, **shapes.POSED}[name]()
+    data = advisor.load_data()
+    lim = {k: v["value"] for k, v in data["limits"].items()}
+    outer, up, rim = skin.make(o, d + clear)[0], measure._upright(o), []
+
+    def edged(cut):
+        P = flange.plan(o, cut, d, clear, data, {"flange_w_mm": 30.0, "flange_t_mm": 3.0, "flange_gap_mm": 0.2, "draft_deg": 2.0})
+        rim.extend(flange.join(outer, P, f"t_edged_{k}") for k in range(2))
+        return rim[0]
+    m, places = measure.mother(outer, {}, lim, up, 99.0, edged=edged)
+    return m, places, outer, *rim
+
+
+class Edges(unittest.TestCase):
+    """The rubber edges of a two-piece skin count, the same for the advisor, the Cuts tab and the build."""
+
+    def test_the_cuts_tab_gives_the_advisors_answer(self):
+        for name in ("mushroom", "figure"):
+            m, places, outer, rim, _ = edges_on(name)
+            n, left = m["two"]["cuts"]
+            self.assertTrue(m["two"]["edges"])
+            co, tris = ms._world_tris(rim)
+            self.assertEqual(len(places["two"]), n - 1)
+            with tempfile.TemporaryDirectory() as d:
+                for f, x in (("model.f32", (co, tris)), ("bare.f32", ms._world_tris(outer))):
+                    np.asarray(x[0])[x[1]].astype("<f4").tofile(os.path.join(d, f))
+                with open(os.path.join(d, "places.json"), "w") as f:
+                    json.dump({"cuts": {str(n): places["two"]}, "overhang": {str(n): places["two_overhang"]}, "draft_deg": 2.0}, f)
+                r = subprocess.run(["node", os.path.join(HERE, "overhang_on_screen.mjs"), d], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = json.loads(r.stdout)["out"][str(n)]
+            self.assertAlmostEqual(got[0], left, delta=0.05, msg=name)
+            self.assertAlmostEqual(got[1], left, delta=0.05, msg=name)
+            held = ms.held_pieces(rim, places["two_overhang"], None, outer)
+            self.assertEqual([(h["piece"], h["depth_mm"], h["behind"]) for h in m["two"]["hooks"]], [(k, h["depth_mm"], h["behind"]) for k, h in enumerate(held, 1) if h])
+
+    def test_a_pull_back_over_the_edge_is_told_from_one_behind_the_model(self):
+        m, places, outer, rim, _ = edges_on("mushroom")
+        p, n = places["two"][0]["point"], np.array(places["two"][0]["normal"])
+        side = np.cross(n, (0, 0, 1))
+        cells = [{"hs": [(p, n.tolist())], "pull": d.tolist()} for d in (n, side - 0.3 * n)]
+        held = ms.held_pieces(rim, cells, None, outer)
+        self.assertIsNone(held[0])
+        self.assertIn(held[1]["behind"], ("edge", "both"))
+        C = ms.Catching(*ms._world_tris(rim), 2.0, ms._world_tris(outer))
+        self.assertLess(C.whole, C.total)
+        self.assertIn("rubber edge", advisor._hook_words([dict(held[1], piece=1, fill_mm3=1000, freed=False)], 2, True))
+
+    def test_the_same_surface_every_time(self):
+        for x, y in zip(*map(ms._world_tris, edges_on("mushroom")[3:])):
+            np.testing.assert_array_equal(x, y)
+
+    def test_without_a_flange_it_says_so_and_goes_by_the_skin(self):
+        o = shapes.mushroom()
+        outer = skin.make(o, 3.7)[0]
+
+        def no(cut):
+            raise RuntimeError("Too narrow.")
+        m, _ = measure.mother(outer, {}, {k: v["value"] for k, v in advisor.load_data()["limits"].items()}, measure._upright(o), 99.0, edged=no)
+        self.assertEqual(m["no_flange"], "Too narrow.")
+        self.assertFalse(m["two"].get("edges"))
 
 
 def shape(left=0.3, hooks=(), **kw):

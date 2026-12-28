@@ -8,6 +8,7 @@ with Blender. Only your own computer can reach it.
 """
 
 import base64
+import contextlib
 import functools
 import io
 import json
@@ -71,7 +72,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.43.2"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.44.1"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -781,7 +782,7 @@ def _two_outer(latex, two, settings, P=None):
     key, had = _two_key(latex, two, settings), STATE.get("two_outer") or {}
     if had.get("key") == key and had.get("name") in bpy.data.objects:
         return bpy.data.objects[had["name"]], had["spouts"], had["plan"]
-    P = P or _two_plan(latex, two, settings, look=False)
+    P = P or next((x["plan"] for x in STATE.get("edged") or [] if x["key"] == key and x.get("plan")), None) or _two_plan(latex, two, settings, look=False)
     outer, spouts = _outer(latex)
     ext = None
     if float(settings.get("pour_extend_mm") or 0) > 0:  # the pour collar follows the skin's own opening, not the flange
@@ -794,6 +795,62 @@ def _two_outer(latex, two, settings, P=None):
         ms._remove(ext)
     STATE["two_outer"] = {"key": key, "name": obj.name, "spouts": spouts, "plan": P}
     return obj, spouts, P
+
+
+EDGED = "SKIN_EDGED"
+EDGED_KEEP = 2  # the Cuts tab's own, and the advisor's
+
+
+def _edged(latex, two, settings):
+    """The outside of the planned skin with its rubber edges along this cut,
+    for what catches on the Cuts tab and in the advice: {"name", "url", "plan"}, or
+    {"why"} when no flange can be made there. The build's own (_two_outer) has
+    the pour collar on it too. The last ones are kept."""
+    key, kept = _two_key(latex, two, settings), STATE.setdefault("edged", [])
+    for x in [x for x in kept if x.get("name") and x["name"] not in bpy.data.objects]:
+        kept.remove(x)  # another scan was opened
+    had = next((x for x in kept if x["key"] == key), None)
+    if had is None:
+        STATE["edged_rev"] = n = STATE.get("edged_rev", 0) + 1
+        had = {"key": key}
+        try:
+            if not two or _skin(latex)["model"] != skin.ORIGINAL:
+                raise RuntimeError("The rubber edges are worked out from the original with a planned skin.")
+            flange.plane(two)  # a cut that can't be used says so before the slow part
+            progress("Working out the rubber edges")
+            c, (outer, _) = _skin(latex), _outer(latex)
+            P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress)
+            obj = flange.join(outer, P, f"{EDGED}_{n}")
+            had.update(plan=P, name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
+            co, tris = ms._world_tris(obj)
+            ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), co, tris)
+            had["buried"] = np.flatnonzero(ms.buried(co, tris)).tolist()
+        except RuntimeError as e:
+            had["why"] = str(e)
+    else:
+        kept.remove(had)
+    kept.append(had)
+    while len(kept) > EDGED_KEEP:
+        old = kept.pop(0)
+        if old.get("name"):
+            ms._remove(old["name"])
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(PREVIEW_DIR, old["url"].rsplit("/", 1)[1]))
+    return had
+
+
+def job_edges(two):
+    """The Cuts tab's surface with the rubber edges of a two-piece skin on it."""
+    got = _edged(_latex(), two, load_settings())
+    return {k: got.get(k) for k in ("url", "why", "buried")}
+
+
+def _round_two(latex, two, settings):
+    """What the Cuts tab counts on: (the skin with its rubber edges, the skin
+    without them), or (the skin, None) when there are no edges."""
+    outer = _outer_or_scan(latex)[0]
+    name = _edged(latex, two, settings).get("name") if two and outer is not latex else None
+    return (bpy.data.objects[name], outer) if name else (outer, None)
 
 
 def _flap_cards(latex, cards):
@@ -852,17 +909,18 @@ def _with_flaps(latex, outer, cards, settings, collar=False):
     return o, collar or ext > 0
 
 
-def _with_room(outer, specs, settings, collar=False, finest=room.CELL):
+def _with_room(outer, specs, settings, collar=False, finest=room.CELL, bare=None):
     """What the shell is built round with room behind whatever would hold a
     rigid piece (room.py): (object, whether the pour collar is on it already,
     what was done). Every piece comes off as it is, or the setting is off:
-    outer itself, untouched. Kept until something it depends on changes."""
+    outer itself, untouched. bare: the skin without its rubber edges, when outer
+    has them on. Kept until something it depends on changes."""
     specs = [q for q in specs or []]
     if not specs or not settings.get("piece_room", True):
         return outer, collar, []
     ext, flare = float(settings.get("pour_extend_mm") or 0), float(settings.get("pour_flare_deg") or 0)
     co, tris = ms._world_tris(outer)
-    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), [[q.get("hs"), q.get("cells"), q.get("pull")] for q in specs], finest, collar or [ext, flare]])
+    key = json.dumps([zlib.crc32(co.tobytes()), zlib.crc32(np.asarray(tris).tobytes()), [[q.get("hs"), q.get("cells"), q.get("pull")] for q in specs], finest, collar or [ext, flare], bare is not None])
     kept = STATE.get("roomy") or {}
     had = bpy.data.objects.get(room.NAME)
     if kept.get("key") == key and (not kept["made"] or had is not None):
@@ -873,7 +931,7 @@ def _with_room(outer, specs, settings, collar=False, finest=room.CELL):
     base = outer
     if ext > 0 and not collar and any(ms.held_pieces(outer, specs)):
         base = ms.make_pour_extension(outer, ext, flare)  # the collar follows the skin's own opening
-    o, info = room.join(base, specs, progress=progress, finest=finest)
+    o, info = room.join(base, specs, progress=progress, finest=finest, bare=bare)
     made = o is not base
     if base is not outer:
         ms._remove(base)
@@ -1318,7 +1376,7 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     outer, collar = _with_flaps(latex, outer, seam_cards, settings, bool(two))
     flaps = outer is not plain
     # the shell itself goes round what a rigid piece would hook behind; a test slice still tries the skin's own fit
-    round_, round_collar, roomy = (outer, collar, []) if slices_only else _with_room(outer, piece_specs, settings, collar)
+    round_, round_collar, roomy = (outer, collar, []) if slices_only else _with_room(outer, piece_specs, settings, collar, bare=skin_only if two else None)
 
     # report progress from inside the build
     steps = {"n": 0}
@@ -1429,11 +1487,13 @@ def job_build(cuts, settings, pieces=None, frame=None, slices_only=False, insert
     if two and not slices_only:
         _, fparts, fhalves, two_info = _two_made(latex, two_piece, settings)
         two_bad = _two_open(fparts)
-        held = _edge_catches(skin_only, plain, piece_specs, settings.get("draft_deg", 2.0))
+        made = {q["piece"] for q in roomy}  # a hollow was left there, and the room's own words say so
+        held = [(k, h) for k, h in enumerate(ms.held_pieces(plain, piece_specs, None, skin_only), 1) if h and h["behind"] != "model" and k not in made]
         if held:
+            many = len(held) > 1
             two_info = dict(two_info, notes=two_info["notes"] + [
-                f"Shell piece{'s' if len(held) > 1 else ''} {', '.join(map(str, held))} would catch on the rubber edge the way {'they pull' if len(held) > 1 else 'it pulls'} off. "
-                f"Pull {'them' if len(held) > 1 else 'it'} straight away from the parting cut, or change that cut, and build again."])
+                f"Shell piece{'s' if many else ''} {', '.join(str(k) for k, _ in held)} would hook up to {max(h['depth_mm'] for _, h in held)} mm behind {ms.behind([h for _, h in held])} the way {'they pull' if many else 'it pulls'} off. "
+                f"Pull {'them' if many else 'it'} straight away from the parting cut, or change that cut, and build again."])
         rows = _two_rows(fparts + fhalves)
         for q in fparts + fhalves:
             ms._remove(q["obj"])
@@ -2713,15 +2773,16 @@ def job_suggest(max_tilt):
     return {"point": list(res["point"]), "normal": list(res["normal"]), "overhang_pct": round(res["overhang_pct"], 2)}
 
 
-def job_held(pieces):
+def job_held(pieces, two=None):
     """What would hold each piece of a rigid shell, for the Cuts tab."""
-    return {"held": ms.held_pieces(_outer_or_scan(_latex())[0], pieces, STATE.setdefault("hold", {}))}
+    around, bare = _round_two(_latex(), two, load_settings())
+    return {"held": ms.held_pieces(around, pieces, STATE.setdefault("hold", {}), bare)}
 
 
-def job_autosplit(pieces, next_id, frame, settings):
+def job_autosplit(pieces, next_id, frame, settings, two=None):
     latex = _latex()
     progress("Looking for more cuts")
-    return ms.suggest_more_cuts(_outer_or_scan(latex)[0], pieces, next_id, max_pieces=int(settings.get("auto_max_pieces", 6)),
+    return ms.suggest_more_cuts(_round_two(latex, two, settings)[0], pieces, next_id, max_pieces=int(settings.get("auto_max_pieces", 6)),
                                 draft_deg=float(settings.get("draft_deg", 2.0)), frame=frame)
 
 
@@ -3040,9 +3101,24 @@ def _advice_key(latex, s, lim):
         [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "plaster_catch_mm", "plaster_pieces", "box_seat_mm", "slit_latex", "slit_urethane", "slit_silicone")]
 
 
-def _advice_skin(latex):
-    """What the mother mold was judged round: the skin planned on an original (None: the scan itself)."""
-    return [_skin_mm(latex), _spouts(latex)] if _skin_mm(latex) else None
+def _advice_skin(latex, s, lim):
+    """What the mother mold was judged round: the skin planned on an original,
+    and what its rubber edges depend on when it is made in halves (None: the scan itself)."""
+    if not _skin_mm(latex):
+        return None
+    c = _skin(latex)
+    return [_skin_mm(latex), _spouts(latex), "edges 1", c["thickness_mm"], c["clearance_mm"]] + [s.get(k) for k in FLANGE_KEYS + ("bed_mm", "bed_d_mm", "bed_h_mm")] + \
+        [lim[k] for k in sorted(lim) if k.startswith(TWO_LIMITS)]
+
+
+def _advice_edged(latex, s):
+    """For measure.mother: the skin with its rubber edges along a cut it gives."""
+    def edged(cut):
+        got = _edged(latex, {k: cut[k] for k in ("point", "normal")}, s)
+        if got.get("why"):
+            raise RuntimeError(got["why"])
+        return bpy.data.objects[got["name"]]
+    return edged
 
 
 def _advice_outer(latex):
@@ -3113,7 +3189,7 @@ def job_advise(inputs=None, peek=False, insert=None):
     s = load_settings()
     lim = {k: v["value"] for k, v in data["limits"].items()}
     key = _advice_key(latex, s, lim)
-    same, round_ = kept.get("key") == key and kept.get("measures"), _advice_skin(latex)
+    same, round_ = kept.get("key") == key and kept.get("measures"), _advice_skin(latex, s, lim)
     if peek and not same:
         return {"methods": []}
     if peek and kept.get("skin") != round_:  # only the mother mold is judged anew, so the screen asks for it by itself
@@ -3125,10 +3201,11 @@ def job_advise(inputs=None, peek=False, insert=None):
         m, places = kept["measures"], kept.get("places") or {}
         if kept.get("skin") != round_:
             outer = _advice_outer(latex)
-            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress)
+            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress, edged=_advice_edged(latex, s) if outer else None)
             m["mother"]["on_skin"] = outer is not None
     else:
-        m = measure.measure(latex, s, lim, progress, _gaps_of(latex), _advice_outer(latex))
+        outer = _advice_outer(latex)
+        m = measure.measure(latex, s, lim, progress, _gaps_of(latex), outer, _advice_edged(latex, s) if outer else None)
         places = m.pop("places")
     c = _cast_of(latex)
     out = advisor.advise(dict(m, cast_mm3=c["cast_mm3"], fill_mm3=c["fill_mm3"]), inp, data, original=_skin(latex)["model"] == skin.ORIGINAL, insert_mm3=ins.displaced_mm3(ins.spec_from(insert)) if insert else 0.0)
@@ -4184,7 +4261,7 @@ def _pieces_tools(J):
     return dict(J, shell_kw=lambda spouts, two, insert: _shell_kw(s, spouts, two, insert),
                 cards_made=lambda o, cards: [card for card, _, _ in _seam_cards(cards, latex=o, settings=s)],
                 with_flaps=lambda o, outer, cards, collar: _with_flaps(planned(o), outer, cards, s, collar),
-                with_room=lambda outer, collar, voxel: _with_room(outer, J.get("pieces"), s, collar, voxel),
+                with_room=lambda outer, collar, voxel, bare=None: _with_room(outer, J.get("pieces"), s, collar, voxel, bare),
                 hand_round=lambda o, P=None: _hand_round(planned(o), J.get("two") if J["seam"] == "two_piece" else None, J.get("placed"), s, P),
                 hand_room=_hand_room,
                 hand_plan=lambda R: _hand_plan(R, J["mother"], J.get("pieces"), s),
@@ -4686,7 +4763,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/prep":
                 return self._send(200, self._busy(job_prep, data["op"], data.get("value")))
             if p == "/api/held":  # asked on its own after a change, so it never makes another request wait its turn
-                return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_held, data.get("pieces") or []))
+                return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_held, data.get("pieces") or [], data.get("two_piece")))
+            if p == "/api/edges":  # as with the last: only when nothing else is being worked on
+                return self._send(200, {"busy": True} if BUSY_LOCK.locked() else run_job(job_edges, data.get("two_piece")))
             if p == "/api/suggest":
                 return self._send(200, self._busy(job_suggest, data.get("max_tilt", 30)))
             if p == "/api/base":
@@ -4787,7 +4866,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/autosplit":
                 settings = load_settings()
                 settings.update({k: data.get("settings", {}).get(k, v) for k, v in settings.items()})
-                return self._send(200, self._busy(job_autosplit, data["pieces"], data["next_id"], data.get("frame"), settings))
+                return self._send(200, self._busy(job_autosplit, data["pieces"], data["next_id"], data.get("frame"), settings, data.get("two_piece")))
             if p == "/api/layouts":
                 return self._send(200, layouts_op(data))
             if p == "/api/settings/reset":
