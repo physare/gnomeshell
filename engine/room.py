@@ -173,14 +173,15 @@ def _hollow(co, tree, pull, hs, c, flex, wide=False):
     return o
 
 
-def join(outer, specs, flex=ms.FLEX_MM, progress=None, name=NAME, finest=CELL, held=None, wide=False):
+def join(outer, specs, flex=ms.FLEX_MM, progress=None, name=NAME, finest=CELL, held=None, wide=False, bare=None):
     """The outside of the skin with room behind whatever holds a piece:
     (object, what was done), or (outer, []) when every piece comes off as it
     is. What was done, a piece each: its number from 1, how deep it hooked,
     where, and the volume to fill (None: no room could be made). finest: a
     coarser grid, for something only looked at. held: what holds each piece,
-    where that is known already. wide: a step further out past every edge."""
-    held = ms.held_pieces(outer, specs) if held is None else held
+    where that is known already. wide: a step further out past every edge.
+    bare: the skin without its rubber edges, when outer has them on."""
+    held = ms.held_pieces(outer, specs, None, bare) if held is None else held
     if not any(held):
         return outer, []
     me = outer.data.copy()
@@ -217,10 +218,10 @@ def words(info):
     left = [q for q in info if q["fill_mm3"] is None]
     if made:
         n, one = [str(q["piece"]) for q in made], len(made) == 1
-        out.append(f"Mother mold {' and '.join([', '.join(n[:-1])] * (len(n) > 1) + n[-1:])} would hook up to {max(q['depth_mm'] for q in made)} mm behind the model, so "
+        out.append(f"Mother mold {' and '.join([', '.join(n[:-1])] * (len(n) > 1) + n[-1:])} would hook up to {max(q['depth_mm'] for q in made)} mm behind {ms.behind(made)}, so "
                    f"{'it leaves' if one else 'they leave'} a hollow there and {'pulls' if one else 'pull'} straight off. Fill about {max(1, round(sum(q['fill_mm3'] for q in made) / 1000))} cm³ "
                    "over the skin with thickened rubber or soft clay. A cut nearer the hook makes it smaller.")
     if left:
         n = [str(q["piece"]) for q in left]
-        out.append(f"Mother mold {', '.join(n)} cannot pull straight off: it hooks up to {max(q['depth_mm'] for q in left)} mm behind the model. Split that piece or change its arrow.")
+        out.append(f"Mother mold {', '.join(n)} cannot pull straight off: it hooks up to {max(q['depth_mm'] for q in left)} mm behind {ms.behind(left)}. Split that piece or change its arrow.")
     return out

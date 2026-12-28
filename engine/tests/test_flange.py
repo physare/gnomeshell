@@ -689,9 +689,14 @@ class Built(_App):
         n, top, low = [0, 1, 0], [q, [0, 0, 1]], [q, [0, 0, -1]]
         front = [self.TWO["point"], n]
         pieces = lambda a, b: [{"hs": [front, top], "pull": a}, {"hs": [front, low], "pull": b}, {"hs": [[self.TWO["point"], [0, -1, 0]]], "pull": [0, -1, 0]}]  # noqa: E731
-        self.assertEqual(sv._edge_catches(plain, both, pieces(n, n), 2.0), [])
-        self.assertEqual(sv._edge_catches(plain, both, pieces([0, 1, 0], [0, 0.2, -1]), 2.0), [2])  # down across its keys
-        self.assertEqual(sv._edge_catches(plain, both, pieces([0, -0.3, 1], n), 2.0), [1])  # up and back over its own edge
+        caught = lambda ps: [k for k, h in enumerate(ms.held_pieces(both, ps, None, plain), 1) if h and h["behind"] != "model"]  # noqa: E731
+        self.assertEqual(caught(pieces(n, n)), [])
+        self.assertEqual(caught(pieces([0, 1, 0], [0, 0.2, -1])), [2])  # down across its keys
+        self.assertEqual(caught(pieces([0, -0.3, 1], n)), [1])  # up and back over its own edge
+        # and the Cuts tab, which asks with the parting cut, hears the same
+        self.assertEqual([h and h["behind"] for h in sv.job_held(pieces([0, -0.3, 1], n), self.TWO)["held"]], [h and h["behind"] for h in ms.held_pieces(both, pieces([0, -0.3, 1], n), None, plain)])
+        self.assertTrue(os.path.isfile(os.path.join(sv.PREVIEW_DIR, os.path.basename(sv.job_edges(self.TWO)["url"]))))
+        self.assertIn("leans", sv.job_edges({"point": self.TWO["point"], "normal": [0, 1, 0.2]})["why"])
 
     def test_layouts_keep_the_choice(self):
         sv = self.load("Layout")
