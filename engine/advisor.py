@@ -526,7 +526,7 @@ def _flexible(key, m, data, L, inp, amt):
                 sc.add("too_heavy_skin", f"The skin alone weighs about {{kg:{w:.0f}}}, hard to peel and hold.")
             elif w > L["skin_kg"]:
                 sc.add("heavy_skin", f"The skin weighs about {{kg:{w:.0f}}}.")
-            if hooks != [] and catches > thin:
+            if catches > thin:
                 sc.add("overhang_fill", f"{_pct(catches)} of the surface still catches after the best cuts. This rubber can be thickened to fill those spots.", "urefil", show=hang)
     else:
         v = amt["l"]

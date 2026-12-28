@@ -3035,7 +3035,7 @@ def _printed_now(latex, s, data):
 
 def _advice_key(latex, s, lim):
     return ["places 6", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
-        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height")]
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "slit_latex", "slit_urethane", "slit_silicone")]
 
 
 def _advice_skin(latex):
@@ -3123,7 +3123,7 @@ def job_advise(inputs=None, peek=False, insert=None):
         m, places = kept["measures"], kept.get("places") or {}
         if kept.get("skin") != round_:
             outer = _advice_outer(latex)
-            m["mother"], places["mother"] = measure.mother(outer or latex, s, places["upright"][0], progress=progress)
+            m["mother"], places["mother"] = measure.mother(outer or latex, s, lim, places["upright"][0], m["stretch"], others=places["cuts"] if outer else None, progress=progress)
             m["mother"]["on_skin"] = outer is not None
     else:
         m = measure.measure(latex, s, lim, progress, _gaps_of(latex), _advice_outer(latex))

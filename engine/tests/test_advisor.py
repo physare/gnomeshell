@@ -159,6 +159,7 @@ class Ranking(unittest.TestCase):
 
     def test_overhang(self):
         m = model("mushroom")
+        m["mother"]["two"] = None  # every rubber by the same pieces
         scores = []
         for left in (0.2, 1.5, 6.0):  # what still catches truly holds a piece, but for the first
             m["cuts"] = m["mother"]["cuts"] = [[2, left]]

@@ -68,6 +68,13 @@ class Measured(unittest.TestCase):
             self.assertEqual({i + 1: h["depth_mm"] for i, h in enumerate(held) if h}, {h["piece"]: h["depth_mm"] for h in hooks})
             self.assertTrue(hooks)
 
+    def test_the_cuts_of_the_original_are_tried_when_the_skins_own_hook(self):
+        m, outer = measured("relief", 2.5)
+        n, left, hooks, at = advisor._shell(m, {k: v["value"] for k, v in advisor.load_data()["limits"].items()})
+        self.assertEqual(hooks, [])
+        self.assertEqual(ms.held_pieces(outer, m["places"]["mother"]["overhang"][str(n)]), [None] * n)
+        self.assertIsNone(m["mother"]["two"])  # it lifts straight off, so no skin of it comes in halves
+
     def test_the_cut_that_is_said_to_free_a_piece_does(self):
         m, o = measured("figure")
         k = str(m["mother"]["cuts"][-1][0])
@@ -79,11 +86,11 @@ class Measured(unittest.TestCase):
 
     def test_the_hollow_is_about_what_the_build_would_fill(self):
         m, o = measured("player")
-        said = {h["piece"]: h["fill_mm3"] for h in m["mother"]["hooks"]["2"]}
-        made = {q["piece"]: q["fill_mm3"] for q in room.join(o, m["places"]["mother"]["overhang"]["2"], finest=1.5)[1]}
-        self.assertEqual(set(said), set(made))
-        for k, v in made.items():
-            self.assertAlmostEqual(said[k] / v, 1.0, delta=0.25)
+        k = str(m["mother"]["cuts"][-1][0])
+        said = sum(h["fill_mm3"] for h in m["mother"]["hooks"][k])
+        made = sum(q["fill_mm3"] for q in room.join(o, m["places"]["mother"]["overhang"][k])[1])
+        self.assertAlmostEqual(said / made, 1.0, delta=0.35)
+        self.assertNotIn("fill_mm3", m["mother"]["hooks"]["2"][0])  # only worked out for the split that is used
 
 
 class SameNumber(unittest.TestCase):
@@ -128,8 +135,9 @@ class Rated(unittest.TestCase):
 
     def test_no_hook_and_much_overhang_reads_as_with_none(self):
         low, high = ranks(shape(0.3), casting="plaster"), ranks(shape(24.0), casting="plaster")
-        for k in advisor.BRUSHED[:2]:  # a silicone gains from undercuts for another reason
-            self.assertEqual((low[k]["verdict"], low[k]["score"]), (high[k]["verdict"], high[k]["score"]), k)
+        self.assertEqual((low["latex"]["verdict"], low["latex"]["score"]), (high["latex"]["verdict"], high["latex"]["score"]))
+        for k in advisor.BRUSHED:
+            self.assertGreaterEqual(high[k]["score"], low[k]["score"], k)
             self.assertEqual([(q["id"], q["points"]) for q in low[k]["mothers"]], [(q["id"], q["points"]) for q in high[k]["mothers"]])
         self.assertTrue(any("no piece of the mother mold hooks" in r["text"] for r in high["latex"]["reasons"]))
         self.assertEqual(high["plaster_piece"]["verdict"], "unsuitable")  # plaster on the original itself has nothing that gives

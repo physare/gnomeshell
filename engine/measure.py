@@ -156,16 +156,20 @@ def _names(cuts):
 
 # ---- the mother mold, on what it lies against
 
-def mother(surface, settings, upright, catching=None, found=None, progress=None):
+def mother(surface, settings, limits, upright, stretch, catching=None, found=None, others=None, progress=None):
     """The rigid shell round a brushed skin, judged on the surface it touches:
     the outside of the skin planned on an original, or the scan of a finished
     skin itself. (numbers, places). cuts: what catches, as the Cuts tab counts
     it on that surface. hooks: for each split, the pieces that truly cannot
-    come off (mold_shell.Hold), how deep they hook, and what would free them.
-    two: the same for a shell that parts where a two-piece skin does.
-    upright: that parting. found: what _cuts gave for this surface already."""
+    come off (mold_shell.Hold), how deep they hook, and for the split that is
+    used what would free them. two: the same for a shell that parts where a
+    two-piece skin does, when the stretch calls for one (else None).
+    upright: that parting. found: what _cuts gave for this surface already.
+    others: {pieces: cuts} found on another surface (the original), tried here
+    when the best split has a piece that hooks."""
     say, s = progress or (lambda t: None), settings or {}
     draft, most = float(s.get("draft_deg", 2.0)), int(s.get("auto_max_pieces", 6))
+    lim = lambda k, d: float((limits or {}).get(k, d))  # noqa: E731
     co, tris = ms._world_tris(surface)
     C = catching or ms.Catching(co, tris, draft)
     if found is None:
@@ -173,24 +177,33 @@ def mother(surface, settings, upright, catching=None, found=None, progress=None)
     curve, cuts, parts = found or _cuts(surface, most, draft, C, s)
     say("Checking that every mother mold piece can pull off")
     kept, lines = {}, lambda v: _cut_lines(co, tris, v)  # noqa: E731
-    out, places = {"cuts": curve, "hooks": {}, "ease_mm": ms.FLEX_MM}, {"cuts": {}, "overhang": {}, "freed": {}, "hooks": {}}
+    used = next((k for k, o in curve if o <= lim("rigid_ok", 0.5)), min(curve, key=lambda c: (c[1], c[0]))[0])
+    if others and all(any(ms.held_pieces(surface, parts[k], kept)) for k in cuts):
+        for k in sorted(map(int, others)):
+            v = others.get(k) or others[str(k)]
+            left, q = _left(C, [_sides(pid, v) for pid in _names(v)], s)
+            if not any(ms.held_pieces(surface, q, kept)):  # every piece comes off, so more pieces that do not are no use
+                curve = [c for c in curve if c[0] < k] + [[k, left]]
+                cuts, parts, used = {n: v if n == k else cuts[n] for n, _ in curve}, {n: q if n == k else parts[n] for n, _ in curve}, k
+                break
+    out, places = {"cuts": curve, "hooks": {}, "two": None, "ease_mm": ms.FLEX_MM}, {"cuts": {}, "overhang": {}, "freed": {}, "hooks": {}}
     for k, v in cuts.items():
-        out["hooks"][str(k)], more, places["hooks"][str(k)] = _hooks(surface, C, v, parts[k], s, kept)
+        out["hooks"][str(k)], more, places["hooks"][str(k)] = _hooks(surface, C, v, parts[k], s, kept, k == used)
         places["cuts"][str(k)], places["overhang"][str(k)] = lines(v), parts[k]
         if more:
             places["freed"][str(k)] = lines(v + more)
+    if stretch <= min(lim("slit_latex", 6), lim("slit_urethane", 3), lim("slit_silicone", 4)):
+        return out, places  # no rubber needs two halves
     two = _two_cuts(surface, upright, most, draft, cuts, C)
-    same = next((str(k) for k, v in cuts.items() if v is two), None)
-    if same:
-        places["two"] = places["cuts"][same]
-        out["two"] = {"cuts": next(c for c in curve if str(c[0]) == same), "hooks": out["hooks"][same]}
-        places["two_overhang"], places["two_freed"], places["two_hooks"] = parts[int(same)], places["freed"].get(same), places["hooks"][same]
-    else:
-        places["two"] = lines(two)
-        left, q = _left(C, [_sides(pid, two) for pid in _names(two)], s)
-        hooks, more, places["two_hooks"] = _hooks(surface, C, two, q, s, kept)
-        out["two"] = {"cuts": [len(q), left], "hooks": hooks}
-        places["two_overhang"], places["two_freed"] = q, lines(two + more) if more else None
+    if two is cuts.get(used):
+        k = str(used)
+        out["two"] = {"cuts": next(c for c in curve if c[0] == used), "hooks": out["hooks"][k]}
+        places.update(two=places["cuts"][k], two_overhang=parts[used], two_freed=places["freed"].get(k), two_hooks=places["hooks"][k])
+        return out, places
+    left, q = _left(C, [_sides(pid, two) for pid in _names(two)], s)
+    hooks, more, marks = _hooks(surface, C, two, q, s, kept)
+    out["two"] = {"cuts": [len(q), left], "hooks": hooks}
+    places.update(two=lines(two), two_overhang=q, two_freed=lines(two + more) if more else None, two_hooks=marks)
     return out, places
 
 
@@ -456,17 +469,7 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
     say("Trying cuts for the least overhang")
     out["cuts"], cuts, parts = _cuts(latex_obj, int(s.get("auto_max_pieces", 6)), draft, catching, s)
     upright = _upright(latex_obj, catching)
-    if outer is None:
-        out["mother"], shell = mother(latex_obj, s, upright, catching, (out["cuts"], cuts, parts), say)
-        out["hooks"], hooks, lines = out["mother"]["hooks"], shell["hooks"], shell["cuts"]
-    else:  # a plaster piece lies on the original itself
-        kept, out["hooks"], hooks = {}, {}, {}
-        for k, v in cuts.items():
-            out["hooks"][str(k)], _, hooks[str(k)] = _hooks(latex_obj, catching, v, parts[k], s, kept, False)
-        lines = {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}
-        out["mother"], shell = mother(outer, s, upright, progress=say)
-    out["mother"]["on_skin"] = outer is not None
-    places = {"mother": shell, "hooks": hooks, "cuts": lines, "upright": _cut_lines(co, tris, [upright]), "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
+    places = {"cuts": {str(k): _cut_lines(co, tris, v) for k, v in cuts.items()}, "upright": _cut_lines(co, tris, [upright]), "overhang": {str(k): v for k, v in parts.items()}, "draft_deg": draft}
     say("Checking how far a skin has to stretch")
     sm = seam.suggest(latex_obj)
     # a shape that lifts straight off needs no stretch, whatever its outlines do (a relief's separate bumps)
@@ -479,6 +482,15 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
     # the parts that need an opening of their own, and which cuts would give them one
     apart = [] if lifts else sm["openings"]
     out["limbs"] = [{"ratio": o["ratio"], "slit": _passes(o, main.get("line"), 0.03 * float(dims.max())), "upright": _opened(o, [upright]), "cuts": {str(k): _opened(o, v) for k, v in cuts.items()}} for o in apart]
+    if outer is None:
+        out["mother"], places["mother"] = mother(latex_obj, s, limits, upright, out["stretch"], catching, (out["cuts"], cuts, parts), progress=say)
+        out["hooks"], places["hooks"] = out["mother"]["hooks"], places["mother"]["hooks"]
+    else:  # a plaster piece lies on the original itself
+        kept, out["hooks"], places["hooks"] = {}, {}, {}
+        for k, v in cuts.items():
+            out["hooks"][str(k)], _, places["hooks"][str(k)] = _hooks(latex_obj, catching, v, parts[k], s, kept, False)
+        out["mother"], places["mother"] = mother(outer, s, limits, upright, out["stretch"], others=cuts, progress=say)
+    out["mother"]["on_skin"] = outer is not None
     out["limbs_seen"] = sm["limbs_seen"]
     places["slit"] = {k: main[k] for k in ("line", "point", "out", "top")} if main["needed"] and not lifts else None
     places["limbs"] = [{k: v for k, v in o.items() if k not in ("tight", "wide")} for o in apart]

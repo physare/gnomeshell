@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import bmesh
 import numpy as np
@@ -311,9 +312,14 @@ class Engine(unittest.TestCase):
         self.assertEqual((a["volume_mm3"], a["dims"]), (b["volume_mm3"], b["dims"]))
         self.assertLess(a["cast"]["cast_mm3"], b["cast"]["cast_mm3"])  # a finished skin's rubber isn't cast, an original is cast whole
         self.assertAlmostEqual(b["cast"]["cast_mm3"], b["volume_mm3"], delta=b["volume_mm3"] * 1e-3)
-        k = sv.job_advise(None, True)
-        plain = lambda q: {x: v for x, v in q["measures"].items() if x not in ("cast_mm3", "fill_mm3")}  # noqa: E731
-        self.assertEqual(plain(m), plain(k))  # not even measured again
+        look = sv.job_advise(None, True)
+        self.assertEqual((look["methods"], look["again"], look["inputs"]["casts"]), ([], True, m["inputs"]["casts"]))  # the mother mold lies on something else now
+        with mock.patch.object(sv.measure, "measure", side_effect=AssertionError("measured the original again")):
+            k = sv.job_advise({})
+        plain = lambda q: {x: v for x, v in q["measures"].items() if x not in ("cast_mm3", "fill_mm3", "mother")}  # noqa: E731
+        self.assertEqual(plain(m), plain(k))
+        self.assertEqual((m["measures"]["mother"]["on_skin"], k["measures"]["mother"]["on_skin"]), (False, True))
+        self.assertEqual(sv.job_advise(None, True)["measures"]["mother"], k["measures"]["mother"])  # and kept
         self.assertTrue(any("skin already on it" in t for t in m["unknown"]))
         self.assertFalse(any("skin already on it" in t for t in k["unknown"]))
         self.assertIn("skin", next(x for x in k["methods"] if x["id"] == "latex")["links"])
