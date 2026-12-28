@@ -106,6 +106,19 @@ class Fit(Case):
         P, parts = self.check(shapes.figure(), share=0.97)
         self.assertGreater(sum(q["kind"] == "flange" for q in parts), 2)  # the gaps get parts of their own
 
+    def test_a_gap_beside_a_foot_is_filled(self):
+        """The seam misses one foot, so the plane isn't closed in there, but the rubber would run all round the gap."""
+        o = shapes.beside_the_foot()
+        P, parts = make(o, webs=[{"point": (0, 0, 70), "area": 50.0}])
+        M = P["M"]
+        lab, _ = sp._label(~M.inside)
+        i, j = (int(round((v - g[0]) / M.cell)) for v, g in zip(flange._local(P["F"], (0, 0, 70)), (M.xs, M.ys)))
+        self.assertEqual(lab[i, j], lab[0, -1], "the gap opens out beside the foot")
+        self.assertLess(M.field(M.reach)[i, j], 0)
+        self.assertTrue(P["gaps"][0]["free"])
+        for q in parts:
+            self.solid(q["obj"], q["label"])
+
     def test_a_turned_cut(self):
         a = math.radians(33)
         P, _ = self.check(shapes.mushroom(), {"point": (3, 2, 0), "normal": (math.cos(a), math.sin(a), 0)})
@@ -404,6 +417,18 @@ class Printer(Case):
             tr = tree(q["obj"])
             inside |= np.array([(lambda c: (p - c[0]).dot(c[1]) < 0.3)(tr.find_nearest(p)) for p in line])
         self.assertGreater(inside.mean(), 0.99)
+
+    def test_fits_the_printer_however_many_parts(self):
+        """The most parts a flange is cut into for a way out never leaves one too big to print."""
+        most, flange.MOST_PARTS = flange.MOST_PARTS, 2
+        try:
+            P = flange.plan(shapes.player(), Y, 3.2, 0.5, DATA, dict(SET), (), (110.0, 110.0, 110.0))
+        finally:
+            flange.MOST_PARTS = most
+        self.assertGreater(len(P["parts"]), 4)
+        for q in P["parts"]:
+            self.assertTrue(q.fit)
+            self.assertIsNotNone(q.way)
 
     def test_no_slivers(self):
         """A spot that catches either way doesn't have the flange cut into crumbs round it."""

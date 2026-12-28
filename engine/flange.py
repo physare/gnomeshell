@@ -156,10 +156,17 @@ class _Map:
         lab, k = sp._label(~inside)
         edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
         self.hole = ~inside & ~np.isin(lab, edge)
+        # and so is one that only the flange would close in: where the seam just misses a foot, the rubber still runs all round it
+        self.hole |= self._ringed(width)
 
     def at(self, g, x, y, out):
         i, j = int(round((x - self.xs[0]) / self.cell)), int(round((y - self.ys[0]) / self.cell))
         return g[i, j] if 0 <= i < len(self.xs) and 0 <= j < len(self.ys) else out
+
+    def _ringed(self, width):
+        """What a flange this wide leaves open in its middle."""
+        lab, _ = sp._label(~self.inside & ~self.hole & (self.d >= width))
+        return (lab > 0) & ~np.isin(lab, np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])))
 
     def field(self, width, drop=None):
         """Below zero where the flange goes: out to width from the outline, right across a closed gap, and in under the original."""
@@ -307,7 +314,7 @@ class _Part:
 
     def __init__(self, box, mask):
         self.box, self.mask = box, mask
-        self.way, self.drop, self.extra = None, None, 0.0
+        self.way, self.drop, self.extra, self.lost, self.under, self.fit = None, None, 0.0, 0.0, None, True
         self.line, self.halves = None, []  # the cut that made it two or more, and those
 
 
@@ -420,8 +427,11 @@ def _divide(M, tree, L, key_h, thick, vol, far, region):
         if fit:
             _find_way(M, tree, p, rest, L, key_h, thick, far)
         ok = fit and (p.extra <= L["flange_fill_mm"] or p.lost < 0.02)
-        line = None if ok or len(rest) + 1 >= MOST_PARTS else _split_line(M, p.mask, None if fit else (vol[0] - MARGIN - 2 * TAB, vol[1] - MARGIN - 2 * TAB))
+        # one that doesn't fit the printer is cut however many there are
+        line = None if ok or (fit and len(rest) + 1 >= MOST_PARTS) else _split_line(M, p.mask, None if fit else (vol[0] - MARGIN - 2 * TAB, vol[1] - MARGIN - 2 * TAB))
         if line is None:
+            if not fit:
+                _find_way(M, tree, p, rest, L, key_h, thick, far)
             done.append(p)
             continue
         ax, at = line
@@ -447,12 +457,12 @@ def _worth(p, cell, most):
     the extra parts. Cutting again and again round a spot that catches either way
     only makes slivers: a little clay there is quicker than ten parts to clip together.
     most: the share of itself a part may leave to be filled by hand."""
-    own = 1 + p.drop.sum() * cell * cell / PART_WORTH if p.fit else math.inf
+    own = 1 + p.drop.sum() * cell * cell / PART_WORTH if p.drop is not None else math.inf  # not worked out: it doesn't fit the printer
     if not p.halves:
         return own, [p], []
     under = [_worth(h, cell, most) for h in p.halves]
     cut = sum(u[0] for u in under)
-    if own <= cut and p.lost <= most:
+    if p.fit and own <= cut and p.lost <= most:
         return own, [p], []
     return cut, [q for u in under for q in u[1]], [p.line] + [c for u in under for c in u[2]]
 
@@ -631,15 +641,9 @@ def _joined(objs):
     return ms._new_obj("ms_tmp_joined", bm)
 
 
-def _original(P, latex, sink=0.05):
+def _original(P, latex):
     """The original in the flange's frame, a hair below the bench so no film is left at its base."""
-    o = mb._copy(latex, "ms_tmp_orig", P["F"].inverted() @ latex.matrix_world)
-    if sink:
-        for v in o.data.vertices:
-            if v.co.y < P["y0"] + 0.02:
-                v.co.y -= sink
-        o.data.update()
-    return o
+    return ms.sink_base(mb._copy(latex, "ms_tmp_orig", P["F"].inverted() @ latex.matrix_world), P["y0"], up=1)
 
 
 def _keys(P, z0, grow=0.0, up=0.0):
