@@ -862,7 +862,9 @@ def _edged(latex, two, settings):
             P = flange.plan(latex, two, c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings), None, progress, _bend(latex, two, settings))
             obj = flange.join(outer, P, f"{EDGED}_{n}")
             had.update(plan=P, name=obj.name, url=f"/api/preview/{EDGED}_{n}.stl")
-            ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), *ms._world_tris(obj))
+            co, tris = ms._world_tris(obj)
+            ms._write_stl(os.path.join(PREVIEW_DIR, f"{EDGED}_{n}.stl"), co, tris)
+            had["buried"] = np.flatnonzero(ms.buried(co, tris)).tolist()
         except RuntimeError as e:
             had["why"] = str(e)
     else:
@@ -882,7 +884,7 @@ def job_edges(two):
     latex, s = _latex(), load_settings()
     got = _edged(latex, two, s)
     B = got["plan"]["bend"] if got.get("plan") else None
-    return dict({k: got.get(k) for k in ("url", "why")}, bend=B and B.as_dict(), line=_line(latex, two, s) if got.get("url") else None)
+    return dict({k: got.get(k) for k in ("url", "why", "buried")}, bend=B and B.as_dict(), line=_line(latex, two, s) if got.get("url") else None)
 
 
 def _round_two(latex, two, settings):
@@ -2368,7 +2370,7 @@ def _skin_info(latex):
         ms._write_stl(os.path.join(PREVIEW_DIR, "BRIDGE.stl"), co, np.asarray(tris)[over])
         made["over"] = int(over.sum())
         STATE["skin_rev"] = STATE.get("skin_rev", 0) + 1
-    return dict(out, url=f"/api/preview/SKIN.stl?rev={STATE['skin_rev']}", bridges=made["bridges"],
+    return dict(out, url=f"/api/preview/SKIN.stl?rev={STATE['skin_rev']}", bridges=made["bridges"], buried=np.flatnonzero(ms.buried(co, np.asarray(tris))).tolist(),
                 bridge_url=f"/api/preview/BRIDGE.stl?rev={STATE['skin_rev']}" if made["over"] else None,
                 dims=[round(float(x), 1) for x in np.ptp(co, axis=0)])
 
@@ -2432,6 +2434,7 @@ def _scan_info(latex):
         "frame": [list(r) for r in STATE.get("frame") or Matrix.Identity(4)],
         "loaded_dims": (_read_json(os.path.join(STATE["folder"], "prep.json"), {}) or {}).get("loaded_dims"),
         "stl_url": f"/api/preview/LATEX.stl?rev={STATE['latex_rev']}",
+        "buried": np.flatnonzero(ms.buried(co_, tris)).tolist(),  # inside another body of the model: not surface
         "skin": _skin_info(latex),
         "cast": job_cast(),
     }
@@ -3477,7 +3480,7 @@ def _measured_again(item, settings, limits):
                 _apply_matrix(latex, Matrix.Scale(grow, 4))
             _settle(latex)
             co, tris = ms._world_tris(latex)
-            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris)[2].sum()))
+            alike = moldlog.same_model(item["was"], [float(x) for x in np.ptp(co, axis=0)], ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=True)[2].sum()))
         except Exception:
             traceback.print_exc()
             continue
@@ -3526,7 +3529,7 @@ def _shape_key(latex):
     """One shape from another, the same before and after a trip through a file:
     triangles, size, middle, spread and volume."""
     co, tris = ms._world_tris(latex)
-    cen, _, area = ms._tri_data(co, tris)
+    cen, _, area = ms._tri_data(co, tris, every=True)
     w = np.asarray(area) / float(np.sum(area))
     mid = w @ cen
     return [len(tris)] + [round(float(x), 3) for x in (*np.ptp(co, axis=0), *(mid - co.min(0)), *np.sqrt(w @ (cen - mid) ** 2))] + [round(float(ms._tri_volume(co, tris)))]

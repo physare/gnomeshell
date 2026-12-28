@@ -19,7 +19,9 @@ import web as gapweb
 # measured afresh, and recorded mold results say which way they were measured (results.py). 1 is 0.34.1's.
 # 2 (0.38.0): overhang also counts surface hidden behind another part along the pull, the best pull is the Cuts tab's, and
 # a relief's thin parts leave out its backing.
-VERSION = 2
+# 3 (0.41.1): surface buried where one body of a model is pushed into another no longer counts, and the open base is
+# never counted as hidden.
+VERSION = 3
 THIN_RAYS = 4000
 # A cut is worth a piece more when it frees this share of the worst piece's catching surface. Judgment until real
 # molds confirm it: at 0.15 a real figure stayed at 2 pieces (17.7% catching) where 0.10 finds 6 (13.2%).

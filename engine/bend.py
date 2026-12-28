@@ -319,6 +319,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     co, tris = np.asarray(co, float), np.asarray(tris)
     cr = np.cross(co[tris[:, 1]] - co[tris[:, 0]], co[tris[:, 2]] - co[tris[:, 0]])
     ln = np.linalg.norm(cr, axis=1)
+    inside = ms.buried(co, tris)[ln > 1e-9]  # where parts of the model run into one another: no rubber ever touches it
     tris, nrm = tris[ln > 1e-9], (cr[ln > 1e-9] / ln[ln > 1e-9][:, None])
     if ms._tri_volume(co, tris) and np.einsum("ij,ij->", co[tris[:, 0]] - co.mean(0), np.cross(co[tris[:, 1]] - co.mean(0), co[tris[:, 2]] - co.mean(0))) < 0:
         nrm = -nrm
@@ -327,7 +328,7 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=()):
     y0, H = float(lc[:, 1].min()), float(np.ptp(lc[:, 1]))
     detail, _, area = flags(co, tris, nrm, L)
     cen = lc[tris].mean(1)
-    base = (ln_[:, 1] < -0.98) & (cen[:, 1] < y0 + 0.01 * H + 0.2)
+    base = (ln_[:, 1] < -0.98) & (cen[:, 1] < y0 + 0.01 * H + 0.2) | inside
     detail &= ~base
     thin = _thin_sides(lc, tris, cen, ln_, np.array([0, 0, 1.0]), float(L["thin_mm"])) & ~base
 
