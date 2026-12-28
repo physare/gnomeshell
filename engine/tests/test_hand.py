@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from mathutils import Vector
@@ -56,11 +57,11 @@ class _Hand(unittest.TestCase):
         o = make()
         o["skin"] = json.dumps(choice)
         was = ms._world_tris(o)[0].copy()
-        s = dict(SET, **(settings or {}))
+        s = dict(SET, piece_room=False, **(settings or {})) if "piece_room" not in (settings or {}) else dict(SET, **settings)  # what catches stays, unless a test is about filling it
         R = server._hand_round(o, two, list(cards), s)
         self.plates = [q["obj"] if isinstance(q, dict) else q for q in (R["two"] or {}).get("plates", [])]
-        self.skin = R["outer"]
         self.P = P = server._hand_plan(R, mother, pieces, s)
+        self.skin = R["outer"]
         shims, looks, rep = hl.build(self.skin, P, self.plates)
         self.assertTrue((ms._world_tris(o)[0] == was).all())  # the model itself is left alone
         self.rep, self.shims, self.shells = rep, shims, [q for q in looks if q["kind"] == "hand"]
@@ -250,6 +251,19 @@ class Overhang(_Hand):
         self.assertIn("rigid", d["stop"][-1])
         self.agree()
 
+    def test_undercuts_are_filled(self):
+        self.make(shapes.figure, halves((0, 1, 0)), "plaster")
+        self.assertFalse(hl.ready(self.P, self.rep))
+        bare = ms._volume(self.skin)
+        self.make(shapes.figure, halves((0, 1, 0)), "plaster", settings={"piece_room": True})
+        self.assertTrue(hl.ready(self.P, self.rep), hl.faults(self.P, self.rep))
+        self.assertFalse(self.catch)
+        self.assertGreater(ms._volume(self.skin), bare)
+        d = hl.info(self.P, self.rep)
+        self.assertIn("clay", d["steps"][0])
+        self.assertIn("would lock", d["notes"][0])
+        self.assertIn(f"{hl.fill_cm3(self.P)} cm³", d["steps"][0])
+
     def test_a_figure_with_arms(self):
         self.make(shapes.figure, halves((0, 1, 0)), "plaster")
         self.shims_right()
@@ -386,7 +400,7 @@ class Save(unittest.TestCase):
         o = shapes.mushroom()
         o.name = "LATEX"
         o["skin"] = json.dumps(SKIN)
-        with self.assertRaisesRegex(RuntimeError, "Not ready"):
+        with self.assertRaisesRegex(RuntimeError, "Not ready"), mock.patch.object(server, "load_settings", lambda s=server.load_settings(): dict(s, piece_room=False)):
             server.job_hand_save(dict(self.hand, pieces=capped(60, True)))
         self.assertFalse([f for f in os.listdir(self.dir) if server.SHIM_FILES in f])
 

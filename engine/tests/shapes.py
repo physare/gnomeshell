@@ -231,4 +231,27 @@ def level_arm():
     return _finish("level_arm", bm, 2.0)
 
 
-POSED = {"level_arm": level_arm, "striding": striding, "runner": runner, "raised_arm": raised_arm, "hip_arm": hip_arm, "two_gaps": two_gaps, "two_feet": two_feet}
+def player():
+    """A running ball player on a slab, like a real one that went wrong: legs apart front
+    to back with a closed gap between them, and both arms bent, with a fist out in front."""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Translation((0, 0, 10)) @ Matrix.Diagonal((110, 230, 40, 1)))
+    for foot, knee, hip in (((-22, -62, 36), (-20, -58, 92), (-14, 0, 140)), ((22, 78, 36), (20, 42, 86), (14, 8, 140))):
+        rod(bm, foot, knee, 12, 15)
+        rod(bm, knee, hip, 16, 22)
+        ball(bm, knee, 17)
+        ball(bm, (foot[0], foot[1] - 8, foot[2]), 13, (0.9, 1.7, 0.8))
+    ball(bm, (0, 0, 190), 40, (1.05, 0.8, 1.4))
+    for x in (-1, 1):
+        ball(bm, (46 * x, 0, 222), 23)
+    ball(bm, (0, -14, 275), 33, (0.95, 1.1, 1.1))
+    # one arm bent with the fist in front, the other bent behind
+    for a, b, c in (((-52, 0, 218), (-66, 6, 165), (-58, -66, 172)), ((52, 0, 218), (68, 34, 172), (60, -28, 150))):
+        rod(bm, a, b, 14, 12)
+        rod(bm, b, c, 12, 10)
+        ball(bm, b, 13)
+        ball(bm, c, 15)
+    return _finish("player", bm, 1.8)
+
+
+POSED = {"player": player, "level_arm": level_arm, "striding": striding, "runner": runner, "raised_arm": raised_arm, "hip_arm": hip_arm, "two_gaps": two_gaps, "two_feet": two_feet}

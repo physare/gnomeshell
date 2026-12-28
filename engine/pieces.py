@@ -27,8 +27,11 @@ import insert as ins
 import mold_shell as ms
 import moldbox
 import plaster
+import pour
+import room
 import seam
 import skin
+import web as gapweb
 
 ROUGH, FINE = 14000, 90000   # triangles of the model the pieces are made from: the first look, and the good one
 SHOW = 160000                # most triangles one piece is drawn with
@@ -134,6 +137,21 @@ def _copy(o, name):
     return moldbox._copy(o, name)
 
 
+def _air(original, J, spouts):
+    """Where air stays when the cast is poured, with no vent there yet: how
+    many places, how much, and the surface under it (3 corners a triangle)."""
+    s = J["settings"]
+    co, tris = ms._world_tris(original)
+    least = float(s.get("vent_min_mm3") or 100)
+    _, info = pour.suggest(co, tris, spouts, str(s.get("pour_from", "base")), float(s.get("vent_d_mm") or 6), float(s.get("vent_h_mm") or 20), least,
+                           float(s.get("pour_d_mm") or 20), float(s.get("pour_h_mm") or 30))
+    keep = [k for k, p in enumerate(info["pockets"]) if p["volume"] >= least]
+    if not keep:
+        return None
+    v, t = pour.trap_surface(co, tris, info, keep)
+    return {"count": len(keep), "cm3": round(sum(info["pockets"][k]["volume"] for k in keep) / 1000, 1), "at": np.round(np.asarray(v)[t].reshape(-1), 2).tolist()}
+
+
 def _less(target, other):
     ms._fast_bool(target, other, "DIFFERENCE")
     return target
@@ -142,8 +160,13 @@ def _less(target, other):
 def _sunk(o, z0, name="ms_tmp_sunk", by=0.05):
     """The model with its base a hair lower, so cutting it out leaves no film there."""
     c = _copy(o, name)
+    # a scanned base is never quite level: whatever faces down close to the floor is part of it
+    low = max(0.02, 0.004 * max(o.dimensions))
+    under = {k for f in c.data.polygons if f.normal.z < -0.9 and f.center.z < z0 + low for k in f.vertices}
     for v in c.data.vertices:
-        if v.co.z < z0 + 0.02:
+        if v.index in under and v.co.z < z0 + low:
+            v.co.z = z0 - by
+        elif v.co.z < z0 + 0.02:
             v.co.z -= by
     c.data.update()
     return c
@@ -241,11 +264,54 @@ def _flaps(latex, made, t):
 
 # ------------------------------------------------------------ each kind of mold
 
+def _webbed(J, latex, say):
+    """A two-piece skin still locks through a closed gap its seam doesn't part,
+    such as between two legs with one on each side of it. Those are shown as
+    they have to be: with a gap web in them. Returns (the gaps to fill, the
+    flange's plan on the model as it is)."""
+    say("Looking for closed gaps")
+    P = _flange_plan(J, latex, gapweb.find(latex), say)
+    held = [w for w in P["gaps"] if not w["free"]]
+    if held:
+        try:
+            o = _fill(J, latex, held)
+            P = dict(_flange_plan(J, o, None, say), of=o)
+        except RuntimeError:  # a web that doesn't go in, or one the flange can't come out past: the plan's own note says what to do
+            held = []
+    return held, P
+
+
+def _flange_plan(J, o, webs, say):
+    return flange.plan(o, J["two"], float(J["thickness_mm"]), float(J["clearance_mm"]), J["data"], J["settings"], J.get("spouts") or [], J["printer"], webs, say)
+
+
+def _fill(J, latex, webs):
+    """A copy of the model with these gap webs joined on."""
+    o = None
+    for w in webs:
+        try:
+            more, _ = gapweb.add_web(o or latex, w["point"], float(w["az"]), float(w["tilt"]), max(1.0, float(J["settings"].get("web_t_mm") or 1.0)))
+        finally:
+            if o is not None:
+                ms._remove(o)
+        o = more
+        o.name = o.data.name = "ms_look_webbed"
+    return o
+
+
+def _web_note(webs):
+    one, sizes = len(webs) == 1, ", ".join(f"{w['area']:g} cm²" for w in webs)
+    return (f"{'A closed gap is' if one else f'{len(webs)} closed gaps are'} shown filled with a gap web ({sizes}), because the rubber would lock through {'it' if one else 'them'}. "
+            f"Add the web{'' if one else 's'} under Gap webs on the Scan tab before brushing.")
+
+
 def _brushed(J, latex, say, voxel):
     """A brushed skin in its mother mold."""
     data, s, key, seams = J["data"], J["settings"], J["method"], J["seam"]
     t, c, spouts, notes = float(J["thickness_mm"]), float(J["clearance_mm"]), J.get("spouts") or [], []
     hand = J.get("hand_made")  # laid right on the skin, so without the clearance a printed one needs
+    if J.get("webs"):
+        notes.append(_web_note(J["webs"]))
     co = ms._world_tris(latex)[0]
     size, z0 = float(np.ptp(co, axis=0).max()), float(co[:, 2].min())
     out, opens = [], []
@@ -275,7 +341,8 @@ def _brushed(J, latex, say, voxel):
         q.name = "ms_look_flap"  # not a passing one: the shell build clears those away
     width, thick = float(s.get("seam_w_mm") or 0) + float(s.get("seam_gap_mm") or 0) + 2 * float(s.get("seam_rim_t_mm") or 0), float(s.get("seam_t_mm") or 0)
     if seams == "two_piece":
-        P = dict(hand["plan"], notes=list(hand["plan"]["notes"])) if hand else flange.plan(latex, J["two"], t, c, data, s, spouts, J["printer"], None, say)
+        P = dict(hand["plan"], notes=list(hand["plan"]["notes"])) if hand else J["flange"]
+        notes += P["notes"]
         parts = flange.build(latex, P, say)
         both, _ = flange.halves(latex, P, spouts, say)
         if rubbed:
@@ -292,7 +359,6 @@ def _brushed(J, latex, say, voxel):
         if not hand:
             say("Making room for both rubber edges in the mother mold")
             two = flange.join(ext or outer, P, "ms_look_flanged")
-        notes += P["notes"]
     else:
         if not done:
             body, _ = skin.make(latex, t, spouts, "ms_tmp_skin", grid=min(voxel, max(0.35, t / 2.0)))
@@ -339,6 +405,10 @@ def _brushed(J, latex, say, voxel):
         held = J["catches"](plain, round_) if round_ is not plain else []
         if held:
             notes.append(f"Mother mold {' and '.join(map(str, held))} would catch on a seam card's flap coming off. Move the card, the cut or the piece's arrow.")
+    round_, collar, roomy = J["with_room"](round_, kw["pour_extend_mm"] == 0.0, voxel)
+    if collar:
+        kw["pour_extend_mm"] = 0.0
+    notes += room.words(roomy)
     say("Building the mother mold")
     shells, rep = _shell(round_, J, kw)
     for o in shells:
@@ -351,13 +421,13 @@ def _brushed(J, latex, say, voxel):
     if kw.get("insert"):
         say("Making the insert")
         spec, box, F = kw["insert"], tuple(rep["box_frame"]), Matrix(rep["frame_R"]).to_4x4()
-        room = ins.filled(spec, box)
+        void = ins.filled(spec, box)
         holder, sil, cup = ins.make_holder(spec, box, F), ins.make_silicone(spec, box), ins.make_cup(spec, box)
-        for o, M in ((room, F), (sil, F), (cup, F @ ins.cup_place(spec, box))):
+        for o, M in ((void, F), (sil, F), (cup, F @ ins.cup_place(spec, box))):
             o.data.transform(M)
             o.data.update()
-        _less(cast, room)
-        ms._remove(room)
+        _less(cast, void)
+        ms._remove(void)
         out.append(_piece(sil, "INSERT", "Silicone insert", "silicone", "insert", (0, 0, -1)))
         out.append(_piece(holder, "HOLDER", "Insert holder", "printed", "holder", (0, 0, -1)))
         out.append(_piece(cup, "CUP", "Insert mold", "printed", "cup", shown=False, about="The silicone insert is cast in this. It is not part of the finished mold."))
@@ -378,6 +448,7 @@ def _hand(J, latex, hand, notes, say):
     """The mother mold laid up by hand and its printed shims, as handlaid.py makes them. What it consists of
     is settled on the model itself (make), as saving the shims does it; only the surface is lighter here."""
     P, R = hand["P"], J["hand_round"](latex, hand["plan"])
+    J["hand_room"](R, P)
     shims, looks, rep = handlaid.build(R["outer"], P, R["two"]["plates"] if R["two"] else (), say)
     for o in [R["outer"]] + (R["two"]["plates"] if R["two"] else []):
         ms._remove(o)
@@ -577,7 +648,7 @@ def make(latex, J, most=FINE, progress=None):
     clearance_mm, seam (its id), cards, placed (the seam cards on the model),
     two, skin_pieces, cuts, pieces, frame, box, insert, back, settings, data,
     spouts, printer, measured, and the build's own: shell_kw, cards_made,
-    with_flaps, catches, hand_round and hand_plan. Returns {"pieces", "notes",
+    with_flaps, catches, hand_round and hand_plan. Returns {"pieces", "air", "notes",
     "stop", "hand"}; stop: why this mold can't be used as it is, hand: a mother
     mold laid up by hand in numbers (handlaid.info)."""
     say = progress or (lambda t: None)
@@ -586,11 +657,14 @@ def make(latex, J, most=FINE, progress=None):
     say("Making a light copy of the model")
     o = lighter(latex, most)
     size = float(max(o.dimensions))
-    kind, stop, hand = None, [], None
+    kind, air, stop, hand = None, None, [], None
+    if J["method"] in advisor.BRUSHED and J["seam"] == "two_piece":
+        J["webs"], J["flange"] = _webbed(J, o, say)
+        o = J["flange"].get("of") or o
     if J["method"] in advisor.BRUSHED and J["mother"] in handlaid.MOTHERS:
         hand = J.get("hand_made")
         if hand is None:  # on the model itself, once for the rough look and the good one
-            R = J["hand_round"](latex)
+            R = J["hand_round"](_fill(J, latex, J["webs"]) if J.get("webs") else latex)
             try:
                 hand = J["hand_made"] = {"P": J["hand_plan"](R), "plan": R["plan"]}
             except handlaid.Trouble as e:
@@ -610,6 +684,12 @@ def make(latex, J, most=FINE, progress=None):
                 raise Trouble(str(e))
         else:
             out, notes, stop = _plaster(J, o, latex, say)
+    if J["method"] in advisor.BRUSHED:
+        say("Finding where air gets stuck")
+        air = _air(next(q["obj"] for q in out if q["name"] == "ORIGINAL"), J, J.get("spouts") or [])
+        if air:
+            one = air["count"] == 1
+            notes.append(f"{air['count']} air pocket{'' if one else 's'} ({air['cm3']} cm³) {'has' if one else 'have'} no vent, marked red on the cast. Add {'one' if one else 'them'} under Air vents on the Scan tab.")
     co = ms._world_tris(latex)[0]
     apart(out, co.min(0), co.max(0))
-    return {"pieces": out, "notes": notes, "stop": stop, "kind": kind, "size": size, "hand": hand and hand["info"]}
+    return {"pieces": out, "air": air, "notes": notes, "stop": stop, "kind": kind, "size": size, "hand": hand and hand["info"]}

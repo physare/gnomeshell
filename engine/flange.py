@@ -150,14 +150,20 @@ class _Map:
             side = np.sqrt(np.maximum((X - s["top"].x) ** 2 + (Y - s["top"].y) ** 2 + s["top"].z ** 2 - past ** 2, 0))
             self.off |= (past > -0.01) & (side < s["d"] / 2 + width + 3 * c)
         self.X, self.Y = X, Y
+        # a gap the original closes in all round (between the legs, say) is filled right across,
+        # so the rubber doesn't leave a hole there for the mother mold to lock through
+        lab, k = sp._label(~inside)
+        edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+        self.hole = ~inside & ~np.isin(lab, edge)
 
     def at(self, g, x, y, out):
         i, j = int(round((x - self.xs[0]) / self.cell)), int(round((y - self.ys[0]) / self.cell))
         return g[i, j] if 0 <= i < len(self.xs) and 0 <= j < len(self.ys) else out
 
     def field(self, width, drop=None):
-        """Below zero where the flange goes: out to width from the outline, and in under the original."""
+        """Below zero where the flange goes: out to width from the outline, right across a closed gap, and in under the original."""
         f = self.d - width
+        f = np.where(self.hole, np.minimum(f, -0.5 * self.cell), f)
         f = np.where(self.off, np.maximum(f, 0.5 * self.cell), f)
         if drop is not None:
             f = np.where(drop, np.maximum(f, 0.5 * self.cell), f)
@@ -165,11 +171,7 @@ class _Map:
 
     def closed(self, x, y):
         """Whether a spot beside the original is closed in all round in the parting plane."""
-        if not hasattr(self, "_lab"):
-            self._lab = sp._label(~self.inside)[0]
-        k = self.at(self._lab, x, y, 0)
-        edge = np.concatenate([self._lab[0], self._lab[-1], self._lab[:, 0], self._lab[:, -1]])
-        return bool(k) and k not in edge
+        return bool(self.at(self.hole, x, y, False))
 
 
 def _grow(g, n):
@@ -322,11 +324,10 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     d = M.d[test]
     pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
     some = np.arange(0, len(pts), max(1, len(pts) // 400))
-    best = None
-    for way in _ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False)):
-        side = np.array(way[0][:2])
-        if side.any() and _bumps(M, part, others, side):
-            continue
+    best, ways = None, list(_ways(key_h, thick, getattr(M, "lean", (0.0, 0.0)), getattr(M, "down_too", False)))
+    free = [w for w in ways if not np.any(w[0][:2]) or not _bumps(M, part, others, np.array(w[0][:2]))]
+    # leaning keys can leave no way past the parts beside it: then those come off first, and it goes the way that moves aside least
+    for way in free or [min(ways, key=lambda w: float(np.hypot(*w[0][:2])))]:
         bad = _caught(tree, pts[some], thick, way, far)
         deep = float(d[some][bad].max()) if bad.any() else 0.0
         score = (deep if deep > L["flange_fill_mm"] else 0.0, bad.mean())
