@@ -77,8 +77,11 @@ def _pockets(trapped):
     pts = np.argwhere(trapped)
     if not len(pts):
         return []
-    index = {tuple(p): k for k, p in enumerate(pts)}
-    seen = np.zeros(len(pts), bool)
+    index = np.full(np.array(trapped.shape) + 2, -1, np.int64)  # a rim of nothing all round
+    at = tuple((pts + 1).T)
+    index[at] = np.arange(len(pts))
+    beside = np.stack([index[at[0] + a, at[1] + b, at[2] + c] for a, b, c in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))], 1).tolist()
+    seen = [False] * len(pts)
     out = []
     for s in range(len(pts)):
         if seen[s]:
@@ -86,10 +89,8 @@ def _pockets(trapped):
         seen[s] = True
         stack, comp = [s], [s]
         while stack:
-            a = pts[stack.pop()]
-            for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
-                b = index.get((a[0] + d[0], a[1] + d[1], a[2] + d[2]))
-                if b is not None and not seen[b]:
+            for b in beside[stack.pop()]:
+                if b >= 0 and not seen[b]:
                     seen[b] = True
                     stack.append(b)
                     comp.append(b)

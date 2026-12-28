@@ -59,11 +59,13 @@ function openingItems(places, show, size) {
 // the pieces a reason is about: the mother mold's, on what it lies against, or those of a mold on the model itself
 function piecesOf(places, show) {
   const M = show.of ? places[show.of] || {} : places, n = show.n; // of: "mother" or "plaster"
-  return show.two ? { cuts: M.two, overhang: M.two_overhang, freed: M.two_freed, hooks: M.two_hooks } :
-    { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], hooks: M.hooks?.[n] };
+  return show.two ? { cuts: M.two, overhang: M.two_overhang, freed: M.two_freed, freedParts: M.two_freed_parts, hooks: M.two_hooks } :
+    { cuts: M.cuts?.[n], overhang: M.overhang?.[n], freed: M.freed?.[n], freedParts: M.freed_parts?.[n], hooks: M.hooks?.[n] };
 }
 // the cuts a reason goes on to the Cuts tab with: those that free what hooks too, where there are any
 export const cutsOf = (places, show) => { const p = piecesOf(places, show); return (show.what === "hooks" && p.freed) || p.cuts; };
+// their pieces, where one of them only comes off with its arrow turned (else null)
+export const turnedOf = (places, show) => { const p = piecesOf(places, show), parts = show.what === "hooks" && p.freed ? p.freedParts : p.overhang; return parts?.some((q) => q.turned) ? parts : null; };
 function seamItems(places, show, size) {
   if (show.what === "slit") {
     const s = places.slit, out = [];

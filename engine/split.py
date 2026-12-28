@@ -440,7 +440,7 @@ def suggest(obj, vol, peg_d=8.0, margin=4.0, peg_out=0.0):
     within what still fits, where the cut is one solid island with room for a
     peg), then upright cuts if a part is still too wide."""
     W, D, H = [float(x) for x in vol]
-    co, tris = ms._world_tris(obj)
+    co, tris = ms.outside(obj)
     tris = np.asarray(tris)
     z0, z1 = float(co[:, 2].min()), float(co[:, 2].max())
     tall = z1 - z0
@@ -691,7 +691,7 @@ def split(obj, cuts, peg_d=8.0, peg_len=10.0, clear=0.2, report=None, progress=N
             if d.min() >= -1e-6 or d.max() <= 1e-6 or not _applies(c, co, levels, cuts):
                 nxt.append(part)  # this cut misses this part
                 continue
-            spots = peg_spots(section_info(co, tris, p, n), peg_d, most=peg_count) if pegs_on else []
+            spots = peg_spots(section_info(*ms.outside(part), p, n), peg_d, most=peg_count) if pegs_on else []
             hs = ms._halfspace(p, n, size)
             up = part.copy()
             up.data = part.data.copy()
@@ -743,7 +743,7 @@ def split_regrouped(obj, cuts, vol, peg_d=8.0, peg_len=10.0, clear=0.2, report=N
     no loose scraps. Pegs go where two parts still meet, if the wall has room."""
     report = report if report is not None else {}
     W, D, H = [float(x) for x in vol]
-    orig_co, orig_tris = ms._world_tris(obj)
+    orig_co, orig_tris = ms.outside(obj)
     orig_tris = np.asarray(orig_tris)
     if os.environ.get("GS_DEBUG_SPLIT"):
         ms._write_stl(os.path.join(os.environ["GS_DEBUG_SPLIT"], obj.name + ".stl"), orig_co, orig_tris)

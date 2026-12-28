@@ -181,9 +181,8 @@ def buried(co, tris):
     return _BURIED[key]
 
 
-def _find_buried(co, tris):
-    out = np.zeros(len(tris), bool)
-    # which body each corner belongs to: the lowest corner it is joined to
+def _bodies(co, tris):
+    """Which separate body each triangle belongs to, by its lowest corner."""
     low = np.arange(len(co))
     while True:
         new, m = low.copy(), low[tris].min(1)
@@ -193,7 +192,59 @@ def _find_buried(co, tris):
         if np.array_equal(new, low):
             break
         low = new
-    body = low[tris[:, 0]]
+    return low[tris[:, 0]]
+
+
+_OUTSIDE = {}  # as _BURIED: the outside of the models seen last
+MOST_BODIES = 200  # more than this is loose crumbs, not parts pushed into one another
+
+
+def outside(obj):
+    """(points, triangles) of the model as one skin round everything: bodies
+    pushed into one another are joined, so no line, ray or ring measured on it
+    meets a surface inside the model. A model of one body comes back as it is.
+    Overhang and hooks go by buried() instead, on the model's own triangles,
+    because the screen counts on those too."""
+    co, tris = _world_tris(obj)
+    lost = buried(co, tris)
+    if not lost.any():
+        return co, tris
+    key = next(reversed([k for k, v in _BURIED.items() if v is lost]))
+    if key not in _OUTSIDE:
+        if len(_OUTSIDE) >= 2:
+            _OUTSIDE.pop(next(iter(_OUTSIDE)))
+        _OUTSIDE[key] = _join_bodies(co, tris, lost) or (co, tris[~lost])  # at least without what is buried
+    return _OUTSIDE[key]
+
+
+def _join_bodies(co, tris, lost):
+    """The bodies of a model as one closed solid, or None when that can't be made."""
+    body = _bodies(co, tris)
+    ids = [i for i in np.unique(body) if not lost[body == i].all()]  # one wholly inside another adds nothing
+    if not ids or len(ids) > MOST_BODIES:
+        return None
+    made = []
+    for i in ids:
+        used, t = np.unique(tris[body == i], return_inverse=True)
+        me = bpy.data.meshes.new("ms_tmp_body")
+        me.from_pydata(co[used].tolist(), [], t.reshape(-1, 3).tolist())
+        made.append(_new_obj("ms_tmp_body", me))
+    try:
+        made.sort(key=lambda o: -len(o.data.polygons))
+        if any(_open_edges(o.data) for o in made):
+            return None
+        whole = made[0]
+        for o in made[1:]:
+            _fast_bool(whole, o, "UNION")
+        return None if _open_edges(whole.data) else _world_tris(whole)
+    finally:
+        for o in made:
+            _remove(o)
+
+
+def _find_buried(co, tris):
+    out = np.zeros(len(tris), bool)
+    body = _bodies(co, tris)
     ids = np.unique(body)
     if len(ids) < 2:
         return out
@@ -364,13 +415,16 @@ class Catching:
         """How much of the faces (a mask) catches, mm\u00b2."""
         return float(self.area[faces & self.mask(d)].sum())
 
+    def search(self):
+        if self._search is None:
+            self._search = _PullSearch(self.nrm, self.area, self.tol, catching=self)
+        return self._search
+
     def best_pull(self, faces, natural, seams=()):
         """The way a piece comes off with the least that catches, as the Cuts
         tab picks it (bestPull in web/tree.js). faces: a mask. natural: away
         from its neighbors. seams: unit vectors into each neighbor."""
-        if self._search is None:
-            self._search = _PullSearch(self.nrm, self.area, self.tol, catching=self)
-        P, spots = self._search, faces[self.spots]
+        P, spots = self.search(), faces[self.spots]
         w = np.bincount(P.bins[faces], weights=self.area[faces], minlength=P.nb)
         tot = float(w.sum())
         over = w @ P.M + P.held(spots)
@@ -525,7 +579,7 @@ class _PullSearch:
 
     def held(self, spots):
         """The hidden surface for each direction, of the spots in a piece (a mask)."""
-        return spots.astype(np.float32) @ self.H
+        return np.einsum("i,ij->j", np.ones(int(np.count_nonzero(spots)), np.float32), self.H[spots])  # the same sums as spots @ H, and far quicker: Blender's numpy has no fast matrix product
 
     def best(self, mask, natural=None, seams=(), held=0.0):
         """mask: faces in the piece. held: its hidden surface for each direction. natural: preferred direction (ties go to
@@ -533,7 +587,7 @@ class _PullSearch:
         the pull may not drive into them. Returns (overhang area, direction)."""
         w = np.bincount(self.bins[mask], weights=self.area[mask], minlength=self.nb).astype(np.float32)
         tot = float(w.sum())
-        over = w @ self.M + held
+        over = np.einsum("i,ij->j", w, self.M) + held  # as w @ M, to the last bit, and quicker
         score = over.astype(float)
         if natural is not None:
             g = np.array(natural, float)
@@ -566,7 +620,7 @@ class Hold:
 
     def __init__(self, co, tris, cen, nrm, area, flex=FLEX_MM, bare=None):
         self.bare = bare  # a tree of the skin without its rubber edges, to tell what a piece hooks behind
-        self.tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
+        self.tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
         self.cen, self.nrm, self.area, self.flex = cen, nrm, area, flex
         z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
         self.on = ~((nrm[:, 2] < -0.98) & (cen[:, 2] < z0 + 0.01 * H + 0.2)) & (area > 0)  # the open base and what is buried touch no shell
@@ -577,19 +631,41 @@ class Hold:
         ray = self.tree.ray_cast
         return np.array([all(ray(p + d * r, pull)[0] is not None for d in ring) for p in at], bool)
 
-    def spots(self, mask, pull, most=HOLD_POINTS):
-        """(the spots, as rows of cen; which are held; how much surface each stands for)"""
+    def _pick(self, mask, pull, most):
+        """(the spots of a piece to look at, as rows of cen; how much surface each stands for; the pull)"""
         idx = np.flatnonzero(mask & self.on)
+        d = Vector([float(x) for x in pull]).normalized()
         if not len(idx):
-            return idx, np.zeros(0, bool), 0.0
+            return idx, 0.0, d
         w = self.area[idx]
         n, whole = min(most, len(idx)), float(w.sum())
         # evenly by surface, always the same ones
         pick = np.unique(idx[np.minimum(np.searchsorted(np.cumsum(w), (np.arange(n) + 0.5) / n * whole), len(idx) - 1)])
-        d = Vector([float(x) for x in pull]).normalized()
         u = d.orthogonal().normalized()
         v = d.cross(u)
         self._ring = [u * math.cos(a) + v * math.sin(a) for a in np.arange(8) * math.pi / 4]
+        return pick, whole / len(pick), d
+
+    def holds(self, mask, pull, most=HOLD_POINTS):
+        """Whether check() finds something, and no more than that: done as soon as it is known."""
+        pick, each, d = self._pick(mask, pull, most)
+        if not len(pick):
+            return False
+        need, ray, eps, near, far = max(HOLD_MM2, 2.5 * each), self.tree.ray_cast, self.eps, 0.5 * self.flex, self.flex
+        pick, got = pick[np.argsort(self.nrm[pick] @ np.array(d), kind="stable")], 0  # what faces against the pull is the likeliest
+        for c, m in zip(self.cen[pick].tolist(), self.nrm[pick].tolist()):
+            p = Vector(c) + Vector(m) * eps
+            if ray(p, d)[0] is not None and all(ray(p + r * near, d)[0] is not None for r in self._ring) and all(ray(p + r * far, d)[0] is not None for r in self._ring):
+                got += 1
+                if float(got) * each >= need:
+                    return True
+        return False
+
+    def spots(self, mask, pull, most=HOLD_POINTS):
+        """(the spots, as rows of cen; which are held; how much surface each stands for)"""
+        pick, each, d = self._pick(mask, pull, most)
+        if not len(pick):
+            return pick, np.zeros(0, bool), 0.0
         self._at = [Vector(c) + Vector(m) * self.eps for c, m in zip(self.cen[pick].tolist(), self.nrm[pick].tolist())]
         ray = self.tree.ray_cast
         held = np.array([ray(p, d)[0] is not None for p in self._at], bool)
@@ -597,7 +673,7 @@ class Hold:
             k = np.flatnonzero(held)
             if len(k):
                 held[k] = self._stuck([self._at[i] for i in k], d, self._ring, r)
-        return pick, held, whole / len(pick)
+        return pick, held, each
 
     def check(self, mask, pull, most=HOLD_POINTS):
         """What holds a piece, for the screen: None, or its area, how deep it
@@ -621,6 +697,27 @@ class Hold:
             edge = each * sum(self.bare.find_nearest(Vector(p))[3] > EDGE_OFF for p in self.cen[pick[k]].tolist())
             out["behind"] = "model" if edge < HOLD_MM2 else "edge" if got - edge < HOLD_MM2 else "both"
         return out
+
+
+TURN_TRIES = 40    # of the other ways a piece could be pulled, how many are looked at: those where least of it catches
+TURN_GLANCE = 250  # spots of it for the first look at one
+
+
+def turned(C, H, spec, seams):
+    """Another way to pull a piece that hooks, on which nothing holds it: a unit
+    vector, or None when none of those tried is free. It runs into no neighbor,
+    and where several do, less of the piece catches on it than on the others.
+    C, H: the surface's Catching and Hold. seams: unit vectors into each neighbor."""
+    cells = spec.get("cells") or [spec.get("hs") or []]
+    faces, mine = cells_mask(C.cen, cells), cells_mask(H.cen + H.nrm * 0.1, cells)  # as in held_pieces
+    P = C.search()
+    w = np.bincount(P.bins[faces], weights=C.area[faces], minlength=P.nb)
+    over = w @ P.M + P.held(faces[C.spots])
+    clear = np.all([P.dirs @ np.asarray(s, float) <= 0.05 for s in seams], axis=0) if len(seams) else np.ones(len(P.dirs), bool)
+    for k in np.argsort(np.where(clear, over, np.inf), kind="stable")[:min(TURN_TRIES, int(clear.sum()))]:
+        if not H.holds(mine, P.dirs[k], TURN_GLANCE) and not H.holds(mine, P.dirs[k]):
+            return P.dirs[k]
+    return None
 
 
 def cells_mask(cen, cells):
@@ -1081,6 +1178,22 @@ def _volume(obj):
     v = abs(bm.calc_volume()) if len(bm.faces) else 0.0
     bm.free()
     return v
+
+
+def _facts(me):
+    """(volume, surface, whether it is closed) of a mesh, without the detour through a bmesh."""
+    if not len(me.polygons):
+        return 0.0, 0.0, False
+    me.calc_loop_triangles()
+    co, tris = np.empty(len(me.vertices) * 3, np.float32), np.empty(len(me.loop_triangles) * 3, np.int32)
+    me.vertices.foreach_get("co", co)
+    me.loop_triangles.foreach_get("vertices", tris)
+    q = co.astype(float).reshape(-1, 3)[tris.reshape(-1, 3)]
+    n = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+    at = np.empty(len(me.loops), np.int32)
+    me.attributes[".corner_edge"].data.foreach_get("value", at)  # as loops' edge_index, in a third of the time
+    return (abs(float(np.einsum("ij,ij->", q[:, 0], n))) / 6, float(np.linalg.norm(n, axis=1).sum()) / 2,
+            bool((np.bincount(at, minlength=len(me.edges)) == 2).all()))
 
 
 def _remove_doubled_faces(bm):
@@ -1920,8 +2033,8 @@ def _fast_bool(target, other, op):
     hole: a film with no thickness, closed and of the right volume. No boolean
     has more surface than its two solids together, so that gives it away; cut
     into triangles first, the same face comes out right."""
-    v0, v1 = _volume(target), _volume(other)
-    most = _surface(target.data) + _surface(other.data)
+    (v0, s0, _), (v1, s1, _) = _facts(target.data), _facts(other.data)
+    most = s0 + s1
     whole = target.data
     for again in (False, True):
         if again:
@@ -1940,12 +2053,8 @@ def _fast_bool(target, other, op):
         if again:
             cut, target.data = target.data, whole
             bpy.data.meshes.remove(cut)
-        bm = bmesh.new()
-        bm.from_mesh(me)
-        vol = abs(bm.calc_volume()) if len(bm.faces) else 0.0
-        closed = len(bm.faces) and not any(not e.is_manifold for e in bm.edges)
-        bm.free()
-        film = _surface(me) > most * 1.001
+        vol, surface, closed = _facts(me)
+        film = surface > most * 1.001
         ok = closed and not film and (vol >= max(v0, v1) * 0.999 if op == "UNION" else
                                       vol <= v0 * 1.0001 if op == "DIFFERENCE" else vol <= min(v0, v1) * 1.0001)
         if ok:
@@ -1958,6 +2067,37 @@ def _fast_bool(target, other, op):
             break
         print("[mold shell] a boolean left a film across a hole, retrying")
     return _apply_booleans(target, [other], op)
+
+
+def _join_all(target, others):
+    """All of these solids joined to the target in one go, which is far quicker
+    than one by one on a big mesh; one by one if that doesn't come out closed.
+    The others are gone afterwards. Returns the target's (volume, surface, closed)."""
+    if others:
+        before, whole = _facts(target.data), target.data
+        col = bpy.data.collections.new("ms_tmp_join")
+        for o in others:
+            col.objects.link(o)
+        m = target.modifiers.new("ms_bool", "BOOLEAN")
+        m.operation, m.solver, m.operand_type, m.collection = "UNION", "MANIFOLD", "COLLECTION", col
+        bpy.context.view_layer.update()
+        me = bpy.data.meshes.new_from_object(target.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        target.modifiers.clear()
+        bpy.data.collections.remove(col)
+        now = _facts(me)
+        if now[2] and now[0] >= before[0] * 0.999 and now[1] <= (before[1] + sum(_surface(o.data) for o in others)) * 1.001:
+            target.data = me
+            if whole.users == 0:
+                bpy.data.meshes.remove(whole)
+        else:
+            bpy.data.meshes.remove(me)
+            for o in sorted(others, key=lambda o: len(o.data.polygons)):
+                _fast_bool(target, o, "UNION")
+            now = _facts(target.data)
+        for o in list(others):
+            _remove(o)
+        return now
+    return _facts(target.data)
 
 
 def _contour_outer(work, p, planes, scopes, R, box, mm, report):

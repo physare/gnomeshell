@@ -420,8 +420,10 @@ class Outside(_Mold):
     def test_every_part_of_the_engine_loads_first(self):
         """They import each other; whichever comes first must not find another half loaded."""
         engine = os.path.dirname(pl.__file__)
+        blender = bpy.app.binary_path  # inside Blender, sys.executable is a Python without bpy
+        run = [blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr"] if blender else [sys.executable, "-c"]
         for name in ("server", "advisor", "moldbox", "plaster", "plasteroutside", "plasterair", "freecuts", "measure", "pieces", "sheet"):
-            r = subprocess.run([sys.executable, "-c", f"import bpy, sys; sys.path.insert(0, {engine!r}); import {name}"], capture_output=True, text=True)
+            r = subprocess.run(run + [f"import bpy, sys; sys.path.insert(0, {engine!r}); import {name}"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, (name, r.stderr[-400:]))
 
     def test_two_halves(self):

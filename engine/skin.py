@@ -154,7 +154,7 @@ def find_bridges(original, skin_obj, d, hollows=()):
     other less than two skins apart, so the rubber fills what's between them.
     A plain inside corner isn't one. Returns (places, biggest first, and which
     of the skin's triangles lie over one)."""
-    co, tris = ms._world_tris(original)
+    co, tris = ms.outside(original)
     a, b, c = co[tris[:, 0]], co[tris[:, 1]], co[tris[:, 2]]
     cr = np.cross(b - a, c - a)
     ar = np.linalg.norm(cr, axis=1)

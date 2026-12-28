@@ -145,7 +145,9 @@ class _Pull:
                 continue
             out = ray(h[0] + D * 1e-3, D, left)
             far = out[3] if out[0] is not None else 0.0
-            for s in (0.15, 0.3, 0.5, 0.7, 0.85):
+            for s, end in ((0.5, 0.5), (0.3, 0.3), (0.7, 0.3), (0.15, 0.15), (0.85, 0.15)):
+                if far * end + 2e-3 < worst:
+                    continue  # no farther from the surface than from where it went in or comes out
                 x = h[0] + D * (far * s)
                 g = near(x)[3]
                 if g > worst:
@@ -168,7 +170,7 @@ class _Pull:
             far = out[3] if out[0] is not None else 0.0
             if far > 2 * self.tol:  # no spot on the way is deeper than half of it
                 for s in (0.5, 0.3, 0.7, 0.15, 0.85):
-                    if near(h[0] + D * (far * s))[3] > self.tol:
+                    if near(h[0] + D * (far * s), self.tol)[0] is None:  # nothing of the surface that near
                         return True
             q = h[0] + D * (far + 2e-3)
         return False
@@ -552,7 +554,7 @@ def plan(latex, spec, data, settings, spouts=(), progress=None):
     P = {"spec": spec, "kind": "block", "L": L, "notes": [], "turn": turn, "guide": None}
     if turn is not None:
         latex = moldbox._copy(latex, "ms_look_laid", turn @ latex.matrix_world)
-    co, tris = ms._world_tris(latex)
+    co, tris = ms.outside(latex)
     co, tris = np.asarray(co, float), np.asarray(tris)
     tree = moldbox._tree(co, tris)
     t = spec["wall_mm"]

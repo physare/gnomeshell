@@ -141,7 +141,7 @@ def _air(original, J, spouts):
     """Where air stays when the cast is poured, with no vent there yet: how
     many places, how much, and the surface under it (3 corners a triangle)."""
     s = J["settings"]
-    co, tris = ms._world_tris(original)
+    co, tris = ms.outside(original)
     least = float(s.get("vent_min_mm3") or 100)
     _, info = pour.suggest(co, tris, spouts, str(s.get("pour_from", "base")), float(s.get("vent_d_mm") or 6), float(s.get("vent_h_mm") or 20), least,
                            float(s.get("pour_d_mm") or 20), float(s.get("pour_h_mm") or 30))

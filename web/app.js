@@ -4,7 +4,7 @@ import { OrbitControls } from "./vendor/OrbitControls.js";
 import { sliceShell, suggestMore, placeAt as slicePlace } from "./slicer.js";
 import { TransformControls } from "./vendor/TransformControls.js";
 import { cutNormal, canonical, angles, evaluate, group, removalOrder, binFaces, bestPull, countCatching, prepTriangles, cutsFromEngine, rad, deg, outline, polyNormal, pieceSpec, tokens, clipPolytope, polyVerts } from "./tree.js";
-import { MARK, markItems, canShow, cutsOf, frameItems } from "./marks.js";
+import { MARK, markItems, canShow, cutsOf, turnedOf, frameItems } from "./marks.js";
 import { initPieces } from "./pieces.js";
 import { cardSpec, cardCatches, clearSpots, leans, moveCard, undoMove } from "./cards.js";
 import { moveWeb, moveSplit, still } from "./follow.js";
@@ -408,18 +408,26 @@ function paintPlain(m, col) {
 }
 // Which pieces of a rigid shell would hook behind the model: how much faces the
 // wrong way does not say it, so the engine looks, a moment after the last change.
-let heldKey = "", heldT = 0, heldNow = null;
+let heldKey = "", heldT = 0, heldNow = null, heldTurn = null, heldFill = null; // heldTurn: another arrow that frees a piece. heldFill: what filling the hollows does, once that is known
 function askHeld(T) {
-  const pieces = S.cuts.length ? T.pieces.map((P, i) => ({ ...pieceSpec(T, P), pull: T.pull[i].toArray() })) : [], key = pieces.length ? JSON.stringify([S.scan?.name, S.scan?.skin, outMesh.uuid, pieces]) : "";
+  const pieces = S.cuts.length ? T.pieces.map((P, i) => ({ ...pieceSpec(T, P), pull: T.pull[i].toArray(), near: T.adj[i].map((e) => e.dir.toArray()) })) : [], key = pieces.length ? JSON.stringify([S.scan?.name, S.scan?.skin, outMesh.uuid, pieces]) : "";
   if (key === heldKey) return;
-  heldKey = key; heldNow = null; clearTimeout(heldT);
+  heldKey = key; heldNow = heldTurn = heldFill = null; clearTimeout(heldT);
   if (!key) return;
   overNote(T);
   const ask = async (tries) => {
     const r = busyNow() ? { busy: true } : await api("/api/held", { pieces, two_piece: edgesOn() ? EDGES.spec : null }).catch(() => null);
     if (heldKey !== key || !r) return;
     if (r.busy) { if (tries) heldT = setTimeout(ask, 3000, tries - 1); return; }
-    heldNow = r.held; if (S.T) overNote(S.T);
+    heldNow = r.held; heldTurn = r.turn || null; if (S.T) overNote(S.T);
+    if (S.settings.piece_room !== false && heldNow.some(Boolean) && !heldTurn?.some(Boolean)) heldT = setTimeout(askFill, 2500, 40);
+  };
+  // the build fills the hollow behind what hooks: whether that frees it is worked out the same way, when nothing else is asked of the engine
+  const askFill = async (tries) => {
+    const r = busyNow() ? { busy: true } : await api("/api/held_filled", { pieces, two_piece: edgesOn() ? EDGES.spec : null }).catch(() => ({ filled: null }));
+    if (heldKey !== key) return;
+    if (r.busy || r.later) { if (tries) heldT = setTimeout(askFill, 5000, tries - 1); return; }
+    heldFill = r.filled || []; if (S.T) overNote(S.T);
   };
   heldT = setTimeout(ask, 900, 20);
 }
@@ -431,9 +439,19 @@ function overNote(T) {
   const at = held.every((h) => h.at === "edge") ? "the rubber edge" : held.every((h) => h.at === "model") ? "the model" : "the model and the rubber edge"; // as mold_shell.behind says it
   const edge = pct === null || !S.two?.on ? "" : edgesOn() ? " The rubber edges of the two-piece skin are counted." : EDGES.wait ? " The rubber edges of the two-piece skin are still being worked out, so they are not counted yet." :
     EDGES.why ? ` The rubber edges are not counted, because no flange can be made along the parting cut. ${EDGES.why}` : "";
+  const nums = (list) => list.join(", ").replace(/, (\d+)$/, " and $1"), turn = held.filter((h) => heldTurn?.[h.n - 1]), rest = held.length - turn.length;
+  const left = (heldFill || []).filter((q) => q.left), cm3 = Math.max(1, Math.round((heldFill || []).reduce((a, q) => a + (q.fill_mm3 || 0), 0) / 1000));
+  const fix = turn.length ? `Turning the arrow${turn.length > 1 ? "s" : ""} of piece${turn.length > 1 ? "s" : ""} ${nums(turn.map((h) => h.n))} frees ${turn.length > 1 ? "them" : "it"}, without a further cut or a filling.${rest ? ` The other${rest > 1 ? "s are" : " is"} checked again after that.` : ""}` :
+    S.settings.piece_room === false ? `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.` :
+    !heldFill ? "The build fills the hollow there. Still checking whether that is enough." :
+    !heldFill.length ? "The build fills the hollow there. Its report says whether that is enough. A cut nearer the hook makes it smaller." :
+    left.length ? `The build fills the hollow there with about ${cm3} cm³, but piece${left.length > 1 ? "s" : ""} ${nums(left.map((q) => q.piece))} still hook${left.length > 1 ? "" : "s"} up to ${Math.max(...left.map((q) => q.left.depth_mm))} mm. Split ${left.length > 1 ? "those pieces" : "that piece"} further.` :
+    `The build fills the hollow there with about ${cm3} cm³, and then ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.`;
+  const tb = $("#overTurn");
+  tb.hidden = !turn.length; tb.textContent = turn.length > 1 ? "Turn the arrows" : "Turn the arrow";
+  tb.onclick = () => { mark(null); turn.forEach((h) => { S.pulls[T.pieces[h.n - 1].id] = heldTurn[h.n - 1]; }); refresh(); autosaveSoon(); };
   $("#overNote").textContent = (pct === null ? "Add a cut to see what would catch." :
-    held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ").replace(/, (\d+)$/, " and $1")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind ${at}. ` +
-      (S.settings.piece_room !== false ? `The build leaves a hollow there to fill, so ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.` : `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.`) :
+    held.length ? `${one ? "Piece" : "Pieces"} ${nums(held.map((h) => h.n))} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind ${at}. ${fix}` :
     pct < 0.5 ? "Every piece pulls straight off." :
     heldNow && pct >= 2 ? "Red areas catch, but no piece hooks: each comes off when it is eased 2 mm to the side." + where :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
@@ -3739,17 +3757,17 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
-  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null, s.two && ADV.r.measures.mother.two?.edges && skinIs()); showTab("cuts"); }
+  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n].map((q) => ({ ...q, turned: true })) : turnedOf(P, s), s.two && ADV.r.measures.mother.two?.edges && skinIs()); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
-function advCuts(list, parts, two) { // two: they are for a two-piece skin, so its rubber edges count. parts: the way each piece comes off, for its arrow; the suggested cuts in place of the ones there; Ctrl+Z brings those back
+function advCuts(list, parts, two) { // two: they are for a two-piece skin, so its rubber edges count. parts: the pieces, each with the way it comes off, for the arrow of those that need theirs turned; the suggested cuts in place of the ones there; Ctrl+Z brings those back
   const had = S.cuts.length;
   mark(null);
   S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
   if (two && S.cuts.length) S.two = { ...twoDefaults(), ...S.two, on: true, cut: S.cuts[0].id };
   renderCuts(); refresh();
-  if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
+  if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { if (parts[i].turned) S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
   autosaveSoon();
   toast(`Put in the ${advPlural(list.length, "suggested cut")}${two ? " and turned on the two-piece skin" : ""}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
@@ -3757,7 +3775,7 @@ function advCuts(list, parts, two) { // two: they are for a two-piece skin, so i
 // What to show for a method: what is set up here, and the advisor's suggestion for what isn't. Nothing is changed or saved.
 var PIECES = null, suggestedT = { key: null, T: null }; // var: the render loop runs before this line
 const cutsSet = () => S.cuts.length > 0 && !(S.cuts.length === 1 && S.cuts[0].auto); // more than the one cut every scan starts with
-function suggestedPlan(list, parts) { // the suggested cuts, worked out as if they were on the Cuts tab. parts: the engine's own way off for each piece, where it counted the rubber edges
+function suggestedPlan(list, parts) { // the suggested cuts, worked out as if they were on the Cuts tab. parts: the engine's own way off for each piece, where it counted the rubber edges or turned an arrow
   const key = JSON.stringify([list, parts, S.settings.draft_deg, S.settings.wall_mm]) + outMesh.uuid;
   if (suggestedT.key !== key) { const cuts = cutsFrom(list); let T = compute(cuts, [], {}); if (parts?.length === T.pieces.length) T = compute(cuts, [], Object.fromEntries(T.pieces.map((p, i) => [p.id, parts[i].pull]))); T.slicePlans = []; suggestedT = { key, T }; }
   return suggestedT.T;
@@ -3777,7 +3795,7 @@ function piecesArgs(id, pick) {
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
   const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && M.two?.length ? M.two : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
   const parts = rigid && needs && from === "suggested" ? plasterParts(x) : null;
-  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list, two && !ownTwo ? M.two_overhang : null);
+  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list, two && !ownTwo ? M.two_overhang : brushed && !two ? turnedOf(P, { of: "mother", n: M.cuts[n] ? n : Object.keys(M.cuts)[0] }) : null);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
   const pieces = parts ? plasterPieces(parts) : a.pieces.map(({ slice, ...p }) => p);
@@ -4339,7 +4357,7 @@ function edgesOut(got) { // put the skin with its edges in place of the plain on
     outMesh = got.mesh; outTri = got.tri; outBins = got.bins;
   } else { outMesh = EDGES.skin; outTri = EDGES.plain.tri; outBins = EDGES.plain.bins; EDGES.skin = EDGES.plain = null; }
   groups.skin.add(outMesh);
-  pullCache = {}; heldKey = ""; heldNow = null;
+  pullCache = {}; heldKey = ""; heldNow = heldTurn = heldFill = null;
 }
 function edgesClear() { // another model or skin
   if (!EDGES) return;

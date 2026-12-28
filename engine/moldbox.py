@@ -497,7 +497,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
          "fit": {k: {"fit": a, "why": b} for k, (a, b) in fit.items()}, "stretch": round(m["stretch"], 2)}
     if fit[kind][0] == "no":
         raise Unsuited(fit[kind][1], P)
-    co, tris = ms._world_tris(latex)
+    co, tris = ms.outside(latex)
     co, tris = np.asarray(co, float), np.asarray(tris)
     tree = _tree(co, tris)
     t, depth = spec["wall_mm"], spec["depth_mm"]

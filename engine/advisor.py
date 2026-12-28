@@ -231,10 +231,18 @@ def _behind(hooks):
 def _hook_words(hooks, n, thickens):
     """Which pieces of the mother mold hook, how deep, and what frees them.
     n: how many pieces there are. thickens: whether the skin's own rubber can fill the hollow."""
-    freed, cm3, one = [h for h in hooks if h.get("freed")], sum(h.get("fill_mm3") or 0 for h in hooks) / 1000, len(hooks) == 1
+    cm3, stay = sum(h.get("fill_mm3") or 0 for h in hooks) / 1000, [h for h in hooks if h.get("left_mm") or ("fill_mm3" in h and h["fill_mm3"] is None)]
+    hooks = [h for h in hooks if not h.get("by_filling")]
+    freed, one = [h for h in hooks if h.get("freed")], len(hooks) == 1
     fill = f"illing the {'hollow' if one else 'hollows'} there over the skin"
     much = f"{'less than 1' if cm3 < 1 else 'about ' + _num(_rough(cm3))} cm³ of {'thickened rubber' if thickens else 'soft clay'}."
     said = f"With the suggested cuts, {_named(hooks, n).lower()} of the mother mold would hook {_deep(hooks)} behind {_behind(hooks)}, and a rigid shell cannot come past that. "
+    if stay:  # never say that filling frees a piece it does not free
+        cut = f"One more cut through {'it' if len(freed) == 1 else 'each'} frees {'it' if one else _named(freed).lower()}. " if freed else f"No single further cut that was tried frees {'it' if one else 'any of the deepest' if len(hooks) > 3 else 'any of them'}. "
+        deep = max((h.get("left_mm") or h["depth_mm"]) for h in stay)
+        if all(h.get("fill_mm3") is None for h in stay):
+            return said + cut + f"The {'hollow' if one else 'hollows'} there could not be worked out, so it is not known whether filling {'it' if one else 'them'} helps."
+        return said + cut + f"F{fill} is not enough: with {much[:-1]}, {_named(stay, n).lower()} still {'hooks' if len(stay) == 1 else 'hook'} {'up to ' if len(stay) > 1 else ''}{_num(deep)} mm. Split {'it' if len(stay) == 1 else 'them'} further on the Cuts tab."
     if not freed:
         return said + f"No single further cut that was tried frees {'it' if one else 'any of the deepest' if len(hooks) > 3 else 'any of them'}. F{fill} does: {much}"
     if len(freed) == len(hooks):
