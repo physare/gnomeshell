@@ -149,6 +149,16 @@ def _new_obj(name, bm_or_mesh, col=None, matrix=None):
     return obj
 
 
+def _corners(me):
+    """The vertices of a mesh's triangles (after calc_loop_triangles), three for each."""
+    tris = np.empty(len(me.loop_triangles) * 3, np.int32)
+    if len(me.loop_triangles) == len(me.polygons):  # nothing but triangles: they are the corners as they stand, read in one go
+        me.attributes[".corner_vert"].data.foreach_get("value", tris)
+    else:
+        me.loop_triangles.foreach_get("vertices", tris)
+    return tris
+
+
 def _world_tris(obj):
     """World-space triangles of the evaluated object: verts (V,3), tris (T,3)."""
     dg = bpy.context.evaluated_depsgraph_get()
@@ -159,9 +169,7 @@ def _world_tris(obj):
     co = np.empty(nv * 3, dtype=np.float32)  # as Blender keeps them: anything else is read one number at a time
     me.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3).astype(np.float64)
-    tris = np.empty(len(me.loop_triangles) * 3, dtype=np.int32)
-    me.loop_triangles.foreach_get("vertices", tris)
-    tris = tris.reshape(-1, 3).astype(np.int64)
+    tris = _corners(me).reshape(-1, 3).astype(np.int64)
     ev.to_mesh_clear()
     mw = np.array(obj.matrix_world)
     co = co @ mw[:3, :3].T + mw[:3, 3]
@@ -1267,9 +1275,8 @@ def _facts(me):
     if not len(me.polygons):
         return 0.0, 0.0, False
     me.calc_loop_triangles()
-    co, tris = np.empty(len(me.vertices) * 3, np.float32), np.empty(len(me.loop_triangles) * 3, np.int32)
+    co, tris = np.empty(len(me.vertices) * 3, np.float32), _corners(me)
     me.vertices.foreach_get("co", co)
-    me.loop_triangles.foreach_get("vertices", tris)
     q = co.astype(float).reshape(-1, 3)[tris.reshape(-1, 3)]
     n = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
     at = np.empty(len(me.loops), np.int32)

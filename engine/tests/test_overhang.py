@@ -260,6 +260,12 @@ class SameBits(unittest.TestCase):
         over = w @ P.M + P.held(spots)
         self.assertEqual(P.best(faces, held=P.held(spots))[0], float(over.min()))
 
+    def test_triangles_read_in_one_go(self):
+        for o in (shapes.POSED["player"](), two_bodies()):  # triangles only, and a block of squares
+            me = o.data
+            me.calc_loop_triangles()
+            self.assertEqual(ms._corners(me).tolist(), [v for t in me.loop_triangles for v in t.vertices])
+
 
 class SideBySide(unittest.TestCase):
     def test_in_order_and_errors_come_through(self):
