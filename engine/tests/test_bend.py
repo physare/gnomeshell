@@ -10,6 +10,7 @@ import functools
 import json
 import math
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -319,10 +320,10 @@ class Shell(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "in.json"), "w") as f:
                 json.dump({"bend": got["bend"], "pts": pts.tolist()}, f)
-            web_ = "file://" + os.path.join(os.path.dirname(os.path.dirname(HERE)), "web") + "/"
+            web_ = pathlib.Path(HERE).parents[1].joinpath("web").as_uri() + "/"
             js = f"""import {{ readFileSync }} from "node:fs"; import {{ register }} from "node:module";
 register("data:text/javascript," + encodeURIComponent(`export const resolve = (s, c, next) => (s === "three" ? {{ url: "{web_}vendor/three.module.min.js", shortCircuit: true }} : next(s, c));`));
-const {{ bendSide }} = await import("{web_}tree.js"), q = JSON.parse(readFileSync("{d}/in.json")), b = bendSide(q.bend);
+const {{ bendSide }} = await import("{web_}tree.js"), q = JSON.parse(readFileSync({json.dumps(os.path.join(d, "in.json"))})), b = bendSide(q.bend);
 console.log(JSON.stringify(q.pts.map((p) => b.side(...p))));"""
             with open(os.path.join(d, "a.mjs"), "w") as f:
                 f.write(js)
