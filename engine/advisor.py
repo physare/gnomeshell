@@ -222,13 +222,19 @@ def _deep(hooks):
     return f"{'up to ' if len(hooks) > 1 else ''}{_num(d)} mm"
 
 
+def _behind(hooks):
+    """What they hook behind. mold_shell.behind says the same for the build, and overNote in web/app.js on the Cuts tab."""
+    at = {h.get("behind", "model") for h in hooks}
+    return "the rubber edge" if at == {"edge"} else "the model" if at <= {"model"} else "the model and the rubber edge"
+
+
 def _hook_words(hooks, n, thickens):
     """Which pieces of the mother mold hook, how deep, and what frees them.
     n: how many pieces there are. thickens: whether the skin's own rubber can fill the hollow."""
     freed, cm3, one = [h for h in hooks if h.get("freed")], sum(h.get("fill_mm3") or 0 for h in hooks) / 1000, len(hooks) == 1
     fill = f"illing the {'hollow' if one else 'hollows'} there over the skin"
     much = f"{'less than 1' if cm3 < 1 else 'about ' + _num(_rough(cm3))} cm³ of {'thickened rubber' if thickens else 'soft clay'}."
-    said = f"With the suggested cuts, {_named(hooks, n).lower()} of the mother mold would hook {_deep(hooks)} behind the model, and a rigid shell cannot come past that. "
+    said = f"With the suggested cuts, {_named(hooks, n).lower()} of the mother mold would hook {_deep(hooks)} behind {_behind(hooks)}, and a rigid shell cannot come past that. "
     if not freed:
         return said + f"No single further cut that was tried frees {'it' if one else 'any of the deepest' if len(hooks) > 3 else 'any of them'}. F{fill} does: {much}"
     if len(freed) == len(hooks):
@@ -479,7 +485,7 @@ def _mothers(m, data, L, inp, two=False):
                 pts -= 14
                 why.append(f"More work than it is worth under {_num(L['fiberglass_mm'])} mm.")
         if hooks:
-            why.append(f"{_named(hooks, n)} would hook {_deep(hooks)} behind the model.")
+            why.append(f"{_named(hooks, n)} would hook {_deep(hooks)} behind {_behind(hooks)}.")
         if caught and key in ("plaster", "paste", "fiberglass"):
             pts += 4
             why.append("Hand-laid parting lines can follow the undercuts.")
@@ -499,6 +505,8 @@ def _flexible(key, m, data, L, inp, amt):
     seam_ = _seam_skin(m, L, rub) if brushed else _seam_block(m, L)
     sc.add(seam_[0], seam_[2], show=seam_[3])
     gaps, hooks = len(m["gaps_cm2"]), None
+    if seam_[0] == "two_piece" and brushed and (m.get("mother") or {}).get("no_flange"):
+        sc.note(f"No flange fits along the suggested parting cut, so the rubber edges are not counted. {m['mother']['no_flange']}", good=False, show=seam_[3])
     if brushed:  # the mother mold, on what it lies against
         n, catches, hooks, at = _shell(m, L, seam_[0] == "two_piece")
         hang, thin = dict(at, what="overhang"), L["thin_skin_overhang"]

@@ -254,12 +254,16 @@ class Hidden:
 
 class Catching:
     """What of the model catches for a pull: surface that faces against it, and
-    surface with another part of the model in front of it."""
+    surface with another part of the model in front of it. bare: (co, tris) of
+    the skin without its rubber edges, when the surface has them on. The shell's
+    box and the share that catches go by that, so edges can only add to it."""
 
-    def __init__(self, co, tris, draft_deg=2.0):
+    def __init__(self, co, tris, draft_deg=2.0, bare=None):
         self.cen, self.nrm, self.area = _tri_data(co, tris)
         self.tol = math.sin(math.radians(draft_deg))
         self.total = float(self.area.sum())
+        self.around, _, a = (self.cen, None, self.area) if bare is None else _tri_data(*bare)
+        self.whole = float(a.sum())  # 100%: the Cuts tab's tri.whole
         self._mesh, self._maps, self._seen, self._search = (co, tris), {}, {}, None
         self.spots = np.minimum(np.searchsorted(np.cumsum(self.area), (np.arange(SPOTS) + 0.5) * (self.total / SPOTS)), len(self.area) - 1)
         self.spot = self.total / SPOTS  # the surface each of them stands for
@@ -479,6 +483,7 @@ class _PullSearch:
 FLEX_MM = 2.0            # judgment: how far a rigid piece can be eased sideways past something, the rubber giving way
 HOLD_MM2 = 40.0          # judgment: less of the surface than this held isn't worth a word
 HOLD_POINTS = 1500       # spots looked at on a piece
+EDGE_OFF = 0.6           # mm from the skin itself: what is farther out belongs to a rubber edge or its keys
 HOLD_STEPS = (4.0, 7.0, 11.0, 16.0, 24.0, 36.0, 54.0, 80.0)  # how deep, mm
 
 
@@ -491,7 +496,8 @@ class Hold:
     to be eased to get by is how deep the hook is. It is the whole model that can
     be in the way, not just the part this piece covers."""
 
-    def __init__(self, co, tris, cen, nrm, area, flex=FLEX_MM):
+    def __init__(self, co, tris, cen, nrm, area, flex=FLEX_MM, bare=None):
+        self.bare = bare  # a tree of the skin without its rubber edges, to tell what a piece hooks behind
         self.tree = BVHTree.FromPolygons([tuple(v) for v in co], [tuple(t) for t in tris])
         self.cen, self.nrm, self.area, self.flex = cen, nrm, area, flex
         z0, H = float(co[:, 2].min()), float(np.ptp(co[:, 2]))
@@ -542,7 +548,11 @@ class Hold:
         most = float(np.percentile(deep, 90))
         P = self.cen[pick[k[deep >= most]]]
         mid = P[np.argmin(np.linalg.norm(P - np.median(P, axis=0), axis=1))]
-        return {"area_mm2": round(got), "depth_mm": round(most), "at": [round(float(x), 1) for x in mid]}
+        out = {"area_mm2": round(got), "depth_mm": round(most), "at": [round(float(x), 1) for x in mid]}
+        if self.bare is not None:
+            edge = each * sum(self.bare.find_nearest(Vector(p))[3] > EDGE_OFF for p in self.cen[pick[k]].tolist())
+            out["behind"] = "model" if edge < HOLD_MM2 else "edge" if got - edge < HOLD_MM2 else "both"
+        return out
 
 
 def cells_mask(cen, cells):
@@ -556,15 +566,17 @@ def cells_mask(cen, cells):
     return out
 
 
-def held_pieces(obj, specs, kept=None):
+def held_pieces(obj, specs, kept=None, bare=None):
     """For each piece ({"hs" or "cells", "pull"}): what holds it, or None.
+    bare: the skin without its rubber edges, when obj has them on. Each answer
+    then says what the piece hooks behind: "model", "edge" or "both".
     kept: a dict to keep the model's own part of the work in, for asking again
     about other pieces of the same one."""
     co, tris = _world_tris(obj)
     key = (zlib.crc32(np.ascontiguousarray(co).tobytes()), len(tris))
     H = (kept or {}).get(key)
     if H is None:
-        H = Hold(co, tris, *_tri_data(co, tris))
+        H = Hold(co, tris, *_tri_data(co, tris), bare=None if bare is None else BVHTree.FromPolygons(*[x.tolist() for x in _world_tris(bare)]))
         if kept is not None:
             kept.clear()
             kept[key] = H
@@ -575,6 +587,12 @@ def held_pieces(obj, specs, kept=None):
         pull = np.array(q.get("pull") or (0, 0, 0), float)
         out.append(None if np.linalg.norm(pull) < 1e-6 else H.check(cells_mask(out_, q.get("cells") or [q.get("hs") or []]), pull))
     return out
+
+
+def behind(held):
+    """What these pieces hook behind, in words: the model, the rubber edge of a skin made in halves, or both."""
+    at = {h.get("behind", "model") for h in held if h}
+    return "the rubber edge" if at == {"edge"} else "the model" if at <= {"model"} else "the model and the rubber edge"
 
 
 def suggest_more_cuts(latex_obj, pieces, next_id, max_pieces=6, draft_deg=2.0, frame=None,

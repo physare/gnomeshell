@@ -909,8 +909,33 @@ def join(outer, P, name="SKIN_FLANGED"):
         raise RuntimeError("Could not make room for the rubber flanges in the mother mold. Move the cut a little and try again.")
     o.data.transform(P["F"])
     o.data.update()
+    o = _in_order(o, name)
     o.hide_render = True
     return o
+
+
+def _in_order(o, name):
+    """The same solid with its triangles in a set order. The booleans give them
+    in another one every time, and what catches is judged at spots picked in
+    that order: the Cuts tab, the advisor and the build have to pick the same."""
+    co, tris = ms._world_tris(o)
+    tris = np.asarray(tris)
+    first = np.argmin(tris, axis=1)
+    tris = np.stack([tris[np.arange(len(tris)), (first + k) % 3] for k in range(3)], 1)
+    tris = tris[np.lexsort((tris[:, 2], tris[:, 1], tris[:, 0]))]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(np.asarray(co, float).tolist(), [], tris.tolist())
+    me.update()
+    ms._remove(o)
+    return ms._new_obj(name, me)
+
+
+def edged(latex, outer, spec, thick, clear, data, settings, spouts=(), vol=None, progress=None, name="SKIN_EDGED"):
+    """The outside of the skin (outer) with both rubber edges and their keys on
+    it, as the mother mold meets them: what the Cuts tab and the advisor count
+    on, so they and the build say the same. Raises RuntimeError where no flange
+    can be made along that cut."""
+    return join(outer, plan(latex, spec, thick, clear, data, settings, spouts, vol, None, progress), name)
 
 
 def halves(latex, P, spouts=(), progress=None):

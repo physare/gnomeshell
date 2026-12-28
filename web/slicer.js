@@ -17,7 +17,8 @@ import { catchingOf } from "./hidden.js";
 const V3 = THREE.Vector3;
 
 // Points through the shell (the box minus the latex), on a grid in the box's frame.
-export function shellVoxels(tri, verts, T0, target = 120000) {
+export function shellVoxels(tri, T0, target = 120000) {
+  const verts = tri.pos;
   const F = T0.frame, lo = T0.boxLo, hi = T0.boxHi;
   const vol = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
   const h = Math.cbrt(vol / target);
@@ -464,7 +465,7 @@ export async function splitWorst(ctx, start, cb, vox) {
 //       nextId(), say(text) (async)}
 function prepare(ctx) {
   const T0 = evaluate([ctx.first], ctx.tri, ctx.verts, ctx.opts), F = T0.frame;
-  const vox = shellVoxels(ctx.tri, ctx.verts, T0);
+  const vox = shellVoxels(ctx.tri, T0);
   const wt = faceSample(ctx.tri);
   const cb = { ...catchBits(ctx.tri, pullDirs(), ctx.tol, wt), wt };
   // a level cut first in the list leans 0.1° toward the box's front, so the box keeps its turn
@@ -481,7 +482,7 @@ export async function suggestMore(ctx, start) {
   await ctx.say?.("Mapping the shell");
   const { env, vox, cb } = prepare(ctx);
   const total = ctx.tri.total;
-  return (await splitWorst(env, start, cb, vox)).map((st) => ({ cuts: st.cuts, pieces: st.T.pieces.length, over: 100 * st.T.bad / total, locked: st.T.locked.length }));
+  return (await splitWorst(env, start, cb, vox)).map((st) => ({ cuts: st.cuts, pieces: st.T.pieces.length, over: 100 * st.T.bad / ctx.tri.whole, locked: st.T.locked.length }));
 }
 export async function sliceShell(ctx) {
   const total = ctx.tri.total;
@@ -499,7 +500,7 @@ export async function sliceShell(ctx) {
   for (const L of layouts) {
     const T = L.T || ctx.compute(L.cuts, []);
     const shares = pieceShares(T, vox);
-    const r = { how: L.how, cuts: L.cuts, pieces: T.pieces.length, over: 100 * T.bad / total, locked: T.locked.length, minShare: Math.min(...shares) };
+    const r = { how: L.how, cuts: L.cuts, pieces: T.pieces.length, over: 100 * T.bad / ctx.tri.whole, locked: T.locked.length, minShare: Math.min(...shares) };
     r.ok = !r.locked && r.minShare >= ctx.minFrac - 0.005 && r.pieces <= ctx.maxPieces;
     r.score = r.over + ctx.penalty * r.pieces + (r.ok ? 0 : 1000);
     const k = `${r.pieces}|${r.over.toFixed(2)}`;

@@ -135,8 +135,8 @@ export function hanging(places, show, tri) {
   }
   return hit;
 }
-function hangItems(places, show, size, tri, pos) {
-  const hit = hanging(places, show, tri);
+function hangItems(places, show, size, tri) {
+  const pos = tri.pos, hit = hanging(places, show, tri);
   if (!hit.length) return [];
   const xyz = new Float32Array(hit.length * 9); hit.forEach((i, k) => xyz.set(pos.subarray(i * 9, i * 9 + 9), k * 9));
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
@@ -150,12 +150,12 @@ function hangItems(places, show, size, tri, pos) {
 }
 
 // what a reason's "show" stands for on this model, or an empty list when there is nothing to point at
-export function markItems(places, show, size, tri, pos) {
+export function markItems(places, show, size, tri) {
   if (!places || !show) return [];
   if (show.what === "gaps") return gapItems(places, size);
   if (show.what === "thin") return thinItems(places, size, tri);
   if (show.what === "hooks") return hookItems(places, show, size, tri);
-  if (show.what === "overhang") return hangItems(places, show, size, tri, pos);
+  if (show.what === "overhang") return hangItems(places, show, size, tri);
   return seamItems(places, show, size);
 }
 // the same question without drawing: decides which reasons can be pressed

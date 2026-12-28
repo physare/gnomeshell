@@ -124,7 +124,7 @@ let latexMesh = null, latexTri = null, latexBins = null;
 // what the shell is worked out from: the scan itself, or for an original the outside of the skin planned over it.
 // The inside (concrete, air, insert, seam cards, webs, paint mask, printer parts) stays on latexMesh.
 let outMesh = null, outTri = null, outBins = null;
-const outPos = () => outMesh.geometry.attributes.position.array;
+const outPos = () => (EDGES?.skin || outMesh).geometry.attributes.position.array; // the skin without rubber edges: the shell's box and the places of the cuts go by it
 const latexPos = () => latexMesh.geometry.attributes.position.array;
 const loader = new STLLoader();
 
@@ -189,7 +189,7 @@ const snapshot = () => JSON.stringify({ cuts: S.cuts, nextId: S.nextId, joins: S
 // call before changing the layout; a run of changes with the same key (one
 // slider drag) is one step back
 // the overhang right now, so the readout in the view can show what a change did
-const curPct = () => (S.T && outTri && S.cuts.length ? 100 * S.T.bad / outTri.total : null);
+const curPct = () => (S.T && outTri && S.cuts.length ? 100 * S.T.bad / outTri.whole : null);
 function mark(key) {
   if (!sliceApplying) $("#sliceAlts").hidden = true;
   const now = performance.now();
@@ -325,11 +325,12 @@ function compute(cuts = S.cuts, joins = S.joins, pulls = S.pulls) {
   countCatching(T, outTri, tol());
   const { order, locked } = removalOrder(T, T.adj, T.pull);
   T.order = order; T.locked = locked;
-  T.cost = T.bad + locked.length * 0.05 * outTri.total;
+  T.cost = T.bad + locked.length * 0.05 * outTri.whole;
   return T;
 }
 function refresh(o = {}) {
   if (!latexMesh || !latexTri) return;
+  edgesUse();
   const T = compute();
   S.T = T;
   measureRoom(T);
@@ -409,12 +410,12 @@ function paintPlain(m, col) {
 // wrong way does not say it, so the engine looks, a moment after the last change.
 let heldKey = "", heldT = 0, heldNow = null;
 function askHeld(T) {
-  const pieces = S.cuts.length ? T.pieces.map((P, i) => ({ ...pieceSpec(T, P), pull: T.pull[i].toArray() })) : [], key = pieces.length ? JSON.stringify([S.scan?.name, S.scan?.skin, outTri.n, pieces]) : "";
+  const pieces = S.cuts.length ? T.pieces.map((P, i) => ({ ...pieceSpec(T, P), pull: T.pull[i].toArray() })) : [], key = pieces.length ? JSON.stringify([S.scan?.name, S.scan?.skin, outMesh.uuid, pieces]) : "";
   if (key === heldKey) return;
   heldKey = key; heldNow = null; clearTimeout(heldT);
   if (!key) return;
   const ask = async (tries) => {
-    const r = busyNow() ? { busy: true } : await api("/api/held", { pieces }).catch(() => null);
+    const r = busyNow() ? { busy: true } : await api("/api/held", { pieces, two_piece: edgesOn() ? EDGES.spec : null }).catch(() => null);
     if (heldKey !== key || !r) return;
     if (r.busy) { if (tries) heldT = setTimeout(ask, 3000, tries - 1); return; }
     heldNow = r.held; if (S.T) overNote(S.T);
@@ -422,23 +423,26 @@ function askHeld(T) {
   heldT = setTimeout(ask, 900, 20);
 }
 function overNote(T) {
-  const pct = S.cuts.length ? (100 * T.bad / outTri.total) : null, badBy = T.badBy;
+  const pct = S.cuts.length ? (100 * T.bad / outTri.whole) : null, badBy = T.badBy;
   let worst = -1; badBy.forEach((b, i) => { if (worst < 0 || b > badBy[worst]) worst = i; });
   const where = worst >= 0 && badBy[worst] > 0.25 * T.bad && T.pieces.length > 1 ? ` Most of it is on piece ${worst + 1}.` : "";
-  const held = (heldNow || []).map((h, i) => h && { n: i + 1, d: h.depth_mm }).filter(Boolean), one = held.length === 1;
-  $("#overNote").textContent = pct === null ? "Add a cut to see what would catch." :
-    held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ").replace(/, (\d+)$/, " and $1")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind the model. ` +
+  const held = (heldNow || []).map((h, i) => h && { n: i + 1, d: h.depth_mm, at: h.behind || "model" }).filter(Boolean), one = held.length === 1;
+  const at = held.every((h) => h.at === "edge") ? "the rubber edge" : held.every((h) => h.at === "model") ? "the model" : "the model and the rubber edge"; // as mold_shell.behind says it
+  const edge = pct === null || !S.two?.on ? "" : edgesOn() ? " The rubber edges of the two-piece skin are counted." : EDGES.wait ? " The rubber edges of the two-piece skin are still being worked out, so they are not counted yet." :
+    EDGES.why ? ` The rubber edges are not counted, because no flange can be made along the parting cut. ${EDGES.why}` : "";
+  $("#overNote").textContent = (pct === null ? "Add a cut to see what would catch." :
+    held.length ? `${one ? "Piece" : "Pieces"} ${held.map((h) => h.n).join(", ").replace(/, (\d+)$/, " and $1")} would hook up to ${Math.max(...held.map((h) => h.d))} mm behind ${at}. ` +
       (S.settings.piece_room !== false ? `The build leaves a hollow there to fill, so ${one ? "it pulls" : "they pull"} off. A cut nearer the hook makes it smaller.` : `A rigid shell will not come off. Split ${one ? "that piece" : "those pieces"} or change ${one ? "its arrow" : "their arrows"}.`) :
     pct < 0.5 ? "Every piece pulls straight off." :
     heldNow && pct >= 2 ? "Red areas catch, but no piece hooks: each comes off when it is eased 2 mm to the side." + where :
     pct < 2 ? "A few small spots. Latex will flex past these." + where :
     pct < 10 ? "Red areas would catch: they face the wrong way for their piece, or another part is in front of them." + where + " Split that piece, drag its arrow, or optimize a cut." :
-    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.";
+    "A lot would catch." + where + " Try Suggest cuts, or split the worst piece.") + edge;
 }
 function meter(T) {
   drawLabels(T); autosaveSoon();
   const bad = T.bad, badBy = T.badBy;
-  const pct = S.cuts.length ? (100 * bad / outTri.total) : null;
+  const pct = S.cuts.length ? (100 * bad / outTri.whole) : null;
   const m = $("#meter");
   $("#overPct").textContent = pct === null ? "–" : pct.toFixed(1) + "%";
   $("#overBar").style.width = pct === null ? "0" : Math.min(100, pct * 4) + "%";
@@ -932,7 +936,7 @@ $("#bestCut").onclick = () => withBusy("Finding the best first cut", async () =>
   if (S.cuts.length) { c.parent = S.cuts[0].parent; S.cuts[0] = c; } else S.cuts.push(c);
   placeFromPoint(c, point); c.auto = true;
   S.active = c.id; S.selCuts = new Set([c.id]); renderCuts(); refresh();
-  if (was === JSON.stringify([c.kind, c.az, c.tilt, +c.pos.toFixed(3)])) toast(`Cut 1 is already the best first cut (${slicePct(100 * compute([{ ...c, parent: null }], [], {}).bad / outTri.total)} overhang on its own).`, true);
+  if (was === JSON.stringify([c.kind, c.az, c.tilt, +c.pos.toFixed(3)])) toast(`Cut 1 is already the best first cut (${slicePct(100 * compute([{ ...c, parent: null }], [], {}).bad / outTri.whole)} overhang on its own).`, true);
 });
 // ------------------------------------------------------------ slice it for me
 // Overhang (as a % of the latex) one more piece has to save to be worth it.
@@ -969,12 +973,13 @@ function applySlice(r, beforePct) {
   S.active = null; S.selCuts.clear(); S.selSegs.clear(); S.selPieces.clear();
   renderCuts(); refresh();
   $$("#sliceAlts button").forEach((b) => b.classList.toggle("on", b._r === r));
-  toast(`${r.pieces} pieces: ${sliceHow(r)}. Overhang ${beforePct != null ? slicePct(beforePct) + " → " : ""}${slicePct(100 * S.T.bad / outTri.total)}, smallest piece ${Math.round(100 * r.minShare)}% of the shell.`, true);
+  toast(`${r.pieces} pieces: ${sliceHow(r)}. Overhang ${beforePct != null ? slicePct(beforePct) + " → " : ""}${slicePct(100 * S.T.bad / outTri.whole)}, smallest piece ${Math.round(100 * r.minShare)}% of the shell.`, true);
 }
 $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
   if (!S.T || !latexTri) throw new Error("Load a scan first.");
-  const beforePct = S.cuts.length ? 100 * S.T.bad / outTri.total : null;
-  let first = S.cuts[0] ? { ...S.cuts[0], parent: null } : null;
+  const beforePct = S.cuts.length ? 100 * S.T.bad / outTri.whole : null;
+  const parting = S.two?.on && skinIs() ? twoPick()?.c : null; // a two-piece skin parts there, so every layout has to
+  let first = parting || S.cuts[0] ? { ...(parting || S.cuts[0]), parent: null } : null;
   if (!first) {
     const sg = await api("/api/suggest", { max_tilt: S.settings.max_tilt_deg });
     const { c, point } = cutFromSuggestion(sg);
@@ -985,7 +990,7 @@ $("#sliceAuto").onclick = () => withBusy("Slicing the shell", async () => {
   const ctx = sliceCtx(first);
   let res;
   try { res = await sliceShell(ctx); } finally { S.cuts = ctx.saved.cuts; S.joins = ctx.saved.joins; S.pulls = ctx.saved.pulls; }
-  const ok = res.filter((r) => r.ok);
+  const ok = res.filter((r) => r.ok && (!parting || r.cuts.some((c) => c.parent == null && c.kind === first.kind && c.az === first.az && c.tilt === first.tilt && c.pos === first.pos)));
   if (!ok.length) { refresh(); throw new Error(`Every layout had a piece smaller than ${Math.round(ctx.minFrac * 100)}% of the shell. Lower Minimum piece in Settings and try again.`); }
   // the best layout for each number of pieces, to switch between
   const byCount = new Map();
@@ -1031,9 +1036,10 @@ let optRun = null;
 async function optimize(id, fields) {
   if (optRun) return;
   const c = cutById(id); if (!c) return;
+  if (edgesOn() && twoPick()?.c.id === id) { EDGES.key = ""; edgesOut(null); } // the rubber edges stand along this very cut: they are worked out again once it has its place
   const i = cutIndex(id);
   mark(null);
-  const total = outTri.total;
+  const total = outTri.whole;
   const before = compute();
   const was = { az: c.az, tilt: c.tilt, pos: c.pos };
   optRun = { cancel: false };
@@ -1061,7 +1067,7 @@ async function optimize(id, fields) {
     `Cut ${i + 1} already had its best ${what}.`, true);
 }
 async function lineSearch(c, f, say) {
-  const total = outTri.total;
+  const total = outTri.whole;
   const tm = Math.min(tiltMax(c), +S.settings.max_tilt_deg || 45);
   const spec = f === "az" ? { lo: 0, hi: 180 - 7.5, step: 7.5, min: 0.5, span: 90, wrap: true } :
     f === "tilt" ? { lo: -tm, hi: tm, step: 5, min: 0.5, span: 2 * tm } : { lo: 0.04, hi: 0.96, step: 0.04, min: 0.004, span: 1 };
@@ -3363,6 +3369,7 @@ const skinMM = () => (skinIs() ? S.scan.skin.thickness_mm + S.scan.skin.clearanc
 function skinClear() {
   dispose(groups.skin); groups.skin.clear(); skinLook = null;
   outMesh = latexMesh; outTri = latexTri; outBins = latexBins;
+  edgesClear();
 }
 async function skinLoad() {
   skinClear(); skinFill();
@@ -3586,8 +3593,8 @@ function advMeasured(r) {
     ["Surface", `${(m.area_mm2 / 100).toFixed(0)} cm²`], [r.insert_mm3 ? "Cast weight, around the insert" : "Cast weight", r.cast_kg == null ? "unknown" : advKg(r.cast_kg)],
     ["Overhang, lifted straight off", pc(m.lift_pct)], ["Overhang, 2 pieces", pc(one[1])]];
   if (last !== one) rows.push([`Overhang, ${last[0]} pieces`, pc(last[1])]);
-  const M = m.mother, cut = M.cuts.at(-1), hooks = M.hooks[cut[0]];
-  if (M.on_skin) rows.push([`Overhang on the planned skin, ${cut[0]} pieces`, pc(cut[1])]);
+  const M = m.mother, own = r.methods[0].seam.id === "two_piece" && r.methods[0].mothers.length ? M.two : null, cut = own ? own.cuts : M.cuts.at(-1), hooks = own ? own.hooks : M.hooks[cut[0]];
+  if (M.on_skin) rows.push([`Overhang on the planned skin${own?.edges ? " with its rubber edges" : ""}, ${cut[0]} pieces`, pc(cut[1])]);
   rows.push(["Mother mold pieces that hook", hooks.length ? `${hooks.length} of ${cut[0]}, up to ${Math.max(...hooks.map((h) => h.depth_mm))} mm` : "none"]);
   rows.push(["Stretch to come off whole", `${m.stretch.toFixed(1)}×`], ["Closed gaps", m.gaps_cm2.length ? `${m.gaps_cm2.length} (${m.gaps_cm2.map((g) => `${g} cm²`).join(", ")})` : "none"],
     ["Thin parts", m.thin_pct ? `${pc(m.thin_pct)} of the surface` : "none"], [r.relief ? "Thinnest part of the figure" : "Thinnest", m.thinnest == null ? (r.relief ? "nothing stands free of the backing" : "unknown") : `${m.thinnest} mm`],
@@ -3650,12 +3657,19 @@ function advPlace(key) { // under the picked reason: each place, and the way on 
 function advMarks() { // drawn again whenever the advice or the pick changes
   const r = ADV.r, P = r?.places, sel = ADV.sel, first = r?.methods[0];
   $("#tMarksRow").hidden = !P;
-  const key = P ? `${sel ? JSON.stringify(showOf(sel.key)) : "all|" + JSON.stringify(first.seam_show)}` : "";
+  const show = sel && P ? showOf(sel.key) : null, rim = show?.two && r.measures.mother?.two?.edges && ["overhang", "hooks"].includes(show.what) ? { point: P.upright[0].point, normal: P.upright[0].normal } : null;
+  const edged = rim && EDGES.off.find((x) => x.key === edgeKey(rim) && x.mesh);
+  if (rim && !edged) edgesOf(rim).then((x) => { if (x?.mesh && ADV.sel === sel && ADV.r === r) advMarks(); }); // the mother mold was judged with the rubber edges on: drawn again on them once they are here
+  const key = P ? `${edged ? "edges|" : ""}${sel ? JSON.stringify(show) : "all|" + JSON.stringify(first.seam_show)}` : "";
   if (key !== MARKS.key || P !== MARKS.P) {
     dispose(groups.marks); groups.marks.clear(); MARKS.key = key; MARKS.P = P; MARKS.items = [];
     if (P && latexTri) {
-      const of = (s) => (s?.of === "mother" ? markItems(P, s, markSize(), outTri, outPos()) : markItems(P, s, markSize(), latexTri, latexPos())); // a mother mold lies on the skin
+      const of = (s) => (s?.of === "mother" ? markItems(P, s, markSize(), edged?.tri || EDGES.plain?.tri || outTri) : markItems(P, s, markSize(), latexTri)); // a mother mold lies on the skin
       MARKS.items = sel ? of(showOf(sel.key)) : [...of({ what: "gaps" }), ...of(first.seam_show)];
+      if (edged && MARKS.items.length) { // the edges themselves, faintly, or what is marked on them hangs in the air
+        const look = new THREE.Mesh(edged.mesh.geometry.clone(), new THREE.MeshStandardMaterial({ color: SKIN_COL, transparent: true, opacity: 0.22, roughness: 0.6, depthWrite: false }));
+        look.renderOrder = 2; MARKS.items[0].objs.push(look);
+      }
       MARKS.items.forEach((x) => x.objs.forEach((o) => groups.marks.add(o)));
     }
   }
@@ -3724,26 +3738,27 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
-  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null); showTab("cuts"); }
+  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null, s.two && ADV.r.measures.mother.two?.edges && skinIs()); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
-function advCuts(list, parts) { // parts: the way each piece comes off, for its arrow; the suggested cuts in place of the ones there; Ctrl+Z brings those back
+function advCuts(list, parts, two) { // two: they are for a two-piece skin, so its rubber edges count. parts: the way each piece comes off, for its arrow; the suggested cuts in place of the ones there; Ctrl+Z brings those back
   const had = S.cuts.length;
   mark(null);
   S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
+  if (two && S.cuts.length) S.two = { ...twoDefaults(), ...S.two, on: true, cut: S.cuts[0].id };
   renderCuts(); refresh();
   if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
   autosaveSoon();
-  toast(`Put in the ${advPlural(list.length, "suggested cut")}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
+  toast(`Put in the ${advPlural(list.length, "suggested cut")}${two ? " and turned on the two-piece skin" : ""}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
 // ---- the preview of a method's finished pieces (pieces.js draws it, engine/pieces.py makes them)
 // What to show for a method: what is set up here, and the advisor's suggestion for what isn't. Nothing is changed or saved.
 var PIECES = null, suggestedT = { key: null, T: null }; // var: the render loop runs before this line
 const cutsSet = () => S.cuts.length > 0 && !(S.cuts.length === 1 && S.cuts[0].auto); // more than the one cut every scan starts with
-function suggestedPlan(list) { // the suggested cuts, worked out as if they were on the Cuts tab
-  const key = JSON.stringify([list, S.settings.draft_deg, S.settings.wall_mm]) + outMesh.uuid;
-  if (suggestedT.key !== key) { const T = compute(cutsFrom(list), [], {}); T.slicePlans = []; suggestedT = { key, T }; }
+function suggestedPlan(list, parts) { // the suggested cuts, worked out as if they were on the Cuts tab. parts: the engine's own way off for each piece, where it counted the rubber edges
+  const key = JSON.stringify([list, parts, S.settings.draft_deg, S.settings.wall_mm]) + outMesh.uuid;
+  if (suggestedT.key !== key) { const cuts = cutsFrom(list); let T = compute(cuts, [], {}); if (parts?.length === T.pieces.length) T = compute(cuts, [], Object.fromEntries(T.pieces.map((p, i) => [p.id, parts[i].pull]))); T.slicePlans = []; suggestedT = { key, T }; }
   return suggestedT.T;
 }
 function piecesArgs(id, pick) {
@@ -3761,7 +3776,7 @@ function piecesArgs(id, pick) {
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
   const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && M.two?.length ? M.two : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
   const parts = rigid && needs && from === "suggested" ? plasterParts(x) : null;
-  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list);
+  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list, two && !ownTwo ? M.two_overhang : null);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
   const pieces = parts ? plasterPieces(parts) : a.pieces.map(({ slice, ...p }) => p);
@@ -4288,8 +4303,68 @@ function twoSpec() { // what a build gets, or null
   const x = S.two?.on && S.scan && skinIs() ? twoPick() : null;
   return x ? { point: x.inf.n.clone().multiplyScalar(x.inf.d).toArray(), normal: x.inf.n.toArray() } : null;
 }
-const twoKey = () => JSON.stringify([twoSpec(), skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
+const twoKey = (spec = twoSpec()) => JSON.stringify([spec, skinIs() ? [S.scan.skin.thickness_mm, S.scan.skin.clearance_mm, S.scan.skin.material] : 0, ADV.opt?.limits.filter((l) => /^(flange_|thin_skin|waste)/.test(l.id)).map((l) => l.value),
   ...["flange_w_mm", "flange_t_mm", "flange_gap_mm", "bed_mm", "bed_d_mm", "bed_h_mm", "draft_deg", "pour_extend_mm", "pour_flare_deg"].map((k) => S.settings?.[k])]);
+// ---- the rubber edges on the Cuts tab
+// With the two-piece skin on, what catches is counted on the skin with its
+// edges and keys, the surface the engine carves the shell round. The engine
+// makes it a moment after the parting cut stops moving; until then, and where
+// no flange can be made, the skin alone is counted, and the note says so.
+var EDGES = { key: "", skin: null, had: null, wait: false, why: null, spec: null, timer: 0, off: [] }; // skin: the plain skin's mesh while the one with edges stands in for it
+const edgesOn = () => !!EDGES?.skin;
+const edgeKey = (spec) => `${S.scan?.name}|${twoKey(spec)}`;
+async function edgesOf(spec) { // the skin parted along this cut with its edges on: { mesh, tri, bins } or { why }
+  const key = edgeKey(spec), had = EDGES.off.find((x) => x.key === key);
+  if (had) return had;
+  const r = busyNow() ? { busy: true } : await api("/api/edges", { two_piece: spec }).catch(() => null);
+  if (!r || r.busy) return null;
+  const got = { key, why: r.why || null };
+  if (r.url) {
+    const g = await loadSTL(r.url).catch(() => null); if (!g) return null;
+    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
+    got.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }));
+    got.tri = prepTriangles(g.attributes.position.array); got.bins = binFaces(got.tri);
+    got.tri.whole = (EDGES.skin ? EDGES.plain.tri : outTri).total; // the share that catches is of the skin itself, so edges can only add to it
+  }
+  EDGES.off.push(got);
+  if (EDGES.off.length > 2) { const i = EDGES.off.findIndex((x) => x.mesh !== outMesh || !x.mesh), [old] = EDGES.off.splice(i, 1); old.mesh?.geometry.dispose(); }
+  return got;
+}
+function edgesOut(got) { // put the skin with its edges in place of the plain one, or with null the plain one back
+  const now = EDGES.skin ? outMesh : null; if ((got?.mesh || null) === now) return;
+  if (now) groups.skin.remove(now);
+  if (got?.mesh) {
+    if (!EDGES.skin) { EDGES.skin = outMesh; EDGES.plain = { tri: outTri, bins: outBins }; groups.skin.remove(outMesh); }
+    outMesh = got.mesh; outTri = got.tri; outBins = got.bins;
+  } else { outMesh = EDGES.skin; outTri = EDGES.plain.tri; outBins = EDGES.plain.bins; EDGES.skin = EDGES.plain = null; }
+  groups.skin.add(outMesh);
+  pullCache = {}; heldKey = ""; heldNow = null;
+}
+function edgesClear() { // another model or skin
+  if (!EDGES) return;
+  clearTimeout(EDGES.timer);
+  EDGES.off.forEach((x) => x.mesh?.geometry.dispose());
+  Object.assign(EDGES, { key: "", skin: null, plain: null, wait: false, why: null, spec: null, off: [] });
+}
+function edgesUse() { // before anything is counted: the surface that goes with the two-piece skin as it is set
+  if (!EDGES || outMesh === latexMesh) return; // no planned skin
+  const spec = S.two?.on && !twoTrouble() && S.scan.watertight ? twoSpec() : null, key = spec ? edgeKey(spec) : "";
+  if (key === EDGES.key) return;
+  clearTimeout(EDGES.timer);
+  const had = key && EDGES.off.find((x) => x.key === key);
+  Object.assign(EDGES, { key, spec, wait: !!key && !had, why: had?.why || null });
+  edgesOut(had || null);
+  if (!key || had) return;
+  const ask = async (tries) => {
+    const got = await edgesOf(spec);
+    if (EDGES.key !== key) return;
+    if (!got && tries) { EDGES.timer = setTimeout(ask, 2000, tries - 1); return; }
+    Object.assign(EDGES, { wait: false, why: got?.why || (got ? null : "They could not be worked out.") });
+    edgesOut(got); refresh({ keepHandle: true });
+  };
+  EDGES.timer = setTimeout(ask, 700, 30);
+}
+async function edgesSettled() { for (let i = 0; EDGES.wait && i < 300; i++) await new Promise((r) => setTimeout(r, 200)); }
 const twoFresh = () => !!TWO?.r?.previews && !!S.two?.on && TWO.key === twoKey();
 function twoTake(v) { // undo, a saved layout, or a scan opened again
   S.two = { ...twoDefaults(), ...v };
@@ -5090,13 +5165,14 @@ const ROOM = { key: null, base: null, mesh: null, tight: false, grown: 0, timer:
 const shellBox = (T) => ROOM.box ? { lo: ROOM.box.slice(0, 3), hi: ROOM.box.slice(3) } : ({ lo: [T.boxLo[0] - ROOM.grown, T.boxLo[1] - ROOM.grown, T.boxLo[2]], hi: [T.boxHi[0] + ROOM.grown, T.boxHi[1] + ROOM.grown, T.boxHi[2]] });
 function measureRoom(T) {
   const s = S.settings;
-  if (ROOM.mesh !== outMesh.uuid) Object.assign(ROOM, { mesh: outMesh.uuid, base: null, tight: false, grown: 0, box: null });
+  const mesh = (EDGES.skin || outMesh).uuid;
+  if (ROOM.mesh !== mesh) Object.assign(ROOM, { mesh, base: null, tight: false, grown: 0, box: null });
   const two = twoFresh() ? twoSpec() : null; // once it is worked out, so this doesn't hold up the engine
   const flaps = flapSpecs();
   if (flaps === null) return; // it comes back once the cards are worked out
   if (ROOM.box && !two && !flaps.length) Object.assign(ROOM, { box: null, base: null, key: null });
   const none = contourStyle() || (!(+s.holes_per_corner >= 1) && !two && !flaps.length) || !S.cuts.length;
-  const base = none ? "" : JSON.stringify([outMesh.uuid, T.frame.ex.toArray(), T.frame.ey.toArray(),
+  const base = none ? "" : JSON.stringify([mesh, T.frame.ex.toArray(), T.frame.ey.toArray(),
     ...["wall_mm", "bottom_trim_mm", "hole_d_mm", "holes_per_corner", "hole_edge_mm", "channel_pairs", "pair_gap_mm", "pour_extend_mm", "pour_flare_deg"].map((k) => s[k]), two && TWO.key, flaps.length ? SEAM.info.key : 0]);
   const cuts = none ? [] : engineCuts(T), key = base + (ROOM.base === base && !ROOM.tight ? "" : JSON.stringify(cuts));
   if (key === ROOM.key) return;
@@ -5121,6 +5197,7 @@ function shellArgs(T, cuts = engineCuts(T)) { // the cuts and pieces as a build 
 }
 async function startBuild(slicesOnly, send, checked, cards) { // cards: the seam cards to build, once any trouble with them is settled
   if (!S.cuts.length || !S.T) { toast("Add at least one cut first."); return; }
+  if (EDGES.wait) { toast("Working out the rubber edges first.", true); await edgesSettled(); } // the pieces' ways off go by them
   if (S.scan && !S.scan.watertight) { toast($("#scanWarnText").textContent); showTab("scan"); return; }
   const T = S.T;
   if (T.locked.length) { toast(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows first.`); return; }
