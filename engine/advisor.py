@@ -13,8 +13,6 @@ import json
 import math
 import os
 
-import keepoff
-
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mold_materials.json")
 DEFAULTS = {"casting": "concrete", "casts": 10, "original": "unknown"}
 RUBBERS = ("latex", "urethane_brush", "silicone_brush", "urethane_pour", "silicone_pour")
@@ -302,6 +300,14 @@ def _seam_skin(m, L, rub):
         {"what": "upright", "limbs": own, "bent": True}
 
 
+def said_places(ids, all_):
+    """ "the marked place", "marked place 2" or "marked places 1 and 3", for a sentence."""
+    if all_ <= 1:
+        return "the marked place"
+    t = [str(i) for i in ids]
+    return f"marked place {t[0]}" if len(t) == 1 else f"marked places {', '.join(t[:-1])} and {t[-1]}"
+
+
 def _keeps_off(sc, m, seam_):
     """Whether this method's seam keeps off the places marked by hand, among the reasons. It takes no points: a crossed place is a choice, not a fault of the material."""
     k = m.get("kept_off")
@@ -310,7 +316,7 @@ def _keeps_off(sc, m, seam_):
     one = "the marked place" if k["places"] == 1 else "every marked place"
     ids = k["slit"] and [0] if seam_ == "slit" else sorted({*k["upright"], *(k["more"] if seam_ == "multi_piece" else [])}) if seam_ in KINDS else []
     if ids:
-        what = "the marked place" if k["places"] == 1 else "a marked place" if ids == [0] else keepoff.said(ids, k["places"])
+        what = "the marked place" if k["places"] == 1 else "a marked place" if ids == [0] else said_places(ids, k["places"])
         sc.note(f"No {'side for the slit' if seam_ == 'slit' else 'seam that was tried'} keeps off {one}, so the seam crosses {what}.", False)
     else:
         sc.note(f"The {'cuts keep' if seam_ == 'plaster' else 'seam keeps'} off {one}.")
@@ -323,12 +329,12 @@ def line_words(R):
     kept = R.get("kept_off") or {}
     still = kept.get("bent" if R["worth"] else "flat")
     less = R["worth"] and "kept" in R["why"] and still
-    over = f" {'It crosses less of' if less else 'It still crosses'} {keepoff.said(still, kept['places'])}{', but does not get past it' if less else ''}. Another parting cut may keep off." if still else ""
+    over = f" {'It crosses less of' if less else 'It still crosses'} {said_places(still, kept['places'])}{', but does not get past it' if less else ''}. Another parting cut may keep off." if still else ""
     if not R["worth"]:
         return "The flat cut stays: no line that follows the shape is clearly better." + over
     out = []
     if "kept" in R["why"] and not still:
-        out.append(f"goes around {keepoff.said([i for i in kept['flat'] if i not in kept['bent']], kept['places'])}")
+        out.append(f"goes around {said_places([i for i in kept['flat'] if i not in kept['bent']], kept['places'])}")
     if "gap" in R["why"]:
         n = R["gaps"][1] - R["gaps"][0]
         out.append(f"runs through {n} closed gap{'s' if n > 1 else ''} the flat cut misses")

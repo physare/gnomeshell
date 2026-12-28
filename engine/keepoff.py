@@ -156,14 +156,6 @@ class KeepOff:
         return any(len(p) and float(min(((fine[i:i + 500, None] - p[None]) ** 2).sum(2).min() for i in range(0, len(fine), 500))) < (CLEAR + 0.6 * g) ** 2 for p, g in zip(self.pts, self.gap))
 
 
-def said(ids, all_):
-    """ "the marked place", "marked place 2" or "marked places 1 and 3", for a sentence."""
-    if all_ <= 1:
-        return "the marked place"
-    t = [str(i) for i in ids]
-    return f"marked place {t[0]}" if len(t) == 1 else f"marked places {', '.join(t[:-1])} and {t[-1]}"
-
-
 # ---- the places in use
 
 provider = None  # the app's own: gives the places of the model that is loaded

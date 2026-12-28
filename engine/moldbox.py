@@ -509,7 +509,7 @@ def plan(latex, spec, data, settings, spouts=(), measured=None, progress=None):
         n, K = P["normal"], keepoff.now()
         over = K.crossed(P["point"], n) if K else []
         if over:
-            P["notes"].append(f"The halves part across {keepoff.said(over, len(K))}." + ("" if spec.get("parting") else " No upright cut that was tried keeps off."))
+            P["notes"].append(f"The halves part across {advisor.said_places(over, len(K))}." + ("" if spec.get("parting") else " No upright cut that was tried keeps off."))
         cen, nrm, area = ms._tri_data(co, tris)
         d = P["point"].dot(n)
         # The bed opens straight up from the lowest point of whatever is under the

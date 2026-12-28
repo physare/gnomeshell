@@ -1,7 +1,7 @@
 """Tests for places marked by hand that no seam should cross (keepoff.py), on
 made-up originals where it is known which cut crosses and which does not.
 
-    python engine/tests/test_keepoff.py [Marked|Cuts|Line|Seams|App ...]
+    python engine/tests/test_keepoff.py [Marked|Cuts|Line|Seams|Screen|App ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -10,6 +10,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -258,6 +259,56 @@ class Seams(unittest.TestCase):
         with keepoff.keeping(marks(o, disc(o, (0, 0, 60), (0.7, -0.7, 0), 8))):
             got = seams.suggest(o, A, webs)
         self.assertEqual({k: v for k, v in got.items() if k != "kept_off"}, free)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class Screen(unittest.TestCase):
+    """The screen works out for itself what a cut crosses (web/keepoff.js): it has to agree with the engine."""
+
+    def test_both_say_the_same(self):
+        o = egg()
+        co, tris = ms._world_tris(o)
+        M = Matrix.Translation((4, 9, -2)) @ Matrix.Rotation(0.7, 4, "Y") @ Matrix.Scale(1.3, 4)  # how the model stands now, against the scan as loaded
+        now = [{"id": 1, "discs": [disc(o, (0, 0, 95), (0, -1, 0), 15)]}, {"id": 2, "discs": [disc(o, (0, 0, 95), (1, 0, 0), 10), disc(o, (0, 0, 105), (1, 0, 0), 10)]}, {"id": 5, "discs": [disc(o, (0, 0, 30), (-1, -1, 0), 8)]}]
+        kept = keepoff.moved(now, M.inverted())
+        K = keepoff.KeepOff(co, tris, now)
+        rng, cuts = np.random.default_rng(4), []
+        for _ in range(60):
+            n = rng.normal(size=3)
+            n /= np.linalg.norm(n)
+            cuts.append((n.tolist(), float(n @ (0, 0, 80) + rng.uniform(-40, 40))))
+        B = Line._found(o, marks(o, disc(o, (0, 0, 95), (1, 0, 0), 16)))
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "in.json"), "w") as f:
+                json.dump({"pos": co[tris].reshape(-1).tolist(), "kept": kept, "M": [list(r) for r in M], "cuts": cuts, "bend": B.as_dict()}, f)
+            url = "file://" + os.path.join(os.path.dirname(os.path.dirname(HERE)), "web") + "/"
+            js = f"""import {{ readFileSync }} from "node:fs"; import {{ register }} from "node:module";
+register("data:text/javascript," + encodeURIComponent(`export const resolve = (s, c, next) => (s === "three" ? {{ url: "{url}vendor/three.module.min.js", shortCircuit: true }} : next(s, c));`));
+const {{ discPart, placesAt, crossing }} = await import("{url}keepoff.js"), {{ prepTriangles, bendSide }} = await import("{url}tree.js"), {{ Vector3 }} = await import("three");
+const q = JSON.parse(readFileSync("{d}/in.json")), tri = prepTriangles(Float32Array.from(q.pos)), places = placesAt(q.kept, q.M);
+const marked = places.map((p) => ({{ id: p.id, pts: p.discs.flatMap((c) => [...discPart(tri, c).pts]) }})), area = places.map((p) => discPart(tri, p.discs[0]).area);
+const b = bendSide(q.bend), flat = {{ n: new Vector3(...q.bend.normal), d: 0, scopeHs: [] }};
+console.log(JSON.stringify({{ area, places, crossed: q.cuts.map(([n, d]) => crossing(marked, {{ n: new Vector3(...n), d, scopeHs: [] }}, null)[1]), bent: crossing(marked, flat, b)[1], flat: crossing(marked, flat, null)[1] }}));"""
+            with open(os.path.join(d, "a.mjs"), "w") as f:
+                f.write(js)
+            r = subprocess.run(["node", os.path.join(d, "a.mjs")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        np.testing.assert_allclose([c for q in got["places"] for c in q["discs"]], [c for q in now for c in q["discs"]], atol=1e-3)
+        self.assertAlmostEqual(got["area"][0], math.pi * 15 ** 2, delta=60)
+        differ = 0
+        for (n, d), said in zip(cuts, got["crossed"]):
+            mine = K.crossed(np.array(n) * d, n)
+            if said != mine:  # only where a cut just touches the edge of a place: each looks at its own spots
+                differ += 1
+                odd = set(said) ^ set(mine)
+                for i, p in zip(K.ids, K.pts):
+                    if i in odd:
+                        s = p @ np.array(n) - d
+                        self.assertLess(min(abs(s.min()), abs(s.max())), 1.0)
+        self.assertLess(differ, 6)
+        self.assertGreater(sum(bool(q) for q in got["crossed"]), 15)
+        self.assertEqual((got["flat"], got["bent"]), ([2], []))
 
 
 class App(unittest.TestCase):

@@ -1,4 +1,4 @@
 {
-  "version": "0.47.0",
-  "notes": "- The build sheet has pictures of the mold pieces without opening the preview first. The sheet opens at once, and the picture is added when it is ready.\n- After comparing two methods in the preview, the sheet of either one has a picture of both.\n- The sheet shows the photo from your newest recorded result for this model and method.\n- Untick Pictures on the sheet to print without them."
+  "version": "0.48.0",
+  "notes": "- Mark a place that no seam should cross, such as a face: click it or brush over it under Keep seams off, on the Cuts and Mold tabs. Marks can be removed, and stay in place when the model is turned, sized, undone or opened again.\n- Suggested cuts, a parting line that follows the shape, further seams, plaster mold cuts and suggested seam cards keep 3 mm away from the marks. A message says so when they cannot, and what keeping off costs in overhang.\n- The Cuts tab and the advice name the cuts that cross a mark."
 }
