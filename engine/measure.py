@@ -8,6 +8,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+import freecuts
 import mold_shell as ms
 import pour
 import room
@@ -493,6 +494,8 @@ def measure(latex_obj, settings=None, limits=None, progress=None, gaps=None, out
             out["hooks"][str(k)], _, places["hooks"][str(k)] = _hooks(latex_obj, catching, v, parts[k], s, kept, False)
         out["mother"], places["mother"] = mother(outer, s, limits, upright, out["stretch"], others=cuts, progress=say)
     out["mother"]["on_skin"] = outer is not None
+    if out["closed"]:
+        out["plaster"], places["plaster"] = freecuts.measured(co, tris, limits, back[2] if relief else None, out["lift_pct"], say)
     out["limbs_seen"] = sm["limbs_seen"]
     places["slit"] = {k: main[k] for k in ("line", "point", "out", "top")} if main["needed"] and not lifts else None
     places["limbs"] = [{k: v for k, v in o.items() if k not in ("tight", "wide")} for o in apart]

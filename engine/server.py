@@ -71,7 +71,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.41.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.43.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1620,9 +1620,10 @@ def _plaster_info(P, rep):
     data = _advisor_data()
     mat, pours, bad = data["materials"][plaster.METHOD], _box_pours(P["spec"], rep["pours_mm3"], data), plaster.faults(P, rep)
     return {"spec": P["spec"], "kind": "pieces", "suggest": "pieces", "fit": {}, "notes": rep["notes"], "material": mat["name"], "waste_pct": P["L"]["waste_pct"],
-            "ready": plaster.ready(P, rep), "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "off": plaster.off_order(P, rep),
+            "ready": plaster.ready(P, rep), "pour_air": [sum(a["mm3"] for a in q["air"]) for q in P["pours"]], "stop": bad + [plaster.fix(P)] * bool(bad), "pieces": rep["pieces"], "dams": rep["dams"], "fillers": list(rep["fillers"]), "filler_screws": sum(len(f.screws) for f in P["fillers"]), "filler_screw_mm": [P["L"]["box_wall_mm"], P["L"]["box_wall_mm"] + plaster.plasteroutside.SCREW_IN], "saved_kg": round(plaster.mix(rep["saved_mm3"], mat, P["L"]["waste_pct"])["kg"], 3),
+            "lighter_kg": round(rep["saved_mm3"] / 1e6 * mat["facts"]["density_g_cc"]["value"], 3), "off": plaster.off_order(P, rep),
             "pours": pours, "pours_mm3": [round(v, 1) for v in rep["pours_mm3"]], "pour_pieces": [rep["numbers"][k] for k in P["pour"]], "pour_from": [q["from"] for q in P["pours"]],
-            "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["sides"]] for q in P["pours"]],
+            "pour_dams": [[d for d in rep["dams"] if rep["dam_of"][d] in q["dams"]] for q in P["pours"]],
             "box_mm": rep["box_mm"], "lift_kg": round(rep["lift_mm3"] / 1e6 * mat["facts"]["wet_density_g_cc"]["value"], 3), "screws": len(P["screws"]), "screw_mm": P["L"]["box_screw_mm"],
             "straps": P["straps"], "strap_mm": P["strap_mm"], "rods": P["rods_n"], "rod_mm": P["rod_mm"], "keys": rep["keys"], "key_mm": rep["key_mm"][-1] if rep["key_mm"] else None,
             "plug": any(r["kind"] == "pour" and not r.get("own") for r in P["rods"]), "steps_mix": (raw := plaster.steps(P, rep)), "steps": plaster.with_mix(raw, pours)}
@@ -1657,7 +1658,7 @@ def _box_previews(parts, looks, stamp):
 
 
 def _box_clear():
-    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "PLASTER_", "DAM_", "CATCH_", "ORIGINAL", "ms_tmp", "ms_look"))]:
+    for o in [o for o in bpy.data.objects if o.name.startswith(("BOX_", "RUBBER_", "PLASTER_", "DAM_", "FILLER_", "CATCH_", "AIR_", "ORIGINAL", "ms_tmp", "ms_look"))]:
         ms._remove(o)
 
 
@@ -3035,8 +3036,8 @@ def _printed_now(latex, s, data):
 
 
 def _advice_key(latex, s, lim):
-    return ["places 6", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
-        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "slit_latex", "slit_urethane", "slit_silicone")]
+    return ["places 7", measure.VERSION] + measure.signature(latex) + [s[k] for k in ("draft_deg", "auto_max_pieces", "pour_from", "vent_d_mm", "vent_min_mm3", "pour_d_mm")] + \
+        [lim[k] for k in ("thin_mm", "detail_mm", "detail_share", "relief_flat", "relief_height", "rigid_ok", "plaster_catch_mm", "plaster_pieces", "box_seat_mm", "slit_latex", "slit_urethane", "slit_silicone")]
 
 
 def _advice_skin(latex):
@@ -3409,7 +3410,7 @@ def _box_inputs(latex, spec, settings):
     return json.loads(json.dumps({
         "model": _shape_key(latex), "spouts": _spouts(latex), "spec": _box_of(spec).check(spec, data),
         "settings": {k: settings.get(k) for k in ("pour_d_mm", "vent_d_mm", "vent_min_mm3", "bed_mm", "bed_d_mm", "bed_h_mm", "split_big_pieces", "peg_d_mm", "peg_len_mm", "peg_clear_mm")},
-        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_") + (("plaster_key", "plaster_catch", "plaster_dam") if _box_of(spec) is plaster else ()))}}))
+        "limits": {k: v["value"] for k, v in data["limits"].items() if k.startswith(("box_", "block_", "relief_") + (("plaster_key", "plaster_catch", "plaster_dam", "plaster_air") if _box_of(spec) is plaster else ()))}}))
 
 
 def _printed_size(parts):
@@ -3433,7 +3434,7 @@ def _built(folder):
     if last and not last.get("slices_only"):
         kind = "box" if last.get("box") else "shell"
         if (had.get(kind) or {}).get("built_at", "") < last.get("built_at", ""):
-            skip = ("rubber", "plaster", "catch", "original", "insert", "pour")
+            skip = ("rubber", "plaster", "catch", "air", "original", "insert", "pour")
             had[kind] = {"parts": [p.get("label") or part_label(p["name"]) for p in last["previews"] if p.get("kind") not in skip], "pieces": last["pieces"],
                          "plates": len(last.get("plates") or []), "split": last.get("split_pieces") or [], "order": last.get("order") or [], "built_at": last["built_at"],
                          "scan_dims": last.get("scan_dims"), "box": last.get("box"), "channels": 0, "insert": last.get("insert"), "skin": last.get("skin")}

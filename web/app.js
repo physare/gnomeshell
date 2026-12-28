@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.41.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.43.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3724,15 +3724,17 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
     S.two = { ...twoDefaults(), ...S.two, on: true }; autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
-  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s)); showTab("cuts"); }
+  } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
-function advCuts(list) { // the suggested cuts in place of the ones there; Ctrl+Z brings those back
+function advCuts(list, parts) { // parts: the way each piece comes off, for its arrow; the suggested cuts in place of the ones there; Ctrl+Z brings those back
   const had = S.cuts.length;
   mark(null);
   S.cuts = cutsFrom(list, S.nextId); S.nextId += list.length; S.joins = []; S.pulls = {};
   S.active = S.cuts[0]?.id ?? null; S.selCuts = new Set(S.active == null ? [] : [S.active]); S.selSegs.clear(); S.selPieces.clear();
-  renderCuts(); refresh(); autosaveSoon();
+  renderCuts(); refresh();
+  if (parts && S.T?.pieces.length === parts.length) { S.T.pieces.forEach((p, i) => { S.pulls[p.id] = parts[i].pull; }); renderCuts(); refresh(); }
+  autosaveSoon();
   toast(`Put in the ${advPlural(list.length, "suggested cut")}${had ? `, in place of the ${had === 1 ? "one" : had} there. Ctrl+Z brings ${had === 1 ? "it" : "them"} back` : ""}.`, true);
 }
 // ---- the preview of a method's finished pieces (pieces.js draws it, engine/pieces.py makes them)
@@ -3758,16 +3760,17 @@ function piecesArgs(id, pick) {
   const fits = !two || boxCuts().some((c) => Math.abs(c.inf.n.dot(new V3(...two.normal))) > 0.99999 && Math.abs(new V3(...two.point).dot(c.inf.n) - c.inf.d) < 0.05);
   const from = needs && cutsSet() && fits && pick.cuts !== "suggested" ? "yours" : "suggested";
   const n = show.what === "cuts" ? show.n : x.mothers[0]?.pieces, list = two ? (!ownTwo && M.two?.length ? M.two : [{ id: 1, parent: null, ...two }]) : M.cuts[n] || Object.values(M.cuts)[0];
-  const T = !needs ? null : from === "yours" ? S.T : suggestedPlan(list);
+  const parts = rigid && needs && from === "suggested" ? plasterParts(x) : null;
+  const T = !needs || parts ? null : from === "yours" ? S.T : suggestedPlan(list);
   if (T?.locked.length) throw new Error(`Pieces ${T.locked.map((i) => i + 1).join(", ")} cannot come off as set. Change one of their arrows on the Cuts tab.`);
   const a = T ? shellArgs(T) : { cuts: [], pieces: [], frame: null };
-  const pieces = a.pieces.map(({ slice, ...p }) => p);
+  const pieces = parts ? plasterPieces(parts) : a.pieces.map(({ slice, ...p }) => p);
   return { mother, model, cuts_from: from,
     options: { mothers: x.mothers.map((m) => ({ id: m.id, name: m.name })), cuts: needs && cutsSet() && fits ? [{ id: "yours", name: "Yours" }, { id: "suggested", name: "Suggested" }] : [],
       models: brushed && seam !== "two_piece" ? [{ id: "original", name: "Original" }, { id: "finished", name: "Finished skin" }] : [] },
     body: { scan: S.scan.name, method: id, mother, model, thickness_mm: mine && model === "original" ? k.thickness_mm : x.amount.thickness_mm, clearance_mm: k.clearance_mm ?? k.clearance_default,
       seam, cards, placed: brushed ? seamSpecs() : [], cards_left: seam === "slit" && brushed && !cardsOn ? (show.limbs || []).filter((i) => !P.limbs[i]?.card).length : 0, two, skin_pieces: seam === "multi_piece" && brushed ? pieces : null, cuts: a.cuts, pieces, frame: a.frame, relief: !!ADV.r.relief,
-      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : rigid ? { method: id, wall_mm: S.box?.method === id ? S.box.wall_mm : null } : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
+      box: isPour(id) ? (S.box?.method === id ? boxSpec() : { method: id }) : rigid ? { method: id, wall_mm: S.box?.method === id ? S.box.wall_mm : null, outside: (S.box?.method === id && S.box.outside) || "block", ...(parts ? plasterTried() : {}) } : null, insert: brushed ? insSpec() : null, measured: ADV.r.measures, settings: S.settings } };
 }
 const piecesSheetKey = (a) => JSON.stringify({ ...a.body, settings: 0 });
 function piecesShot(id) { // the last preview of this method, if it still is what it would show
@@ -3965,16 +3968,20 @@ const boxDefaults = () => ({ method: "urethane_pour", kind: "auto", wall_mm: nul
 function boxOn() { return !!((BOX?.r?.previews || BOX?.picking) && S.step === "cut" && curTab() === "mold" && ($("#tBox").checked || BOX.picking) && !insViewOn()); } // or its pour opening is being placed: the cuts stay out of the way
 // whole cuts through the model that stand up: the ones two halves can part along
 const boxCuts = () => S.cuts.map((c, i) => ({ c, i, inf: S.T?.info[i] })).filter((x) => x.c.parent == null && x.inf?.valid);
+const plasterParts = (x) => (x?.seam_show?.of === "plaster" && ADV.r.places.plaster?.overhang?.[x.seam_show.n]) || null;
+const plasterTried = () => { const q = ADV.r.measures.plaster; return q && !q.free ? { searched: q.most } : {}; }; // no cuts free every piece: the mold says so
+const plasterPieces = (parts) => parts.map((q) => ({ hs: q.hs, pull: q.pull, order: 1 }));
 // the cuts a plaster mold is parted along: the person's own, or the advisor's while there are none
 function plasterCuts(pick = S.box?.cuts) {
   const x = ADV.r?.methods.find((m) => m.id === "plaster_piece"), P = ADV.r?.places, own = cutsSet() || !x;
   const from = own && pick !== "suggested" ? "yours" : "suggested", one = from === "suggested" && x.seam.id === "one_piece";
-  const T = one ? null : from === "yours" ? S.T : suggestedPlan(P.cuts[x.seam_show?.n] || Object.values(P.cuts)[0]);
-  return { from, both: cutsSet() && !!x, T, locked: T?.locked || [], relief: one && !!ADV.r.relief };
+  const free = from === "suggested" && !one && plasterParts(x); // the engine's own pieces and ways off, looked for so that nothing catches
+  const T = one || free ? null : from === "yours" ? S.T : suggestedPlan(P.cuts[x.seam_show?.n] || Object.values(P.cuts)[0]);
+  return { from, both: cutsSet() && !!x, T, parts: free || null, locked: T?.locked || [], relief: one && !!ADV.r.relief };
 }
 function plasterSpec(b = S.box?.method === "plaster_piece" ? S.box : {}) {
   const c = plasterCuts(b.cuts);
-  return { method: "plaster_piece", wall_mm: b.wall_mm ?? null, hold: b.hold || "screws", relief: c.relief, pieces: c.T ? shellArgs(c.T).pieces.map(({ slice, ...p }) => p) : [] };
+  return { method: "plaster_piece", wall_mm: b.wall_mm ?? null, hold: b.hold || "screws", outside: b.outside || "block", relief: c.relief, ...(c.parts ? plasterTried() : {}), pieces: c.parts ? plasterPieces(c.parts) : c.T ? shellArgs(c.T).pieces.map(({ slice, ...p }) => p) : [] };
 }
 function boxSpec() {
   if (isPlaster(S.box?.method || "")) return plasterSpec();
@@ -4034,12 +4041,12 @@ function boxFrame(r) { // two halves: from the side the first one is poured on, 
   const n = new V3(...r.previews.find((p) => p.name === "RUBBER_1").pull), d = camera.position.distanceTo(orbit.target);
   camera.position.copy(orbit.target).addScaledVector(n.clone().addScaledVector(new V3(-n.y, n.x, 0), 0.55).setZ(0.4).normalize(), d * 0.82 * back); orbit.update();
 }
-const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], dam: ["#c9b27a", 1], plaster: ["#ece8dc", 1], catch: ["#e5674a", 1], vent: ["#e6e08a", 1] };
+const BOX_LOOK = { rubber: ["#4f9be0", 0.34], bed: ["#c9b27a", 1], filler: ["#6f7f93", 1], dam: ["#c9b27a", 1], plaster: ["#ece8dc", 1], catch: ["#e5674a", 1], air: ["#f0b070", 1], vent: ["#e6e08a", 1] };
 function boxMesh(p, g, side = 1) {
   const [col, op] = BOX_LOOK[p.kind] || [/_BASE/.test(p.name) ? "#8592a1" : /_END/.test(p.name) ? "#5fa497" : "#5a8cc4", /_BASE/.test(p.name) ? 1 : side];
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.name === "RUBBER_2" ? "#957dcb" : col, roughness: 0.6, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
   if (p.kind === "rubber" || p.kind === "plaster") Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }); // it lies right on the original
-  if (p.kind === "catch") { m.material.depthTest = false; m.renderOrder = 5; } // seen through the pieces: it is on their inside
+  if (p.kind === "catch" || p.kind === "air") { m.material.depthTest = false; m.renderOrder = 5; } // seen through the pieces: it is on their inside
   Object.assign(m.userData, { name: p.name, kind: p.kind, label: p.label, pull: new V3(...p.pull), op });
   if (op < 1) m.renderOrder = p.kind === "rubber" ? 2 : 3;
   return m;
@@ -4062,7 +4069,7 @@ function boxVis() { // every frame, like the rest of the scene list
 // one pour of a plaster mold: what stands in the box then, or with 0 the finished pieces alone
 function plasterVis(r = BOX.r, k = BOX.pour, list = groups.box.children) {
   const done = new Set(r.pour_pieces.slice(0, k || undefined).flat().map((n) => `PLASTER_${n}`)), dams = new Set(k ? r.pour_dams[k - 1] : []);
-  list.forEach((m) => { const u = m.userData; m.visible = u.kind === "plaster" ? done.has(u.name) : u.kind === "dam" ? dams.has(u.label.replace(/[ A-Z]+$/, "")) : u.kind === "catch" ? true : !!k; });
+  list.forEach((m) => { const u = m.userData; m.visible = u.kind === "plaster" ? done.has(u.name) : u.kind === "dam" ? dams.has(u.label.replace(/[ A-Z]+$/, "")) : u.kind === "catch" ? true : u.kind === "air" ? !k || r.pour_pieces[k - 1].includes(+u.name.slice(4)) : !!k; });
 }
 const boxMix = (p) => `${advL(p.l)} · ${advKg(p.kg)}`;
 const plasterMix = (p) => `${advKg(p.kg)} plaster, ${advKg(p.water_kg)} water`;
@@ -4071,7 +4078,8 @@ function boxNumbers(r) {
   if (r.kind === "pieces") {
     if (r.pours.length > 1) r.pours.forEach((p, i) => rows.push([`Piece ${r.pour_pieces[i].join(" and ")}`, plasterMix(p)]));
     rows.push([r.pours.length > 1 ? "To mix, all" : "To mix", plasterMix(r.pours.reduce((a, p) => ({ kg: a.kg + p.kg, water_kg: a.water_kg + p.water_kg }), { kg: 0, water_kg: 0 }))]);
-    rows.push(["Waste included", `${+r.waste_pct}%`], ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
+    const air = r.pour_air?.reduce((a, v) => a + v, 0) ?? 0;
+    rows.push(["Waste included", `${+r.waste_pct}%`], ["Air caught in the pours", air ? `${+(air / 1000).toFixed(1)} cm³` : "none"], ...(r.saved_kg ? [["Plaster saved by the outside", `${advKg(r.saved_kg)} dry, ${advKg(r.lighter_kg)} off the finished mold`], ["Printed fillers", `${r.fillers.length}, held by ${advPlural(r.filler_screws, "screw")}`]] : []), ["Plaster pieces", r.pieces], ["Printed dams", r.dams.length || "none"], ["Keys", r.keys ? `${r.keys}, ${r.key_mm} mm across` : "none"]);
     if (r.off.length > 1) rows.push(["Come off in this order", r.off.map((q) => q.join(" and ")).join(", then ")]);
     rows.push(["Box, outside", `${r.box_mm.join(" × ")} mm`], ["Pour opening", r.plug ? "printed plug" : "through the base"], ["Original held by", r.screws ? `${advPlural(r.screws, "screw")}, ${r.screw_mm} mm holes` : "glue"],
       ["Wet plaster can lift it with", `up to ${advKg(r.lift_kg)}`], ["Clamp with", `${advPlural(r.straps, "strap")}, ${r.strap_mm} mm round, or ${r.rods} threaded rods, 1/4 in or M6, longer than ${r.rod_mm} mm`]);
@@ -4102,7 +4110,7 @@ function boxRender() {
   $("#boxSpotRow").hidden = !spotAsked(); spotRender();
   if (pl) { boxRenderPlaster(r); return; }
   $("#boxPour").innerHTML = '<button type="button" data-v="1">First pour</button><button type="button" data-v="2">Second pour</button>'; BOX.pour = BOX.pour === 2 ? 2 : 1; press("boxPour", BOX.pour); $("#boxBuild").disabled = false;
-  $("#boxPlasterRow").hidden = true;
+  $("#boxPlasterRow").hidden = $("#boxOutsideRow").hidden = true;
   $("#boxPartRow").hidden = kind !== "halves"; $("#boxCutRow").hidden = kind !== "block"; $("#boxVentRow").hidden = !kind || kind === "face";
   const cuts = boxCuts();
   $("#boxPart").innerHTML = `<button type="button" data-v="auto">Best upright cut</button>` + cuts.map((x) => `<button type="button" data-v="${x.c.id}">Cut ${x.i + 1}</button>`).join("");
@@ -4121,7 +4129,7 @@ function boxRenderPlaster(r) {
   const c = S.T ? plasterCuts() : null, press = (id, v) => $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === String(v))));
   $("#boxPartRow").hidden = $("#boxCutRow").hidden = $("#boxVentRow").hidden = true;
   if (S.box.wall_mm == null && !r) $("#box_t_mm").value = ADV.opt?.limits.find((l) => l.id === "plaster_wall_mm")?.value ?? 40;
-  $("#boxPlasterRow").hidden = !c?.both; press("boxPlasterCuts", c?.from);
+  $("#boxPlasterRow").hidden = !c?.both; press("boxPlasterCuts", c?.from); $("#boxOutsideRow").hidden = false; press("boxOutside", S.box.outside || "block");
   $("#boxWhy").innerHTML = !r ? "" : r.stop.length ? r.stop.map((t, i) => `<li class="stop"><span>${i ? "" : "<b>Not ready.</b> "}${advText(t)}</span></li>`).join("") : `<li class="good"><span>${r.pieces > 1 ? "Every piece comes straight off the original and off the other pieces." : "The mold lifts straight off the original."}</span></li>`;
   $("#boxShow").hidden = !!r; $("#boxOut").hidden = !r?.pours;
   $("#boxSum").textContent = r?.pours ? `${advPlural(r.pieces, "plaster piece")}${r.ready ? "" : " · not ready"}` : "";
@@ -4195,6 +4203,7 @@ $("#boxHold").addEventListener("click", (e) => { const v = e.target.dataset?.v; 
 $("#boxCut").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ cut: v }); });
 $("#boxPart").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ parting: v === "auto" ? v : +v }); });
 $("#boxPour").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) { BOX.pour = +v; boxRender(); } });
+$("#boxOutside").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v && v !== (S.box?.outside || "block")) boxSet({ outside: v }); });
 $("#boxPlasterCuts").addEventListener("click", (e) => { const v = e.target.dataset?.v; if (v) boxSet({ cuts: v }); });
 $("#boxVents").addEventListener("change", (e) => boxSet({ vents: e.target.checked }));
 [["box_t_mm", "wall_mm"], ["box_o_mm", "depth_mm"]].forEach(([id, k]) => $("#" + id).addEventListener("change", (e) => {
@@ -7498,8 +7507,9 @@ function builtTree() {
   const two = parts.filter((u) => TWO_LOOK[u.kind]);
   if (two.length) tree.push({ id: "twoparts", name: "Two-piece skin", folder: true, kids: two.map((u) => leaf(u, u.kind === "half" ? "pour" : "seam")) });
   if (seams.length) tree.push({ id: "seams", name: "Seam cards", folder: true, kids: seams });
-  const box = parts.filter((u) => ["box", "bed", "vent"].includes(u.kind)), rub = parts.filter((u) => u.kind === "rubber");
+  const box = parts.filter((u) => ["box", "bed", "vent", "filler", "dam"].includes(u.kind)), rub = parts.filter((u) => u.kind === "rubber"), plaster = parts.filter((u) => u.kind === "plaster");
   if (box.length) tree.push({ id: "moldbox", name: "Mold box", folder: true, kids: box.map((u) => leaf(u, "holder")) });
+  if (plaster.length) tree.push({ id: "plaster", name: "Plaster pieces", folder: true, kids: plaster.map((u) => leaf(u, "pour")) });
   if (rub.length) tree.push({ id: "rubber", name: "Rubber", folder: true, kids: rub.map((u) => leaf(u, "pour")) });
   if (tests.length) tree.push({ id: "tests", name: "Test slices", folder: true, kids: tests.map((u) => leaf(u, "test")) });
   return tree;

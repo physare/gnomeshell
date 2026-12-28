@@ -184,7 +184,7 @@ class _Sheet:
             out.append(self.row("Pour opening", {"hand": "Placed by hand", "suggested": "Suggested place", "spouts": "The model's own spouts"}.get(spot["by"], "Through the base") + own))
         if self.kind == "rigid":
             b = self.box
-            out.append(self.row("Pieces", ", ".join([_n(b["pieces"], "plaster piece")] + ([_n(len(b["dams"]), "printed dam")] if b["dams"] else []) + ([_n(b["keys"], "key")] if b["keys"] else [])) if b else
+            out.append(self.row("Pieces", ", ".join([_n(b["pieces"], "plaster piece")] + ([_n(len(b["dams"]), "printed dam")] if b["dams"] else []) + ([_n(len(b["fillers"]), "printed filler")] if b.get("fillers") else []) + ([_n(b["keys"], "key")] if b["keys"] else [])) if b else
                                 "Not counted. " + (c.get("box_trouble") or "Show the plaster pieces under Mold box first.")))
         if self.kind == "brushed":
             p = c.get("skin") or {}
@@ -287,6 +287,8 @@ class _Sheet:
             h = []
             if b.get("screws"):
                 h.append(f"{_n(b['screws'], 'screw')} for {b['screw_mm']:g} mm holes")
+            if b.get("fillers"):
+                h.append(f"{_n(b['filler_screws'], 'screw')} for the fillers, {b['screw_mm']:g} mm holes, longer than {b['filler_screw_mm'][0]:g} mm and no longer than {b['filler_screw_mm'][1]:g} mm")
             h.append(f"{_n(b['straps'], 'strap')}, {b['strap_mm']:g} mm round, or {b['rods']} threaded rods, 1/4 in or M6, longer than {b['rod_mm']:g} mm")
             add("Box hardware", None, h)
         vol, kg = self.cast()
@@ -521,7 +523,7 @@ class _Sheet:
         if not b["ready"]:
             add("Stop: this mold is not ready, for the reasons under Risks. Change the cuts, then make this sheet again.")
             return
-        add(("Print the box" if b["built"] else "Build and print the box") + (f" and the dam{'s' if len(b['dams']) > 1 else ''}." if b["dams"] else "."))
+        add(("Print the box" if b["built"] else "Build and print the box") + (", the fillers" if b.get("fillers") and b["dams"] else " and the fillers" if b.get("fillers") else "") + (f"{',' if b.get('fillers') else ''} and the dam{'s' if len(b['dams']) > 1 else ''}." if b["dams"] else "."))
         for t in b["steps"]:
             add(t)
 
