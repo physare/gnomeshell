@@ -74,6 +74,8 @@ function seamItems(places, show, size) {
   const cuts = show.what === "upright" ? (show.bent && places.mother?.upright_bent) || places.upright : show.what === "seams" ? places.mother?.seam_lines || [] : cutsOf(places, show) || [];
   const out = cuts.filter((c) => c.lines.length).map((c, i) => lineItem(c.lines.map((q) => q.map(v3)), show.what === "upright" || cuts.length < 2 ? "Suggested parting line" : show.what === "seams" ? `Suggested ${["first", "second", "third"][i]} seam` : `Suggested cut ${i + 1}`,
     cuts.length < 2 ? "Parting line" : show.what === "seams" ? `Seam ${i + 1}` : `Cut ${i + 1}`, sideways(v3(c.normal)), size, true));
+  // seams that meet at the top would have their names on top of each other: the later ones stand where their line is farthest from that
+  if (show.what === "seams") for (const x of out.slice(1)) x.at = x.pts.reduce((a, p) => (p.distanceTo(out[0].at) - Math.abs(p.z - out[0].at.z) * 0.5 > a.distanceTo(out[0].at) - Math.abs(a.z - out[0].at.z) * 0.5 ? p : a), x.pts[0]).clone();
   return show.what === "upright" ? [...out, ...openingItems(places, show, size)] : out;
 }
 
