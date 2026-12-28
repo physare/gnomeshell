@@ -1,0 +1,330 @@
+diff --git a/engine/server.py b/engine/server.py
+index cb10b80..2d4545d 100644
+--- a/engine/server.py
++++ b/engine/server.py
+@@ -3682,16 +3682,52 @@ def job_sheet(v):
+         ctx["plain_kind"] = "face" if advice["relief"] else "halves" if x["seam"]["id"] == "two_piece" else "block"
+         ctx["plain_steps"] = moldbox.steps({"kind": ctx["plain_kind"], "screws": None, "rods": [], "guide": x["seam"]["id"] == "slit"}, {})
+     data = advisor.with_products(data, advice["picks"])
++    sid = v.get("id") if v.get("id") in SHEETS else uuid.uuid4().hex[:12]  # the same sheet again, once its pictures are made
++    old, compared = SHEETS.get(sid) or {}, v.get("compare") or {}
+     out = dict(sheet.make(advice, method, data, ctx), app=APP_VERSION, folder=STATE["folder"], scan=STATE["name"],
++               rev=old.get("rev", 0) + 1, pending=bool(v.get("pending")), progress=None, at=time.time(), photo=_sheet_photo(STATE["name"], method),
++               compare={"data": compared["data"]} if str(compared.get("data") or "").startswith("data:image/") else None,
+                picture=v.get("picture") if str(v.get("picture") or "").startswith("data:image/") else None,
+                pieces_picture=v.get("pieces_picture") if str(v.get("pieces_picture") or "").startswith("data:image/") else None, pieces_mother=v.get("pieces_mother"))
+-    sid = uuid.uuid4().hex[:12]
+     SHEETS[sid] = out
+     for k in list(SHEETS)[:-30]:
+         del SHEETS[k]
+     return {"id": sid}
+ 
+ 
++def _sheet_photo(name, method):
++    """The photo of the newest result recorded for this scan with this method: {"data", "date"}, or None."""
++    try:
++        store = _results()
++        for r in sorted(store.read()["results"], key=lambda r: r["created"], reverse=True):
++            if r.get("scan") == name and r["result"]["method"] == method and r.get("photos"):
++                path = store.photo(r["id"], r["photos"][0]["id"])
++                if path:
++                    with open(path, "rb") as f:
++                        return {"data": "data:image/jpeg;base64," + base64.b64encode(f.read()).decode("ascii"), "date": r["created"]}
++    except (RuntimeError, OSError):
++        pass  # the results can't be read: the sheet does without
++    return None
++
++
++def sheet_progress(v):
++    """What the app's window says about the pictures it is still making for a sheet."""
++    d = SHEETS.get(v.get("id"))
++    if d:
++        d.update(progress=str(v.get("text") or "")[:300] or None, pending=not v.get("done"), at=time.time())
++    return {"ok": bool(d)}
++
++
++def sheet_state(sid):
++    d = SHEETS.get(sid)
++    return {"gone": True} if not d else {"rev": d["rev"], "pending": d["pending"], "progress": d["progress"], "quiet_s": round(time.time() - d["at"])}
++
++
++def sheet_data(sid):
++    d = SHEETS.get(sid)
++    return dict({k: x for k, x in d.items() if k != "folder"}, id=sid) if d else {"gone": True}
++
++
+ def _hand_now(latex, v, args, s, method, built):
+     """The hand-laid mother molds counted for this method: ({mother: its numbers}, the shims saved last). From
+     the Hand-laid mother mold panel or the preview, whichever was shown, while nothing they depend on changed."""
+@@ -3716,9 +3752,7 @@ def sheet_page(sid):
+     """The sheet's page with its contents in it, so it is whole as soon as it opens."""
+     with open(os.path.join(WEB, "sheet.html"), encoding="utf-8") as f:
+         page = f.read()
+-    d = SHEETS.get(sid)
+-    d = {k: x for k, x in d.items() if k != "folder"} if d else {"gone": True}
+-    return page.replace("/*SHEET*/null", json.dumps(dict(d, id=sid)).replace("<", "\\u003c"))
++    return page.replace("/*SHEET*/null", json.dumps(dict(sheet_data(sid), id=sid)).replace("<", "\\u003c"))
+ 
+ 
+ def sheet_pdf(v):
+@@ -3735,7 +3769,7 @@ def sheet_pdf(v):
+     with tempfile.TemporaryDirectory(prefix="gnomesheet_", ignore_cleanup_errors=True) as tmp:
+         made = os.path.join(tmp, "sheet.pdf")
+         cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer", f"--user-data-dir={os.path.join(tmp, 'profile')}",
+-               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}"]
++               "--virtual-time-budget=8000", f"--print-to-pdf={made}", f"http://127.0.0.1:{v['port']}/sheet/{v['id']}?k={k}&units={units}{'' if v.get('pictures', True) else '&pics=0'}"]
+         if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
+             cmd.insert(1, "--no-sandbox")
+         try:
+@@ -4784,6 +4818,10 @@ class Handler(BaseHTTPRequestHandler):
+             return self._send(200, builds_list())
+         if p == "/api/pieces":
+             return self._send(200, pieces_state(int(self.path.partition("?id=")[2] or 0)))
++        if p == "/api/sheet_state":
++            return self._send(200, sheet_state(self.path.partition("?id=")[2]))
++        if p == "/api/sheet_data":
++            return self._send(200, sheet_data(self.path.partition("?id=")[2]))
+         if p == "/api/tabs":
+             return self._send(200, tabs_load())
+         if p == "/api/info":
+@@ -4937,6 +4975,8 @@ class Handler(BaseHTTPRequestHandler):
+                 return self._send(200, self._busy(job_two_save, data["two_piece"], bool(data.get("open"))) if data.get("save") else self._busy(job_two_preview, data.get("two_piece") or {}))
+             if p == "/api/pieces":
+                 return self._send(200, pieces_stop() if data.get("stop") else pieces_start(data))
++            if p == "/api/sheet_progress":
++                return self._send(200, sheet_progress(data))
+             if p == "/api/pieces_picture":
+                 return self._send(200, pieces_picture(data))
+             if p == "/api/build_cancel":
+diff --git a/web/app.js b/web/app.js
+index 5734bbb..c1eb2ab 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -3829,20 +3829,41 @@ function modelPicture(w = 1000, h = 1000) { // the model on white, light enough
+     return c.toDataURL("image/png");
+   } finally { g.dispose(); mat.dispose(); R.dispose(); R.forceContextLoss(); }
+ }
++// The sheet opens with its words at once. A picture of the pieces that the preview
++// has not made yet is worked out after that, and goes onto the open sheet.
++async function sheetAsk(method, shot, more) {
++  let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
++  // the mother mold's counts come from the pieces the preview made, never from the number of cuts
++  const counted = shot?.mother === "printed" ? { printed: shot.count } : {};
++  return api("/api/sheet", { mother_pieces: counted, hand: shot?.hand || null, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, compare: PIECES.comparison(method), box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
++    shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null, ...more });
++}
++let sheetQueue = Promise.resolve(); // one picture at a time: the engine makes one preview at a time
++async function sheetPicture(id, method, scan) {
++  let last = "", at = 0;
++  const tell = (text, done) => api("/api/sheet_progress", { id, text, done }).catch(() => {});
++  const say = (text) => { if (text !== last || Date.now() - at > 3000) { last = text; at = Date.now(); tell(`Making the picture of the mold pieces: ${text}`); } };
++  try {
++    if (S.scan?.name !== scan) throw new Error("Another scan was opened.");
++    const shot = await PIECES.picture(method, say);
++    if (S.scan?.name !== scan) throw new Error("Another scan was opened.");
++    for (let n = 0; ; n++) { // the engine may be busy with something else for a moment
++      try { await sheetAsk(method, shot, { id }); break; } catch (e) { if (n > 60 || !/Still working/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 1000)); }
++    }
++    await tell(null, true);
++  } catch (e) { await tell(`The picture of the mold pieces was not made. ${e.message}`, true); }
++}
+ async function sheetOpen(method) {
+   const win = window.open("/sheet.html", "_blank"); // opened by the click itself, or the browser blocks it
+   if (!win) { toast("The build sheet's window was blocked. Allow pop-ups for GnomeShell, then press Build sheet again."); return; }
+-  let ok = false;
++  let id = null;
++  const shot = piecesShot(method), scan = S.scan.name;
+   await withBusy("Making the build sheet", async () => {
+-    const shot = piecesShot(method);
+-    let picture = null; try { picture = modelPicture(); } catch (e) { /* the sheet does without */ }
+-    // the mother mold's counts come from the pieces the preview made, never from the number of cuts
+-    const counted = shot?.mother === "printed" ? { printed: shot.count } : {};
+-    const r = await api("/api/sheet", { mother_pieces: counted, hand: shot?.hand || null, scan: S.scan.name, method, inputs: advInputs(), picture, pieces_picture: shot?.data, pieces_mother: shot?.mother, box: isPlaster(method) ? plasterSpec() : S.box ? boxSpec() : null, seam_cards: seamSpecs(), webs: WEB.webs.length,
+-      shell: S.T ? { ...shellArgs(S.T), insert: insSpec() } : null });
+-    win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`); ok = true;
++    const r = await sheetAsk(method, shot, { pending: !shot });
++    id = r.id; win.location.replace(`/sheet/${r.id}?units=${window.__units.get()}`);
+   }, true);
+-  if (!ok) win.close();
++  if (!id) { win.close(); return; }
++  if (!shot) sheetQueue = sheetQueue.then(() => sheetPicture(id, method, scan));
+ }
+ const advInputs = () => ({ casting: $("#advCasting").value, casts: +$("#advCasts").value, original: $("#advOriginal").value, products: ADV.picks || {} });
+ function advLimits() {
+diff --git a/web/pieces.js b/web/pieces.js
+index 1424b13..c66f2d0 100644
+--- a/web/pieces.js
++++ b/web/pieces.js
+@@ -500,13 +500,46 @@ export function initPieces(root, ctx) {
+     } catch (e) { if (seq !== p.seq) return; p.state = "failed"; p.bad = e.message; }
+     if (p.state === "done" && !(p === Q && Q.method === P.method)) keepShot(p);
+     say(p);
++    if (two && p.state === "done" && other.state === "done" && Q.method !== P.method) keepCompared();
+   }
+-  function keepShot(p) { // for the build sheet: the pieces a little apart, seen at their best
++  const shotOf = (studio, mold, args, look) => ({ key: ctx.sheetKey(args), mother: args.mother, count: look.pieces.filter((q) => q.role === "shell").length, hand: look.hand,
++    data: withKey(studio.shoot([mold], 1300, 720, { s: 0.7 }), "", matsOf([{ mold }], 0.7), 1.7).toDataURL("image/jpeg", 0.9) });
++  function uncut(draw) { // for the build sheet: the pieces a little apart, seen at their best, whole
+     const cut = view.cut; view.cut = { way: "off", at: 0.5 };
+-    const count = p.took.look.pieces.filter((q) => q.role === "shell").length;
+-    try { shots[p.method] = { key: ctx.sheetKey(p.args), mother: p.args.mother, count, hand: p.took.look.hand, data: withKey(view.shoot([p.mold], 1300, 720, { s: 0.7 }), "", matsOf([p], 0.7), 1.7).toDataURL("image/jpeg", 0.9) }; } catch (e) { /* the sheet does without */ }
++    try { draw(); } catch (e) { /* the sheet does without */ }
+     view.cut = cut; view.apply();
+   }
++  const keepShot = (p) => uncut(() => { shots[p.method] = shotOf(view, p.mold, p.args, p.took.look); });
++  let compared = null; // the last two methods compared on this scan, for their build sheets
++  const keepCompared = () => uncut(() => {
++    const c = withKey(view.shoot([P.mold, Q.mold], 900, 800, { s: 0.7 }), "", matsOf(panes, 0.7), 1, panes.map((p) => p.title));
++    compared = { of: panes.map((p) => ({ method: p.method, choice: p.choice[p.method] || {}, key: ctx.sheetKey(p.args) })), data: c.toDataURL("image/jpeg", 0.9) };
++  });
++  // the comparison this method was part of, if both molds are still what it shows
++  function comparison(method) {
++    try { return compared?.of.some((q) => q.method === method) && compared.of.every((q) => ctx.sheetKey(ctx.args(q.method, q.choice)) === q.key) ? { data: compared.data } : null; } catch (e) { return null; }
++  }
++  // the picture of a method's pieces without opening the preview: worked out in the
++  // background like the preview, and drawn on a canvas nobody sees. say: progress
++  async function picture(method, say) {
++    const wait = () => new Promise((r) => setTimeout(r, 350));
++    while (P.on && open_().some((q) => q.state === "running" || q.state === "waiting")) { say("Waiting for the preview"); await wait(); } // one Blender at a time
++    const args = ctx.args(method, choiceOf(method));
++    if (shots[method]?.key === ctx.sheetKey(args)) return shots[method];
++    let j = await ctx.api("/api/pieces", args.body);
++    while (j.state === "running") { say(j.progress || "Working"); await wait(); j = await ctx.api(`/api/pieces?id=${j.id}`); }
++    if (j.state !== "done") throw new Error(j.error || "It was stopped before it finished.");
++    say("Drawing the picture");
++    const geo = await Promise.all(j.look.pieces.map(readPiece));
++    const host = document.createElement("div"), canvas = document.createElement("canvas");
++    host.style.cssText = "position:fixed;left:-10000px;top:0;width:650px;height:360px"; host.appendChild(canvas); document.body.appendChild(host);
++    let studio = null, mold = null;
++    try {
++      studio = new Studio(canvas); mold = new Mold(studio); studio.molds = [mold]; studio.rects = [{ x: 0, y: 0, w: 650, h: 360 }];
++      mold.put(geo, j.look.size, j.look.air);
++      return (shots[method] = shotOf(studio, mold, args, j.look));
++    } finally { mold?.clear(); studio?.orbit.dispose(); studio?.renderer.dispose(); studio?.renderer.forceContextLoss(); host.remove(); }
++  }
+   function stop(p) { p.seq++; clearTimeout(p.timer); if (p.state === "running") ctx.api("/api/pieces", { stop: true }).catch(() => {}); p.state = ""; }
+   function drop(p) { stop(p); Object.assign(p, { look: null, args: null, stale: false, bad: null, seen: null }); if (p.mold) { p.mold.clear(); p.mold.picked = null; } }
+   // ---- two at a time
+@@ -529,7 +562,7 @@ export function initPieces(root, ctx) {
+     single(); stop(P);
+     P.on = true; P.method = method; root.hidden = false; document.body.classList.add("pv-on"); start();
+     view.s = 0; view.cut = { way: "off", at: 0.5 }; $("#pvApart").value = 0; $("#pvApartV").textContent = "0%"; $("#pvCutAt").value = 50; $("#pvCutAt").hidden = true; press("#pvCut", "off");
+-    if (P.scan !== ctx.scan()) { P.choice = {}; Q.choice = {}; Object.keys(shots).forEach((k) => delete shots[k]); } // tried out on another scan
++    if (P.scan !== ctx.scan()) { P.choice = {}; Q.choice = {}; Object.keys(shots).forEach((k) => delete shots[k]); compared = null; } // tried out on another scan
+     P.scan = ctx.scan(); ask(P, true); ctx.opened();
+   }
+   // anything it was made from may change while it's open: made again by itself, or marked as out of date
+@@ -586,5 +619,5 @@ export function initPieces(root, ctx) {
+   }, true);
+ 
+   const choiceOf = (m) => (two && Q.method === m && P.method !== m ? Q : P).choice[m] || {};
+-  return { P, Q, open, close, choiceOf, get on() { return P.on; }, get two() { return two; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (shots[m]?.key === key ? shots[m] : null) };
++  return { P, Q, open, close, choiceOf, get on() { return P.on; }, get two() { return two; }, get view() { return view; }, render() { view.render(); }, look(v) { view.frame(new V3(...v)); }, shot: (m, key) => (shots[m]?.key === key ? shots[m] : null), picture, comparison };
+ }
+diff --git a/web/sheet.css b/web/sheet.css
+index 3c32ef8..cf69402 100644
+--- a/web/sheet.css
++++ b/web/sheet.css
+@@ -27,8 +27,15 @@ ul, ol { list-style: none; }
+ .head { display: grid; grid-template-columns: 1.3in 1fr; gap: 14pt; align-items: start; }
+ .head.bare { grid-template-columns: 1fr; }
+ .pic { display: block; width: 1.3in; height: 1.3in; object-fit: contain; }
+-.pieces { break-inside: avoid; }
+-.pieces img { display: block; width: 4.7in; max-width: 100%; margin: 4pt auto 0; }
++/* a picture and its title stay on one page, whole */
++.figure { break-inside: avoid; }
++.figure img { display: block; max-width: 100%; height: auto; margin: 4pt auto 0; break-inside: avoid; }
++.pieces img { width: 4.7in; }
++.compare img { max-height: 4.2in; max-width: 100%; }
++.photo img { max-width: 4.7in; max-height: 3.6in; }
++.bar .pics { gap: 6px; color: #e8e6e1; cursor: pointer; }
++.pics input { accent-color: #e3a33c; width: 16px; height: 16px; margin: 0; }
++@media screen and (max-width: 760px) { .bar { flex-wrap: wrap; padding: 8px 10px; } .bar .btn, .bar select, .bar .pics { min-height: 44px; } #said { order: 9; width: 100%; margin: 0; } .pics { margin-right: auto; } }
+ .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1pt 16pt; margin-top: 6pt; }
+ .kv > div, .facts > div { display: grid; grid-template-columns: 0.85in 1fr; gap: 6pt; break-inside: avoid; }
+ .kv > div { padding: 1.3pt 0; border-bottom: 1px solid #ccc; grid-template-columns: 1.15in 1fr; }
+diff --git a/web/sheet.html b/web/sheet.html
+index 631faab..9017796 100644
+--- a/web/sheet.html
++++ b/web/sheet.html
+@@ -10,6 +10,7 @@
+ <body>
+ <header class="bar" hidden>
+   <label id="motherPick" hidden>Mother mold<select id="mother"></select></label>
++  <label class="pics"><input type="checkbox" id="pics" checked> Pictures</label>
+   <span id="said" role="status"></span>
+   <button type="button" class="btn" id="pdf">Save as PDF</button>
+   <button type="button" class="btn primary" id="print">Print</button>
+diff --git a/web/sheet.js b/web/sheet.js
+index 5b81069..131269d 100644
+--- a/web/sheet.js
++++ b/web/sheet.js
+@@ -3,7 +3,8 @@
+ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
+ 
+ const $ = (s) => document.querySelector(s);
+-const D = window.SHEET, Q = new URLSearchParams(location.search);
++const Q = new URLSearchParams(location.search);
++let D = window.SHEET, pics = Q.get("pics") !== "0", shown = 0;
+ const U = LEN[Q.get("units")] ? Q.get("units") : "mm";
+ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
+ const txt = (t) => esc(convText(t, U)).replace(/\{(kg|l):([\d.]+)\}/g, (m, u, v) => (u === "kg" ? kgText : lText)(+v, U === "in").replace(" ", "\u00a0"));
+@@ -27,12 +28,13 @@ function partsHTML(p) {
+     + (p.notes || []).map((n) => `<p class="sub">${esc(n)}</p>`).join("")
+     + (p.extra.length ? `<ul class="parts sub">${p.extra.map((n) => `<li>${sq}${esc(n)}</li>`).join("")}</ul>` : "");
+ }
++const figure = (title, src, alt, cls) => `<section class="figure ${cls}"><h2>${esc(title)}</h2><img src="${src}" alt="${esc(alt)}"></section>`;
+ function render(k) {
+   const s = D.sheets[k], r = s.record;
+   document.title = `${s.name} - build sheet - ${s.method.name.toLowerCase()}`;
+   const page = `
+     <div class="kicker"><span>Build sheet</span><span>${esc(when())}</span></div>
+-    <div class="head${D.picture ? "" : " bare"}">${D.picture ? `<img class="pic" src="${D.picture}" alt="Picture of the model">` : ""}
++    <div class="head${pics && D.picture ? "" : " bare"}">${pics && D.picture ? `<img class="pic" src="${D.picture}" alt="Picture of the model">` : ""}
+       <div><h1 class="${s.name.length > 42 ? "long" : ""}">${esc(s.name)}</h1>${rows(s.facts, "facts")}</div></div>
+     <section><h2>Materials</h2><table><thead><tr><th>Item</th><th>Product</th><th>Amount</th><th>Note</th></tr></thead><tbody>
+       ${s.materials.map((q) => `<tr><td>${esc(q.what)}</td><td class="prod">${q.product ? esc(q.product) : '<span class="none"><i></i></span>'}</td><td class="amt"${q.note ? "" : ' colspan="2"'}>${amount(q)}</td>${q.note ? `<td>${txt(q.note)}</td>` : ""}</tr>`).join("")}
+@@ -45,7 +47,9 @@ function render(k) {
+       <section class="move"><h2>${esc(s.parts.title)}</h2>${partsHTML(s.parts)}</section>
+       <section class="move"><h2>Risks</h2><ul class="risks">${s.risks.map((q) => `<li class="${q.stop ? "stop" : ""}">${txt(q.text)}${star(q)}</li>`).join("")}</ul></section>
+     </div></div>
+-    ${D.pieces_picture && (D.pieces_mother || null) === (s.mother?.id || null) ? `<section class="pieces"><h2>Mold pieces</h2><img src="${D.pieces_picture}" alt="The pieces of this mold, pulled apart, with a key to the material colors"></section>` : ""}
++    ${pics && D.pieces_picture && (D.pieces_mother || null) === (s.mother?.id || null) ? figure("Mold pieces", D.pieces_picture, "The pieces of this mold, pulled apart, with a key to the material colors", "pieces") : ""}
++    ${pics && D.compare ? figure("Methods compared", D.compare.data, "The pieces of the two compared molds, side by side", "compare") : ""}
++    ${pics && D.photo ? figure(`Photo from a result recorded ${when(D.photo.date)}`, D.photo.data, "Photo of a mold from a recorded result", "photo") : ""}
+     <section class="record"><h2>Mold result</h2>
+       <div class="blanks">${r.fields.map((f) => `<div>${esc(f)}<i></i></div>`).join("")}</div>
+       <div class="ticks"><b>How it came off</b>${r.outcomes.map((t) => `<span>${sq}${esc(t)}</span>`).join("")}</div>
+@@ -72,15 +76,30 @@ else if (D) {
+     $("#mother").value = k;
+     $("#mother").onchange = (e) => { k = +e.target.value; render(k); $("#said").textContent = ""; };
+   }
++  // what is still being made is asked for until it is here
++  const print = () => { $("#print").textContent = D.pending && pics ? "Print without the new picture" : "Print"; };
++  $("#pics").checked = pics;
++  $("#pics").onchange = (e) => { pics = e.target.checked; render(k); print(); };
++  const watch = async () => {
++    let st; try { st = await (await fetch(`/api/sheet_state?id=${D.id}`)).json(); } catch (e) { $("#said").textContent = "GnomeShell is not running, so no more pictures are coming."; D.pending = false; print(); return; }
++    if (st.gone) { D.pending = false; print(); return; }
++    if (st.rev !== shown) { const next = await (await fetch(`/api/sheet_data?id=${D.id}`)).json(); if (!next.gone) { D = next; shown = st.rev; render(k); } }
++    D.pending = st.pending && st.quiet_s < 90;
++    $("#said").textContent = st.pending && !D.pending ? "The picture of the mold pieces was not made. GnomeShell's window stopped answering." : st.progress || "";
++    print();
++    if (D.pending) setTimeout(watch, 700);
++  };
++  shown = D.rev;
+   await document.fonts.ready;
+-  render(k);
++  render(k); print();
++  if (D.pending) watch();
+   document.fonts.ready.then(() => render(k)); // the fonts it uses are loaded now: measured again
+   $("#print").onclick = () => window.print();
+   $("#pdf").onclick = async () => {
+     const b = $("#pdf"), said = $("#said");
+     b.disabled = true; said.textContent = "Saving the PDF…";
+     try {
+-      const r = await fetch("/api/sheet_pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: D.id, k, units: U }) });
++      const r = await fetch("/api/sheet_pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: D.id, k, units: U, pictures: pics }) });
+       const j = await r.json();
+       said.textContent = j.error ? j.error : `Saved ${j.file} in the scan's folder.`;
+     } catch (e) { said.textContent = "GnomeShell is not running, so the PDF was not saved."; }
