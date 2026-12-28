@@ -419,7 +419,7 @@ def work(P, parts):
             there.append(str(k + 1))
         else:
             if k == 0:
-                say(f"Set the mother mold of piece{'s' if len(there) > 1 else ''} {' and '.join(there)} on the skin, and lay it down on {'them' if len(there) > 1 else 'it'}.", mold=True)
+                say(f"Set the mother mold of piece{'s' if len(there) > 1 else ''} {' and '.join(there)} on {'them' if len(there) > 1 else 'it'}, and leave everything standing: the next flange stands on the bench too.", mold=True)
             slid = [w for w, kind in (("feet", "foot"), ("clips", "clip")) if any(q["kind"] == kind for q in of[k])]
             say((f"Slide off the {' and '.join(slid)} of {flange_}. Draw it" if slid else f"Draw {flange_}") + " straight back off its keys, then away from the original" +
                 (", one part at a time." if sum(q["kind"] == "flange" for q in of[k]) > 1 else "."))

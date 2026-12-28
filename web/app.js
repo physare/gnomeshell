@@ -14,7 +14,7 @@ import { LEN, convText, kgText, lText, sizeText } from "./units.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const APP_VERSION = "0.45.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
+const APP_VERSION = "0.46.0"; // must match the engine's; an older engine left running is the usual reason it doesn't
 const OLD_ENGINE = "This window is talking to an older copy of GnomeShell that is still running in the background, so some buttons will not work. " +
   "Close this window and start GnomeShell again. If this message comes back, open Task Manager, end blender.exe, then start GnomeShell.";
 const api = async (path, body, raw) => {
@@ -3717,7 +3717,7 @@ function advGap(i) { // a gap's number pressed in the view: the reason that coun
 const limbCard = (o) => ({ ...o.card });
 function advScanPanel(name) { showTab("scan"); const d = $(`details[data-pnl="${name}"]`); d.open = true; setTimeout(() => d.scrollIntoView({ block: "start" }), 60); }
 async function advCarry(apart) { // on to the tool, with this finding in it. apart: only the separate parts' openings, as seam cards
-  const { key, i } = ADV.sel, x = ADV.r.methods.find((m) => m.id === key.split("|")[0]), s = showOf(key), P = ADV.r.places, to = apart ? "Seam card" : carryTo(key);
+  const { key, i } = ADV.sel, x = ADV.r.methods.find((m) => m.id === key.split("|")[0]), s = showOf(key), P = ADV.r.places, more = s.what === "seams" ? ADV.r.measures.mother.seams.more : [], to = apart ? "Seam card" : carryTo(key);
   ADV.sel = null; refresh({ keepHandle: true });
   if (to === "Gap webs") {
     const g = P.gaps[i ?? 0];
@@ -3741,7 +3741,7 @@ async function advCarry(apart) { // on to the tool, with this finding in it. apa
     if (!skinIs()) return;
     await twoSuggestCut(false, P.upright[0]);
     S.two = { ...twoDefaults(), ...S.two, on: true, more: [] };
-    if (s.what === "seams") ADV.r.measures.mother.seams.more.forEach(twoSeamAt); autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
+    more.forEach(twoSeamAt); // kept from before: a change of the skin clears the advice autosaveSoon(); twoRender(); twoAsk(); twoShowPanel();
   } else if (to === "Cuts") { advRender(); advCuts(cutsOf(P, s), s.of === "plaster" ? P.plaster.overhang[s.n] : null, s.two && ADV.r.measures.mother[s.kind || "two"]?.edges && skinIs() ? s.more || [] : null); showTab("cuts"); }
 }
 const cutsFrom = (list, id0 = 1) => cutsFromEngine(list, outTri, outPos(), opts(), id0);
@@ -4573,7 +4573,8 @@ function twoSeamAt(q) { // put a suggested seam on the Cuts tab, through its own
   placeFromPoint(c, new V3(...q.point)); refresh({ keepHandle: true });
   S.two = { ...S.two, more: [...(S.two.more || []), c.id] };
 }
-async function twoFrom(x) { // from the advisor: the original with this skin on it, in two halves
+async function twoFrom(x) { // from the advisor: the original with this skin on it, in the pieces it advised
+  if (x.seam_show?.what === "seams" && !twoMore().length) { ADV.sel = { key: `${x.id}|seam`, i: null }; await advCarry(); return; }
   twoShowPanel();
   const k = S.scan.skin;
   if (!skinIs() || k.material !== x.id) await skinSet({ model: "original", material: x.id, thickness_mm: x.amount.thickness_mm });

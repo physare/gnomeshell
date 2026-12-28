@@ -62,8 +62,9 @@ def draft(deg=KEY_DRAFT):
 
 def key_size(thick, L, deg=KEY_DRAFT):
     """(height, radius at the foot, radius at the tip) of a key for a brushed
-    skin this thick. deg: how far its side leans in (seams.py has flatter ones)."""
-    h = min(max(thick, L["flange_key_mm"]), max(KEY_MOST, L["flange_key_mm"]))
+    skin this thick. deg: how far its side leans in (seams.py has flatter ones,
+    which stay low, or they would be too wide for the flange)."""
+    h = min(max(thick, L["flange_key_mm"]), max(KEY_MOST, L["flange_key_mm"])) if deg <= KEY_DRAFT else L["flange_key_mm"]
     tip = KEY_WIDE * h - h * draft()
     return h, tip + h * draft(deg), tip
 

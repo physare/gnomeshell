@@ -80,6 +80,11 @@ class Which(unittest.TestCase):
         for two in (THREE, FOUR):
             self.assertEqual(set(np.sum([ms.cells_mask(pts, [x["hs"]]) for x in seams.pieces(two)], axis=0).tolist()), {1})
 
+    def test_keys_fit_the_usual_flange_in_every_rubber(self):
+        for t in (2.5, 3.2, 6.0, 9.5):
+            self.assertLessEqual(flange.least_width(t, L, seams.KEY_FLAT), 30.0)
+            self.assertGreaterEqual(flange.key_size(t, L, seams.KEY_FLAT)[2], 1.5)  # a tip that still finds its socket
+
     def test_what_cannot_be(self):
         lean = dict(FRONT, normal=(math.cos(math.radians(20)), math.sin(math.radians(20)), 0))
         for more, word in (([lean], "square"), ([FRONT, dict(FRONT, point=(9, 0, 0))], "one more seam"), ([dict(FRONT, normal=(0, 0, 1))], "level")):

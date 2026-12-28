@@ -558,7 +558,11 @@ def _flexible(key, m, data, L, inp, amt):
         if not gaps:
             sc.note(("The closed gap parts" if S["gaps"] == 1 else f"All {S['gaps']} closed gaps part") + f" along the seam{'s' if seam_[0] == 'multi_piece' else ''}, so no web is needed.", show={"what": "gaps"})
     if gaps:
-        sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.", times=min(gaps, 3), show={"what": "gaps"})
+        other = ""
+        if S and S["more"] and seam_[0] == "two_piece":  # more pieces would do it too, but a web or two is less work
+            what = "it" if gaps == 1 else "them" if not S["held"] else "some of them"
+            other = f" Or brush the skin in {'three' if len(S['more']) == 1 else 'four'} pieces: {'a second seam frees' if len(S['more']) == 1 else 'two more seams free'} {what}."
+        sc.add("gap", f"{gaps} closed gap{'s' if gaps > 1 else ''}: fill {'them' if gaps > 1 else 'it'} with a thin web first, or the rubber locks through.{other}", times=min(gaps, 3), show={"what": "gaps"})
     if brushed:
         if relief:
             sc.add("relief_brushed", "The model is a flat relief, and pouring over it is quicker than building coats.", "pourbrush")
