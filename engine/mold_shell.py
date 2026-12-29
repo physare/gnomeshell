@@ -2075,7 +2075,9 @@ def make_base(latex_obj, height, flare_deg=0.0, shape="outline", margin=5.0, pre
     return work
 
 
+INSERT_NEEDS_BOX = "The silicone insert needs the Box shell style. Switch Shell style to Box on the Settings tab, or turn the insert off."
 on_piece = None  # optional callback(k, n) while pieces are cut; (None, n) when done
+on_carve = None  # optional callback() before the latex is cut out of the whole shell
 on_plane = None  # optional callback(g, n) before each test-slice carve in build_test_slices
 
 
@@ -2727,8 +2729,7 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
     outer, bumps = None, []
     if contour:
         if p.get("insert"):
-            raise RuntimeError("The silicone insert needs the Box shell style for now. Switch Shell style to Box "
-                               "on the Settings tab, or turn the insert off.")
+            raise RuntimeError(INSERT_NEEDS_BOX)
         outer, bumps = _contour_outer(work, p, planes, scopes, R, (x0, y0, z0, x1, y1, z1), mm, report)
         oco, _ = _world_tris(outer)
         olo, ohi = (oco @ np.array(Rinv).T).min(0), (oco @ np.array(Rinv).T).max(0)
@@ -2750,6 +2751,21 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
     report["frame_R"] = [list(row) for row in R]
     return dict(mm=mm, wall=wall, r=r, R=R, zs=[] if contour else zs, co=co, work=work, holes=holes, locks=locks,
                 box=(x0, y0, z0, x1, y1, z1), frame4=frame4, outer=outer, bumps=bumps, spouts=p.get("spouts") or [])
+
+
+def _cut_latex(shell, latex):
+    """Cut the whole latex out of the shell. The Exact solver takes most of an
+    hour over a scan of a few hundred thousand triangles, and _fast_bool
+    seconds. That one takes what two bodies share out twice, so where they
+    can't be joined first the Exact solver does it after all."""
+    if callable(on_carve):
+        on_carve()
+    body = solid_copy(latex, "ms_tmp_latex")
+    if buried(*_world_tris(body)).any():
+        _apply_booleans(shell, [latex], "DIFFERENCE")
+    else:
+        _fast_bool(shell, body, "DIFFERENCE")
+    _remove(body)
 
 
 def _carve(ctx, clip=None, name="ms_tmp_shell"):
@@ -2784,7 +2800,13 @@ def _carve(ctx, clip=None, name="ms_tmp_shell"):
             top = Vector(s["top"]) * ctx["mm"]
             _cylinder(bm, top + d * (far / 2 - 1.0 * ctx["mm"]), d, s["d"] / 2 * ctx["mm"], far, segments=48)
         spouts = _new_obj("ms_tmp_spoutholes", bm)
-    _apply_booleans(shell, [band or ctx["work"]] + [o for o in (ctx["holes"], ctx.get("locks"), spouts) if o], "DIFFERENCE")
+    small = [o for o in (ctx["holes"], ctx.get("locks"), spouts) if o]
+    if band is not None:
+        _apply_booleans(shell, [band] + small, "DIFFERENCE")
+    else:
+        if small:
+            _apply_booleans(shell, small, "DIFFERENCE")
+        _cut_latex(shell, ctx["work"])
     if spouts is not None:
         _remove(spouts)
     if band is not None:
@@ -3055,6 +3077,10 @@ def _settle_bits(pieces, wall, report, small=0.15):
             dropped += 1
         else:
             groups.setdefault(home[b], []).append(b)
+    for key in [k for k in groups if k[0] == "own" and sum(bits[b][4] for b in groups[k]) < wall ** 3]:
+        for b in groups.pop(key):  # slivers touching only each other
+            _remove(bits[b][1])
+            dropped += 1
     out, joined, own = [], 0, 0
     order = sorted(groups, key=lambda k: (k[0] != "piece", k[1]))
     for key in order:
@@ -3071,6 +3097,9 @@ def _settle_bits(pieces, wall, report, small=0.15):
             if _union_ok(target, bits[b][1]):
                 _remove(bits[b][1])
                 joined += 1
+            elif bits[b][4] < wall ** 3:  # less than a cube of the wall: a sliver, not a part to print
+                _remove(bits[b][1])
+                dropped += 1
             else:
                 alone.append(b)  # wouldn't join cleanly: printed on its own
         for o in [target] + [bits[b][1] for b in alone]:
@@ -3160,7 +3189,7 @@ def build_shell(latex_obj, auto_cut=True, test_slices=True, cuts=None, pieces=No
         for k, spec in enumerate(specs):
             if callable(on_piece):
                 on_piece(k + 1, len(specs))
-            got = _cut_piece(shell, spec, lo_w, hi_w, (wall ** 3) * 0.01)
+            got = _cut_piece(shell, spec, lo_w, hi_w, (wall ** 3) * 0.01, quick=True)
             if got is None:
                 continue
             a, hs = got

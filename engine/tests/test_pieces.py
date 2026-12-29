@@ -194,6 +194,23 @@ class Base(unittest.TestCase):
             co = ms._world_tris(skin_)[0]
             self.assertFalse(((abs(co[:, :2]) < 14.5).all(1) & (co[:, 2] > 1) & (co[:, 2] < 49.5)).any())
 
+    def test_a_sliver_is_not_a_piece(self):
+        """A bit smaller than a cube of the wall that would not join is left out; a bigger one is a piece of its own."""
+        def cube(size, x, y=0):
+            bpy.ops.mesh.primitive_cube_add(size=size, location=(x, y, y))
+            return bpy.context.object
+        was, ms._union_ok = ms._union_ok, lambda *a: False
+        try:
+            for size, count in ((2, 1), (6, 2)):
+                shapes.clear()
+                rep, o = {}, cube(40, 0)
+                ms._join_all(o, [cube(size, 20 + size / 2 + 0.001, 20 - size / 2)])
+                got = ms._settle_bits([(o, Vector((1, 0, 0)))], 4.0, rep)
+                self.assertEqual(len(got), count, size)
+                self.assertEqual(rep["loose_bits_removed"], 2 - count)
+        finally:
+            ms._union_ok = was
+
 
 class Relief(Shown):
     def test_every_method(self):

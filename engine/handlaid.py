@@ -216,14 +216,15 @@ def _marks_on(P, M, ok, keys, tree, n):
     return [[float(x) for x in q] for q in out]
 
 
-def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=None):
+def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=None, only_off=False):
     """Everything about the mother mold but its solids. outer: the outside of
     the rubber skin, with any flaps and rubber edges on it. clear: how much
     thicker than planned the skin may come out, which the shims stand off for.
     two: {"point", "normal", "plates", "pieces"} for a skin in halves or more
     pieces: its first parting plane, the way to the side brushed first, the plates of
     the printed flange along it, and how many pieces there are. The flanges of its
-    other seams are off again by the time this is laid up."""
+    other seams are off again by the time this is laid up. only_off: no more than
+    whether every piece comes off, which takes about half the time."""
     say = progress or (lambda t: None)
     L, spec = moldbox.limits(data), check(spec, data)
     t, why = thickness(spec["mother"], data)
@@ -287,6 +288,8 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
             P["marks"][k] = pull.patch(cells[k], d, z0)
             if not len(P["marks"][k]):
                 P["marks"][k] = pull.co[pull.tris[[pull.tree.find_nearest(Vector(got["at"]))[2]]]]
+    if only_off:
+        return dict(P, pieces=pieces)
     # --- the shims, their keys and the marks for the bolts
     say("Working out the shims")
     P["shims"], P["keys"], P["bolts"], P["faces"], loose, fill, thin = [], [], [], [], [], 0.0, False

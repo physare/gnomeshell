@@ -118,6 +118,14 @@ class Scan(unittest.TestCase):
         self.assertAlmostEqual(high["dims"][2], 500, delta=2.5)
         self.assertFalse(high["fits"])
 
+    def test_an_insert_in_a_contour_shell_is_refused_before_the_build(self):
+        server.job_load(box_stl(), "insert.stl")
+        snap = mock.Mock(side_effect=OSError("asked for"))  # what a build that is let through does first
+        for style, args, wrong in (("CONTOUR", {}, RuntimeError), ("BOX", {}, OSError), ("CONTOUR", {"slices_only": True}, OSError)):
+            with self.assertRaises(wrong):
+                server.build_enqueue({"cuts": [], "settings": {"shell_style": style}, "insert": {"on": True}, **args}, snap)
+        self.assertEqual(snap.call_count, 2)
+
 
 class Requests(unittest.TestCase):
     @classmethod
