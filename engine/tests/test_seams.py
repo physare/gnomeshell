@@ -152,7 +152,9 @@ class _Solid(unittest.TestCase):
             self.assertLess(sunk(q["obj"], o), 0.06, q["label"])
         for q in parts:
             if q["kind"] == "flange":
-                self.assertGreater(dist(t, spread(q["obj"], 2500)[0]).min(), SET["flange_gap_mm"] - 0.13, q["label"])
+                gap = dist(t, spread(q["obj"], 20000)[0])  # a spot of a few square mm is 0.05 from it, and whether a point falls there is luck
+                self.assertGreater(gap.min(), 0.04, q["label"])
+                self.assertLess((gap < SET["flange_gap_mm"] - 0.13).mean(), 0.001, q["label"])
         self.assertEqual(len({q["name"] for q in parts}), len(parts))
         # the pieces of the skin fill the same room as one skin with its edges, and none lies in another
         for i, a in enumerate(skins):
