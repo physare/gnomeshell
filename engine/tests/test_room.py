@@ -224,5 +224,51 @@ class Air(Case):
         self.assertIsNone(pieces._air(shapes.dome(), J, []))
 
 
+class Flawed(Case):
+    """One triangle lying on another, or a few that look inward, too small to
+    see, and the solver hands back what it was given as if nothing were in the way."""
+
+    def flawed(self, lo, hi, turned=False):
+        o = made((lo, hi))
+        co, tris, k = [q.co[:] for q in o.data.vertices], [list(f.vertices) for f in o.data.polygons], len(o.data.vertices)
+        at = [(np.array(lo) + q).tolist() for q in ((1, 1, 0.5), (1.1, 1, 0.5), (1, 1.1, 0.5))]
+        me = bpy.data.meshes.new("flawed")
+        if turned:  # a face, cut finer round its middle, with those bits looking inward
+            co, at, f = co + [np.mean([co[q] for q in tris[0]], 0).tolist()], [], tris[0]
+            tris = tris[1:] + [[b, a, k] for a, b in zip(f, f[1:] + f[:1])]
+        else:
+            tris += [[k, k + 1, k + 2]] * 2
+        me.from_pydata(co + at, [], tris)
+        o.data = me
+        return o
+
+    def test_it_is_cut_and_joined_all_the_same(self):
+        inner, was = ((-10, -10, 5), (10, 10, 25)), ms._apply_booleans
+        ms._apply_booleans = lambda *a: self.fail("the slow solver is not needed for so small a flaw")
+        try:
+            for turned in (False, True):
+                for op, want in (("DIFFERENCE", 40 ** 3 - 8000), ("INTERSECT", 8000)):
+                    o = made(((-20, -20, 0), (20, 20, 40)))
+                    ms._fast_bool(o, self.flawed(*inner, turned), op)
+                    self.assertAlmostEqual(ms._volume(o), want, delta=5, msg=(op, turned))
+                o = self.flawed((-20, -20, 0), (20, 20, 40), turned)
+                vol, _, closed = ms._join_all(o, [made(((10, -10, 5), (30, 10, 25)))])
+                self.assertTrue(closed)
+                self.assertAlmostEqual(vol, 40 ** 3 + 4000, delta=5)
+        finally:
+            ms._apply_booleans = was
+
+    def test_faces_that_look_the_wrong_way_are_no_closed_solid(self):
+        o = made(((-20, -20, 0), (20, 20, 40)))
+        self.assertTrue(ms._facts(o.data)[2])
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.reverse_faces(bm, faces=[bm.faces[0]])
+        bm.to_mesh(o.data)
+        bm.free()
+        self.assertFalse(ms._facts(o.data)[2])
+
+
 if __name__ == "__main__":
     unittest.main()

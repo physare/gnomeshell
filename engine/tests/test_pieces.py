@@ -36,6 +36,7 @@ import server  # noqa: E402
 import shapes  # noqa: E402
 import skin  # noqa: E402
 from solids import shared  # noqa: E402
+from test_overhang import made as shapes_of_two, slab  # noqa: E402
 
 EVERY = {**shapes.ALL, **shapes.POSED}
 METHODS = tuple(advisor.load_data()["materials"])
@@ -181,6 +182,17 @@ class Base(unittest.TestCase):
                     low += any((q.ray_cast(at[0], Vector((0, 0, 1)))[0] or Vector((0, 0, z0 + 99))).z < z0 + 1 for q in trees)
             self.assertGreater(seen, 100)
             self.assertEqual(low, 0, what)
+
+    def test_bodies_in_one_another_are_shown_as_one(self):
+        """A scan made of a figure pushed into its base: no lump stays inside the skin where the two meet."""
+        o = shapes_of_two(lambda bm: (slab(bm, (-30, -25, 0), (30, 25, 50)), slab(bm, (-14, -14, 36.3), (14, 14, 90))))
+        for most in (pieces.FINE, 200):
+            light = pieces.lighter(o, most)
+            self.assertFalse(ms.buried(*ms._world_tris(light)).any())
+            skin_, _ = skin.make(light, 3.2)
+            pieces._less(skin_, pieces._sunk(light, 0.0))
+            co = ms._world_tris(skin_)[0]
+            self.assertFalse(((abs(co[:, :2]) < 14.5).all(1) & (co[:, 2] > 1) & (co[:, 2] < 49.5)).any())
 
 
 class Relief(Shown):

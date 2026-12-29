@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 53, 0),
+    "version": (0, 54, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -240,6 +240,18 @@ def solid(obj):
     co, tris = _world_tris(obj)
     out = outside(obj)
     return (co, tris) if np.array_equal(out[0], co) else out
+
+
+def solid_copy(obj, name, matrix=None):
+    """solid() as an object of its own, moved by matrix, to cut the original out
+    of something. With the bodies still in one another, what they share comes
+    out of the cut a second time and stays there as a lump inside the original."""
+    co, tris = solid(obj)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(np.asarray(co).tolist(), [], np.asarray(tris).tolist())
+    if matrix is not None:
+        me.transform(matrix)
+    return _new_obj(name, me)
 
 
 def _join_bodies(co, tris, lost):
@@ -842,17 +854,17 @@ def cells_mask(cen, cells):
     return out
 
 
-def held_pieces(obj, specs, kept=None, bare=None):
+def held_pieces(obj, specs, kept=None, bare=None, flex=FLEX_MM):
     """For each piece ({"hs" or "cells", "pull"}): what holds it, or None.
     bare: the skin without its rubber edges, when obj has them on. Each answer
     then says what the piece hooks behind: "model", "edge" or "both".
     kept: a dict to keep the model's own part of the work in, for asking again
-    about other pieces of the same one."""
+    about other pieces of the same one. flex: how far a piece can be eased."""
     co, tris = _world_tris(obj)
     key = (zlib.crc32(np.ascontiguousarray(co).tobytes()), len(tris))
     H = (kept or {}).get(key)
     if H is None:
-        H = Hold(co, tris, *_tri_data(co, tris), bare=None if bare is None else BVHTree.FromPolygons(*[x.tolist() for x in _world_tris(bare)]))
+        H = Hold(co, tris, *_tri_data(co, tris), flex, bare=None if bare is None else BVHTree.FromPolygons(*[x.tolist() for x in _world_tris(bare)]))
         if kept is not None:
             kept.clear()
             kept[key] = H
@@ -1321,7 +1333,7 @@ def _volume(obj):
 
 
 def _facts(me):
-    """(volume, surface, whether it is closed) of a mesh, without the detour through a bmesh."""
+    """(volume, surface, whether it is a closed solid whose faces all look out) of a mesh, without the detour through a bmesh."""
     if not len(me.polygons):
         return 0.0, 0.0, False
     me.calc_loop_triangles()
@@ -1332,7 +1344,35 @@ def _facts(me):
     at = np.empty(len(me.loops), np.int32)
     me.attributes[".corner_edge"].data.foreach_get("value", at)  # as loops' edge_index, in a third of the time
     return (abs(float(np.einsum("ij,ij->", q[:, 0], n))) / 6, float(np.linalg.norm(n, axis=1).sum()) / 2,
-            bool((np.bincount(at, minlength=len(me.edges)) == 2).all()))
+            bool((np.bincount(at, minlength=len(me.edges)) == 2).all()) and _paired(me))
+
+
+def _paired(me):
+    """Whether as many faces run along every edge one way as the other. It is
+    what the Manifold solver asks of a mesh; four faces at an edge are fine."""
+    at, corner, ends = np.empty(len(me.loops), np.int32), np.empty(len(me.loops), np.int32), np.empty(2 * len(me.edges), np.int32)
+    me.attributes[".corner_edge"].data.foreach_get("value", at)
+    me.attributes[".corner_vert"].data.foreach_get("value", corner)
+    me.attributes[".edge_verts"].data.foreach_get("value", ends)
+    return not np.bincount(at, weights=np.where(ends[2 * at] == corner, 1.0, -1.0), minlength=len(me.edges)).any()
+
+
+def _sound(obj):
+    """(volume, surface, whether the solver takes it) of a solid that is about
+    to be joined or cut. The Manifold solver refuses one with a single flaw in
+    it, and hands back the other as it was without a word. A triangle lying on
+    another is such a flaw, and so are a few that look inward, where a pinhole
+    was closed. They are mended here."""
+    fit = not len(obj.data.polygons) or _paired(obj.data)
+    if not fit:
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        if _remove_doubled_faces(bm) + _turn_back(bm):
+            bm.to_mesh(obj.data)
+            obj.data.update()
+            fit = _paired(obj.data)
+        bm.free()
+    return (*_facts(obj.data)[:2], fit)
 
 
 def _remove_doubled_faces(bm):
@@ -1352,6 +1392,31 @@ def _remove_doubled_faces(bm):
         bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_edges], context="VERTS")
     return len(kill)
+
+
+def _turn_back(bm, most=500):
+    """Turn small patches of a closed surface that look the other way than all
+    round them. Returns how many faces that were. most: more than this together
+    is no patch."""
+    turned = 0
+    for e in [e for e in bm.edges if e.is_manifold and not e.is_contiguous]:
+        if e.is_contiguous:  # done with another of its edges
+            continue
+        sides = []
+        for f in e.link_faces:
+            patch, todo = {f}, [f]
+            while todo and len(patch) <= most:
+                for x in todo.pop().edges:
+                    if x.is_manifold and x.is_contiguous:
+                        new = [g for g in x.link_faces if g not in patch]
+                        patch.update(new)
+                        todo += new
+            sides.append(patch)
+        patch = min(sides, key=len)
+        if len(patch) <= most:
+            bmesh.ops.reverse_faces(bm, faces=list(patch))
+            turned += len(patch)
+    return turned
 
 
 def _drop_loose_bits(bm, keep_fraction=0.01):
@@ -1412,6 +1477,7 @@ def mend_closed(obj):
     if any(e.is_boundary for e in bm.edges):
         fill_holes(bm)
         bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    _turn_back(bm)
     bm.normal_update()
     left = sum(1 for e in bm.edges if not e.is_manifold)
     bm.to_mesh(obj.data)
@@ -2172,7 +2238,9 @@ def _fast_bool(target, other, op):
     hole: a film with no thickness, closed and of the right volume. No boolean
     has more surface than its two solids together, so that gives it away; cut
     into triangles first, the same face comes out right."""
-    (v0, s0, _), (v1, s1, _) = _facts(target.data), _facts(other.data)
+    (v0, s0, fit), (v1, s1, fits) = _sound(target), _sound(other)
+    if not (fit and fits):  # it would be refused
+        return _apply_booleans(target, [other], op)
     most = s0 + s1
     whole = target.data
     for again in (False, True):
@@ -2213,7 +2281,7 @@ def _join_all(target, others):
     than one by one on a big mesh; one by one if that doesn't come out closed.
     The others are gone afterwards. Returns the target's (volume, surface, closed)."""
     if others:
-        before, whole = _facts(target.data), target.data
+        before, whole, fit = _sound(target), target.data, all([_sound(o)[2] for o in others])
         col = bpy.data.collections.new("ms_tmp_join")
         for o in others:
             col.objects.link(o)
@@ -2224,7 +2292,7 @@ def _join_all(target, others):
         target.modifiers.clear()
         bpy.data.collections.remove(col)
         now = _facts(me)
-        if now[2] and now[0] >= before[0] * 0.999 and now[1] <= (before[1] + sum(_surface(o.data) for o in others)) * 1.001:
+        if fit and before[2] and now[2] and now[0] >= before[0] * 0.999 and now[1] <= (before[1] + sum(_surface(o.data) for o in others)) * 1.001:
             target.data = me
             if whole.users == 0:
                 bpy.data.meshes.remove(whole)

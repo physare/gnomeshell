@@ -347,10 +347,10 @@ def skins(latex, P, spouts=(), progress=None):
     say("Working out the pieces of the skin")
     t, seams = P["t"], [P] + P["more"]
     body, _ = skin.make(latex, t, spouts, "ms_tmp_body", grid=min(1.2, t / 3))
-    lone = ms._volume(body) - ms._volume(latex)
+    lone = ms._volume(body) - ms._tri_volume(*ms.solid(latex))
     for S in seams:
         _do(body, _placed(fl._edge(S, S["W"], -t, t), S["F"]), "UNION")
-    orig = mb._copy(latex, "ms_tmp_orig")
+    orig = ms.solid_copy(latex, "ms_tmp_orig")
     ms.sink_base(orig, float(ms._world_tris(latex)[0][:, 2].min()))
     out, v = [], 0.0
     for k, q in enumerate(P["skin"], 1):

@@ -25,6 +25,7 @@ import flange  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import moldbox as mb  # noqa: E402
 import shapes  # noqa: E402
+import seams  # noqa: E402
 import skin  # noqa: E402
 import split as sp  # noqa: E402
 from test_moldbox import dist, shared, solid_of, spread, tree  # noqa: E402
@@ -318,8 +319,7 @@ class Contour(Box):
 
 
 class Bodies(Case):
-    """An original made of parts pushed into one another, as many scans are: only its outside counts.
-    A guard: the fault itself (23.7% for 13.7%) showed on a scan, not on blocks as plain as these."""
+    """An original made of parts pushed into one another, as many scans are: only its outside counts."""
 
     def test_what_lies_inside_is_no_outline_and_catches_nothing(self):
         def build(bm):  # the upper block stands 14 mm deep in the lower one; long edges, so the surface is made finer for a bent line
@@ -338,6 +338,17 @@ class Bodies(Case):
             both = (abs(M.X) < 13) & (M.Y > 37.5) & (M.Y < 49)
             self.assertTrue(both.any() and M.inside[both].all())  # where the two lie in one another is inside, not a gap for a flange
             self.assertLess(P["overhang_pct"], 0.8 if bent else 0.05)  # straight blocks: only what the bend itself makes catch
+
+    def test_no_lump_of_skin_is_left_where_the_bodies_meet(self):
+        o = in_bodies(lambda bm: (slab(bm, (-30, -25, 0), (30, 25, 50)), slab(bm, (-14, -14, 36.3), (14, 14, 90))))
+        for more in ([], [{"point": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "side": 1}]):
+            P = seams.plan(o, dict(Y, more=more), 3.2, 0.5, DATA, SET) if more else flange.plan(o, Y, 3.2, 0.5, DATA, SET)
+            skins, extra = seams.skins(o, P)
+            self.assertEqual(len(skins), 2 + len(more))
+            for q in skins:
+                co = ms._world_tris(q["obj"])[0]
+                self.assertFalse(((abs(co[:, :2]) < 14.5).all(1) & (co[:, 2] > 1) & (co[:, 2] < 49.5)).any(), q["label"])
+            self.assertGreater(extra, 1000)
 
 
 class Removal(Case):
@@ -746,7 +757,7 @@ class Built(_App):
             self.assertIn("parting cut", str(e.exception))
 
 
-GROUPS = ("Fit", "Keys", "Mother", "Box", "Contour", "Removal", "Around", "Printer", "Refused", "Amounts", "Engine", "Built")
+GROUPS = ("Fit", "Keys", "Mother", "Box", "Contour", "Removal", "Around", "Printer", "Refused", "Amounts", "Bodies", "Engine", "Built")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or None
     ok = unittest.main(argv=[sys.argv[0]] + (names or []), exit=False, verbosity=1).result.wasSuccessful()

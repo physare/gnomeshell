@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.53.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.54.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -1260,9 +1260,10 @@ def _hand_plan(R, mother, pieces, settings):
         return P
     was, best, fills, filled = R["outer"], P, [], {}
     R["outer"] = moldbox._copy(was, "ms_look_unfilled")
-    for wide in (False, True, True):  # what is still left is filled a step wider
+    for turn in range(room.TURNS):  # what is still left is filled a step wider, only round there and on a finer grid
         last = best if not fills else Q
-        fills.append({"wide": wide, "pieces": [dict(q, pull=[float(x) for x in p["pull"]], catch=p["catch"]) for q, p in zip(last["specs"], last["pieces"])]})
+        spots = [np.asarray(last["marks"].get(k, []), float).reshape(-1, 3, 3).mean(1).tolist() for k in range(len(last["specs"]))] if turn else None
+        fills.append({"wide": turn > 0, "spots": spots, "pieces": [dict(q, pull=[float(x) for x in p["pull"]], catch=p["catch"]) for q, p in zip(last["specs"], last["pieces"])]})
         info = _hand_room(R, {"fill": fills[-1:]})
         if not info:
             fills.pop()
@@ -1286,7 +1287,7 @@ def _hand_room(R, P):
     out = []
     for f in P.get("fill") or []:
         held = [q["catch"] and {"depth_mm": max(1, round(q["catch"]["mm"])), "area_mm2": round(100 * q["catch"]["cm2"]), "at": q["catch"]["at"]} for q in f["pieces"]]
-        o, info = room.join(R["outer"], f["pieces"], 0.0, progress, "ms_look_filled", held=held, wide=f["wide"])
+        o, info = room.join(R["outer"], f["pieces"], 0.0, progress, "ms_look_filled", held=held, wide=f["wide"], spots=f["spots"])
         if o is R["outer"]:
             return out
         ms._remove(R["outer"])

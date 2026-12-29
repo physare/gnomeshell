@@ -659,7 +659,7 @@ def build(outer, P, plates=(), progress=None):
             ms._fast_bool(s, edge, "INTERSECT")
         pl._bool(b, s, "UNION")
         ms._remove(s)
-    keys, bolts = len(held), 0
+    keys, bolts, holes = len(held), 0, {}
     for q in P["bolts"]:  # drilled at the points, once both sides are laid
         at, n = np.array(q["at"]), np.array(q["n"])
         a, b = pl._holds(mine[q["female"]], at - n * min(1.0, t / 3)), pl._holds(mine[q["male"]], at + n * min(1.0, t / 3))
@@ -667,10 +667,12 @@ def build(outer, P, plates=(), progress=None):
             continue
         r = P["L"]["hand_hole_mm"] / 2
         for o in (a, b):
-            s = moldbox._cone(at - n * (t + 2), n, r, r, 2 * t + 4, 32, "ms_look_hole")
-            pl._bool(o, s, "DIFFERENCE")
-            ms._remove(s)
+            holes.setdefault(o.name, (o, []))[1].append(moldbox._cone(at - n * (t + 2), n, r, r, 2 * t + 4, 32, "ms_look_hole"))
         bolts += 1
+    for o, made in holes.values():  # a piece's holes in one go: each cut goes over the whole of it
+        s = pl._join(made, "ms_look_hole")
+        pl._bool(o, s, "DIFFERENCE")
+        ms._remove(s)
     say("Shaping the shims")
     made = _shims(outer, P, list(plates), edge, say)
     if edge is not None:

@@ -756,7 +756,7 @@ def _joined(objs):
 
 def _original(P, latex):
     """The original in the flange's frame, a hair below the bench so no film is left at its base."""
-    return ms.sink_base(mb._copy(latex, "ms_tmp_orig", P["F"].inverted() @ latex.matrix_world), P["y0"], up=1)
+    return ms.sink_base(ms.solid_copy(latex, "ms_tmp_orig", P["F"].inverted()), P["y0"], up=1)
 
 
 def _keys(P, z0, grow=0.0, up=0.0, on=None):
@@ -1003,7 +1003,9 @@ def build(latex, P, progress=None):
     if P["M"].curve:
         bent = [q["label"] for q in out if q["kind"] == "flange" and hangs(*ms._world_tris(q["obj"]), lay_down(q))]
         if bent:
-            P["notes"].append(f"{', '.join(bent)} {'follows' if len(bent) == 1 else 'follow'} the shape in a curve, so print {'it' if len(bent) == 1 else 'them'} with supports.")
+            no = [t.split()[-1] for t in bent]
+            said = bent[0] if len(bent) == 1 else f"Flange parts {', '.join(no[:-1])} and {no[-1]}"
+            P["notes"].append(f"{said} {'follows' if len(bent) == 1 else 'follow'} the shape in a curve, so print {'it' if len(bent) == 1 else 'them'} with supports.")
     return out
 
 
@@ -1134,7 +1136,7 @@ def halves(latex, P, spouts=(), progress=None):
     say("Working out the two halves of the skin")
     t = P["t"]
     body, _ = skin.make(latex, t, spouts, "ms_tmp_body", grid=min(1.2, t / 3))
-    lone = ms._volume(body) - ms._volume(latex)
+    lone = ms._volume(body) - ms._tri_volume(*ms.solid(latex))
     body.data.transform(P["F"].inverted())
     body.data.update()
     edge = _edge(P, P["W"], -t, t)
