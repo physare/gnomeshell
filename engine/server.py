@@ -849,6 +849,20 @@ def _two_plan(latex, two, settings, look=True):
                        _gaps_of(latex) if look else None, progress, _bend(latex, two, settings))
 
 
+def _seams_work(latex, settings):
+    """For seams.suggest: raises when no flange can be made along these seams, or one could not be taken off again."""
+    c = _skin(latex)
+    each = (c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings))
+
+    def works(two, quick):
+        progress("Checking that the flange of a second seam comes off")
+        if quick:
+            seams.second_off(latex, two, *each)
+        else:
+            seams.made(latex, two, *each, None, progress, _bend(latex, dict({"line": "shape"}, **two), settings))
+    return works
+
+
 def _two_outer(latex, two, settings, P=None):
     """_outer with the room for both rubber edges on it: (object, spouts, plan). Kept until something it depends on changes."""
     key, had = _two_key(latex, two, settings), STATE.get("two_outer") or {}
@@ -1084,9 +1098,11 @@ def job_second_seam(two):
     taken = {int(q["side"]) for q in seams.more(two)}
     gaps = _gaps_of(latex)
     progress("Looking for the best place for a second seam")
-    got = seams.suggest(latex, two, gaps, float(s.get("draft_deg", 2.0)), None, [k for k in (1, -1) if k not in taken])
+    got = seams.suggest(latex, two, gaps, float(s.get("draft_deg", 2.0)), None, [k for k in (1, -1) if k not in taken], works=_seams_work(latex, s))
     if got is None:
         raise RuntimeError("There is no room for another seam. Each side of the parting cut takes one, well away from its ends.")
+    if got.get("no_flange"):
+        raise RuntimeError(f"No further seam was found whose flange could be taken off. Of the best one: {got['no_flange']} Another parting cut may leave room for one.")
     return dict(got, gaps=len(gaps))
 
 
@@ -3265,6 +3281,7 @@ def _advice_edged(latex, s):
         if got.get("why"):
             raise RuntimeError(got["why"])
         return bpy.data.objects[got["name"]], got["plan"]["bend"]
+    edged.works = _seams_work(latex, s)
     return edged
 
 

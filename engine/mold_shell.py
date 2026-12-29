@@ -233,6 +233,15 @@ def outside(obj):
     return _OUTSIDE[key]
 
 
+def solid(obj):
+    """(points, triangles) of the model for its volume: what bodies pushed into
+    one another share counts once. Where they can't be joined the model comes
+    back as it is, because what outside() gives then is not closed."""
+    co, tris = _world_tris(obj)
+    out = outside(obj)
+    return (co, tris) if np.array_equal(out[0], co) else out
+
+
 def _join_bodies(co, tris, lost):
     """The bodies of a model as one closed solid, or None when that can't be made."""
     body = _bodies(co, tris)

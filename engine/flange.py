@@ -432,13 +432,14 @@ def _find_way(M, tree, part, others, L, key_h, thick, far):
     k = int(math.ceil((2 * thick) / M.cell)) + 2
     ij = np.argwhere(_grow(part.mask, k) & (M.d <= M.gap) & (M.d > -2 * thick - 4 * M.cell) & (M.Y >= M.y0))
     if len(ij):
-        pts = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
-        deep = up.z(pts[:, 0], pts[:, 1], -thick) if up else np.full(len(pts), -thick)
-        air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, z)) for (x, y), z in zip(pts, deep))])
-        ij, pts = ij[air], pts[air]
-        bad = _caught(tree, pts, thick, part.way, far, (-thick,), up)
+        every = np.stack([M.xs[ij[:, 0]], M.ys[ij[:, 1]]], 1)
         part.under = np.zeros_like(part.mask)
-        part.under[ij[bad, 0], ij[bad, 1]] = True
+        for back in (0.25 * thick, 0.5 * thick, 0.75 * thick, thick):  # it can get narrower and wide again within the flange's own thickness
+            deep = up.z(every[:, 0], every[:, 1], -back) if up else np.full(len(every), -back)
+            air = np.array([(lambda q: (p - q[0]).dot(q[1]) > 0)(tree.find_nearest(p)) for p in (Vector((x, y, z)) for (x, y), z in zip(every, deep))])
+            bad = _caught(tree, every[air], thick, part.way, far, (-back,), up)
+            part.under[ij[air][bad, 0], ij[air][bad, 1]] = True
+        part.under = _grow(part.under, 1) & (M.d <= M.gap)  # what lies between two spots of the map goes with the one that catches
     return part
 
 
@@ -632,7 +633,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
         raise RuntimeError(f"The flange is too narrow for keys in a {thick:g} mm skin. Set its width to {math.ceil(need):g} mm or more.")
     pt, n = plane(spec)
     say("Following the original along the parting line")
-    co, tris = ms._world_tris(latex)
+    co, tris = ms.solid(latex)  # what lies inside a scan made of several bodies is no outline, and in nobody's way
     ft = tris
     if bend is not None:
         co, ft = bends.finer(co, tris, 5.0)
@@ -694,7 +695,7 @@ def plan(latex, spec, thick, clear, data, settings, spouts=(), vol=None, webs=No
     P["keys"] = _keys_on(M, tree, L, thick, W, region & ~P["drop"], lines, M.y0, deg, off)
     # what the seam doesn't free
     nn, d0 = np.array(n), pt.dot(n)
-    C = ms.Catching(np.asarray(co, float), np.asarray(tris), float(settings.get("draft_deg", 2.0)))
+    C = ms.Catching(*ms._world_tris(latex), float(settings.get("draft_deg", 2.0)))  # on its own triangles, as everywhere else it is counted
     base, side = (C.nrm[:, 2] < -0.98) & (C.cen[:, 2] < float(co[:, 2].min()) + 0.5), (C.cen @ nn - d0 if bend is None else bend.side(C.cen)) > 0
     P["overhang_pct"] = round(100 * (C.over(side & ~base, nn) + C.over(~side & ~base, -nn)) / C.total, 1)
     P["gaps"] = None if webs is None else [dict(w, free=_freed(M, F, w)) for w in webs]

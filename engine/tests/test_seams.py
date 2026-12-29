@@ -97,6 +97,40 @@ class Which(unittest.TestCase):
             self.assertLessEqual(flange.least_width(t, L, seams.KEY_FLAT), 30.0)
             self.assertGreaterEqual(flange.key_size(t, L, seams.KEY_FLAT)[2], 1.5)  # a tip that still finds its socket
 
+    def test_only_a_seam_whose_flange_comes_off_is_suggested(self):
+        o = crossed()
+        webs, best = web.find(o), None
+        asked = []
+        def works(no):
+            def f(two, quick):
+                q = two["more"][-1]
+                asked.append((q["side"], round(q["point"][0], 3), quick))
+                if no(q, quick):
+                    raise RuntimeError("The original reaches around.")
+            return f
+        best = seams.suggest(o, A, webs)
+        self.assertEqual(seams.suggest(o, A, webs, works=works(lambda q, quick: False)), best)
+        self.assertEqual([a[2] for a in asked], [True, False])  # one look at each is enough
+        taken = lambda q: (q["side"], round(q["point"][0], 3)) == (best["side"], round(best["point"][0], 3))  # noqa: E731
+        for how in (True, False):  # it fails by itself, or the first seam fails beside it
+            got = seams.suggest(o, A, webs, works=works(lambda q, quick: quick == how and taken(q)))
+            self.assertFalse(taken(got))
+            self.assertNotIn("no_flange", got)
+        asked.clear()
+        got = seams.suggest(o, A, webs, works=works(lambda q, quick: not quick))
+        self.assertEqual((got["no_flange"], got["point"]), ("The original reaches around.", best["point"]))
+        self.assertEqual(sum(not a[2] for a in asked), 2 * seams.WHOLE_TRIES)  # the slow look is not taken at every one of them
+
+    def test_the_catching_share_is_one_number_everywhere(self):
+        o = crossed()
+        webs = web.find(o)
+        flat = bend.find(*ms._world_tris(o), A["point"], A["normal"], webs, L, SET["flange_w_mm"], (12.0, 50.0)).report["catch_pct"][0]
+        P = flange.plan(o, A, T, C, DATA, SET)
+        two = seams.suggest(o, A, webs)["catch_two"]
+        self.assertGreater(two, 3)
+        self.assertAlmostEqual(flat, two, delta=0.11)
+        self.assertAlmostEqual(P["overhang_pct"], two, delta=0.11)
+
     def test_what_cannot_be(self):
         lean = dict(FRONT, normal=(math.cos(math.radians(20)), math.sin(math.radians(20)), 0))
         for more, word in (([lean], "square"), ([FRONT, dict(FRONT, point=(9, 0, 0))], "one more seam"), ([dict(FRONT, normal=(0, 0, 1))], "level")):
