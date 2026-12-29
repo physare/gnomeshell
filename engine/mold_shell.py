@@ -2820,9 +2820,11 @@ def _world_box(ctx, pad):
     return pts.min(0) - pad, pts.max(0) + pad
 
 
-def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
+def _cut_piece(shell, spec, lo_w, hi_w, min_vol, quick=False):
     """One piece: a copy of the shell inside the piece's region, or None if
-    nothing is left. Returns (object, the piece's half-spaces)."""
+    nothing is left. Returns (object, the piece's half-spaces). quick: with
+    _fast_bool, for a shell that is one clean solid."""
+    cut = (lambda o, by, op: _fast_bool(o, by[0], op)) if quick else _apply_booleans
     V = lambda hs: [(Vector(a), Vector(b).normalized()) for a, b in hs]
     cells = [V(c) for c in (spec.get("cells") or [spec.get("hs") or []])]
     hs = [h for c in cells for h in c]
@@ -2835,7 +2837,7 @@ def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
         hull = V(spec["hull"])
         if hull:
             region = _region(hull, lo_w, hi_w)
-            _apply_booleans(a, [region], "INTERSECT")
+            cut(a, [region], "INTERSECT")
             _remove(region)
         for group in spec.get("notches") or []:
             group = [V(c) for c in group]
@@ -2844,7 +2846,7 @@ def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
             if notch is None:
                 continue
             if notch.data.polygons and len(a.data.vertices):
-                _apply_booleans(a, [notch], "DIFFERENCE")
+                cut(a, [notch], "DIFFERENCE")
             _remove(notch)
     else:
         region = _region(cells[0], lo_w, hi_w) if len(cells) == 1 else _region_union(cells, lo_w, hi_w)
@@ -2853,7 +2855,7 @@ def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
                 _remove(region)
             _remove(a)
             return None
-        _apply_booleans(a, [region], "INTERSECT")
+        cut(a, [region], "INTERSECT")
         _remove(region)
     if not len(a.data.vertices) or _volume(a) <= min_vol:
         _remove(a)

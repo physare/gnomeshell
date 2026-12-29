@@ -27,6 +27,7 @@ CELL, CELLS = 1.0, 240.0  # the finest grid, mm, and how many steps along the mo
 PAST = 0.07               # how far a hollow reaches past the cut, mm
 SMALL_MM3 = 50.0          # a hollow smaller than this isn't worth a word
 NOOK, NOOK_CELL = 8.0, 0.4  # how far round a held spot a nook is filled, and the finest grid for it, mm
+NOOK_DEEP = 40.0          # judgment: how far the filling of a place that still catches goes down, against the pull: ending short of the surface it would be a ledge itself
 NOOK_SPOTS = 6000         # spots of a piece looked at to find its nooks
 TURNS = 6                 # how often the hollows are filled at most
 HELPS = 0.9               # judgment: another filling that leaves more than this share of what was held is not worth its rubber
@@ -191,9 +192,9 @@ def _nooks(H, spec):
     return _round(H.cen[pick[on]], spec["pull"])
 
 
-def _round(at, pull):
-    """The boxes round these places, seen along a pull: [(least, most)], none in front of another."""
-    out = [(p - NOOK, p + NOOK) for p in np.asarray(at, float).reshape(-1, 3) @ np.array(_along(pull))]
+def _round(at, pull, deep=NOOK):
+    """The boxes round these places, seen along a pull: [(least, most)], none in front of another. deep: how far down they go."""
+    out = [(p - (NOOK, NOOK, deep), p + NOOK) for p in np.asarray(at, float).reshape(-1, 3) @ np.array(_along(pull))]
     k = 0
     while k < len(out):  # boxes that meet become one
         j = next((j for j in range(k + 1, len(out)) if (out[k][0] <= out[j][1])[:2].all() and (out[j][0] <= out[k][1])[:2].all()), None)
@@ -244,7 +245,7 @@ def _filled(o, out, hollows, outer, co, tris, specs, held, flex, progress, fines
             progress(f"Making room for mother mold {k} to come off")
         empty = 0.0
         for hs in spec.get("cells") or [spec.get("hs") or []]:
-            for only in _round(spots[k - 1], spec["pull"]) if spots is not None else [None] if nooks is None else _nooks(nooks, spec):
+            for only in _round(spots[k - 1], spec["pull"], NOOK_DEEP) if spots is not None else [None] if nooks is None else _nooks(nooks, spec):
                 part, more = _hollow(co, tree, spec["pull"], hs, c, flex, wide) if only is None else _hollow(co, tree, spec["pull"], hs, max(NOOK_CELL, c / 3), 0.0, wide, only)
                 if part is not None:
                     hollows.append(part)
