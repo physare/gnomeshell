@@ -352,6 +352,13 @@ def _gap_span(tree, p):
     return None if a[0] is None or b[0] is None else (p[2] - b[3], p[2] + a[3])
 
 
+def _catching(co, tris, B):
+    """What of the surface (%) still catches when both halves part straight, along the flat cut and along the bent one: counted as
+    everywhere else, with what lies hidden behind another part. The search itself goes by what faces the wrong way, which is far quicker."""
+    C, n = ms.Catching(co, tris), B.R[2]
+    return [100 * (C.over(past & ~C.base, n) + C.over(~past & ~C.base, -n)) / C.total for past in (C.cen @ n - B.d > 0, B.side(C.cen) > 0)]
+
+
 def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=(), ends=()):
     """The parting surface that follows the shape. Its report says under "worth"
     whether it is clearly better than the flat cut, which else stays. co, tris: the original. webs: its closed gaps.
@@ -449,13 +456,12 @@ def find(co, tris, point, normal, webs, L, width, foot=(0.0, 0.0), spouts=(), en
     B = Bend(point, normal, xs[0], ys[0], g, h)
 
     # against the flat cut
-    C = cen[:, 2]
-    bent, hv = B.at(cen[:, 0], cen[:, 1]), B.at(lc[:, 0], lc[:, 1])
+    hv = B.at(lc[:, 0], lc[:, 1])
     (d0, t0), len0 = _crossed(lc, tris, np.zeros(len(lc)), (detail, thin))
     (d1, t1), len1 = _crossed(lc, tris, hv, (detail, thin))
     through = lambda f: [a + 1.0 < f(q) < b - 1.0 for q, (a, b) in gaps]  # noqa: E731
     g0, g1 = through(lambda q: 0.0), through(lambda q: float(B.at(q[0], q[1])))
-    c0, c1 = catch(C), catch(C - bent)
+    c0, c1 = _catching(co, tris, B)
     R = B.report = {"detail_mm": [round(d0), round(d1)], "thin_mm": [round(t0), round(t1)], "catch_pct": [round(c0, 1), round(c1, 1)],
                     "gaps": [int(sum(g0)), int(sum(g1))], "length_mm": [round(len0), round(len1)], "off_mm": round(B.most(), 1), "why": []}
     around = False

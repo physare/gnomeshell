@@ -76,7 +76,7 @@ OUT_ROOT = os.path.join(HOME_DOCS if os.path.isdir(HOME_DOCS) else os.path.expan
 SETTINGS_FILE = os.path.join(OUT_ROOT, "settings.json")
 PREVIEW_DIR = tempfile.mkdtemp(prefix="moldshell_")
 PORT = int(os.environ.get("MOLDSHELL_PORT", "8765"))
-APP_VERSION = "0.53.0"  # the web screens check this, so a window never talks to an older engine
+APP_VERSION = "0.54.0"  # the web screens check this, so a window never talks to an older engine
 BOOT = f"{os.getpid()}-{int(time.time())}"  # tells an open window that a different engine has taken over
 
 DEFAULT_SETTINGS = {
@@ -849,6 +849,20 @@ def _two_plan(latex, two, settings, look=True):
                        _gaps_of(latex) if look else None, progress, _bend(latex, two, settings))
 
 
+def _seams_work(latex, settings):
+    """For seams.suggest: raises when no flange can be made along these seams, or one could not be taken off again."""
+    c = _skin(latex)
+    each = (c["thickness_mm"], c["clearance_mm"], _advisor_data(), settings, _spouts(latex), _printer(settings))
+
+    def works(two, quick):
+        progress("Checking that the flange of a second seam comes off")
+        if quick:
+            seams.second_off(latex, two, *each)
+        else:
+            seams.made(latex, two, *each, None, progress, _bend(latex, dict({"line": "shape"}, **two), settings))
+    return works
+
+
 def _two_outer(latex, two, settings, P=None):
     """_outer with the room for both rubber edges on it: (object, spouts, plan). Kept until something it depends on changes."""
     key, had = _two_key(latex, two, settings), STATE.get("two_outer") or {}
@@ -1084,9 +1098,11 @@ def job_second_seam(two):
     taken = {int(q["side"]) for q in seams.more(two)}
     gaps = _gaps_of(latex)
     progress("Looking for the best place for a second seam")
-    got = seams.suggest(latex, two, gaps, float(s.get("draft_deg", 2.0)), None, [k for k in (1, -1) if k not in taken])
+    got = seams.suggest(latex, two, gaps, float(s.get("draft_deg", 2.0)), None, [k for k in (1, -1) if k not in taken], works=_seams_work(latex, s))
     if got is None:
         raise RuntimeError("There is no room for another seam. Each side of the parting cut takes one, well away from its ends.")
+    if got.get("no_flange"):
+        raise RuntimeError(f"No further seam was found whose flange could be taken off. Of the best one: {got['no_flange']} Another parting cut may leave room for one.")
     return dict(got, gaps=len(gaps))
 
 
@@ -1238,15 +1254,16 @@ def _hand_drop(R):
 def _hand_plan(R, mother, pieces, settings):
     """handlaid.plan, and once more with the undercuts filled when a piece would
     lock behind the model (room.py). R's skin is then the filled one."""
-    plan = lambda q: handlaid.plan(R["outer"], {"mother": mother, "pieces": q}, _advisor_data(), R["spouts"], _printer(settings), R["clear"], R["two"], progress)  # noqa: E731
+    plan = lambda q, **k: handlaid.plan(R["outer"], {"mother": mother, "pieces": q}, _advisor_data(), R["spouts"], _printer(settings), R["clear"], R["two"], progress, **k)  # noqa: E731
     P = plan(pieces)
     if handlaid.ready(P) or not settings.get("piece_room", True):
         return P
     was, best, fills, filled = R["outer"], P, [], {}
     R["outer"] = moldbox._copy(was, "ms_look_unfilled")
-    for wide in (False, True, True):  # what is still left is filled a step wider
+    for turn in range(room.TURNS):  # what is still left is filled a step wider, only round there and on a finer grid
         last = best if not fills else Q
-        fills.append({"wide": wide, "pieces": [dict(q, pull=[float(x) for x in p["pull"]], catch=p["catch"]) for q, p in zip(last["specs"], last["pieces"])]})
+        spots = [np.asarray(last["marks"].get(k, []), float).reshape(-1, 3, 3).mean(1).tolist() for k in range(len(last["specs"]))] if turn else None
+        fills.append({"wide": turn > 0, "spots": spots, "pieces": [dict(q, pull=[float(x) for x in p["pull"]], catch=p["catch"]) for q, p in zip(last["specs"], last["pieces"])]})
         info = _hand_room(R, {"fill": fills[-1:]})
         if not info:
             fills.pop()
@@ -1254,7 +1271,8 @@ def _hand_plan(R, mother, pieces, settings):
         for q in info:
             had = filled.get(q["piece"])
             filled[q["piece"]] = dict(had or q, fill_mm3=q["fill_mm3"] + (had["fill_mm3"] if had else 0))
-        Q = plan([dict(q, pull=f["pull"]) for q, f in zip(pieces, fills[-1]["pieces"])])
+        turned = [dict(q, pull=f["pull"]) for q, f in zip(pieces, fills[-1]["pieces"])]
+        Q = plan(turned, only_off=True)
         if handlaid.ready(Q):
             break
     if not fills or not handlaid.ready(Q) and len(handlaid.faults(Q)) >= len(handlaid.faults(P)):
@@ -1262,7 +1280,7 @@ def _hand_plan(R, mother, pieces, settings):
         R["outer"] = was
         return P
     ms._remove(was)
-    return dict(Q, fill=fills, filled=[filled[k] for k in sorted(filled)])
+    return dict(plan(turned), fill=fills, filled=[filled[k] for k in sorted(filled)])
 
 
 def _hand_room(R, P):
@@ -1270,7 +1288,7 @@ def _hand_room(R, P):
     out = []
     for f in P.get("fill") or []:
         held = [q["catch"] and {"depth_mm": max(1, round(q["catch"]["mm"])), "area_mm2": round(100 * q["catch"]["cm2"]), "at": q["catch"]["at"]} for q in f["pieces"]]
-        o, info = room.join(R["outer"], f["pieces"], 0.0, progress, "ms_look_filled", held=held, wide=f["wide"])
+        o, info = room.join(R["outer"], f["pieces"], 0.0, progress, "ms_look_filled", held=held, wide=f["wide"], spots=f["spots"])
         if o is R["outer"]:
             return out
         ms._remove(R["outer"])
@@ -1505,6 +1523,7 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
 
     n_pieces = len(pieces) if pieces else 0
     contour = str(settings.get("shell_style", "BOX")).upper() == "CONTOUR"
+    carving = "Carving out the latex" if contour else "Carving the cavity and bungee channels"
 
     def counted(target, cutters, op="DIFFERENCE"):
         steps["n"] += 1
@@ -1514,7 +1533,8 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
             else:
                 progress("Cutting the test slices")
             return real_bool(target, cutters, op)
-        label = ("Carving out the latex" if contour else "Carving the cavity and bungee channels") if steps["n"] == 1 else \
+        label = carving if steps["n"] == 1 else \
+            "Cutting the test slices" if steps.get("slices") else \
             f"Cutting piece {steps['piece']} of {n_pieces}" if steps.get("piece") else \
             "Splitting the pieces" if any(c.name.startswith("ms_tmp_half") for c in cutters) else \
             "Cutting the test slices"
@@ -1524,12 +1544,19 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
     def on_piece(k, n):
         steps["piece"] = k
         steps["of"] = n
+        if k and not slices_only and not steps.get("slices"):
+            progress(f"Cutting piece {k} of {n}")
+
+    def on_carve():
+        steps["n"] += 1
+        progress(carving)
 
     def on_plane(g, n):
         steps["plane"], steps["planes"] = g, n
 
     ms._apply_booleans = counted
     ms.on_piece = on_piece
+    ms.on_carve = on_carve
     ms.on_plane = on_plane
     t0 = time.time()
     try:
@@ -1544,12 +1571,14 @@ def _build(cuts, settings, pieces=None, frame=None, slices_only=False, insert=No
                                             test_slices=False, **dict(kw, pour_extend_mm=0.0 if round_collar else kw["pour_extend_mm"]))
             # test slices are a contour skin round the latex whatever the shell style, as with Test slices only
             if pieces and (piece_specs or kw["test_slice_whole"]):
+                steps["slices"] = True
                 progress("Cutting the test slices")
                 ms.build_test_slices(outer, units="MM", explode_mm=0, cuts=cut_list, pieces=piece_specs, frame=frame,
                                      clear=False, **dict(kw, insert=None))
     finally:
         ms._apply_booleans = real_bool
         ms.on_piece = None
+        ms.on_carve = None
         ms.on_plane = None
     # a piece too big for the printer is cut into parts that fit, pegged together
     split_pieces = []
@@ -3265,6 +3294,7 @@ def _advice_edged(latex, s):
         if got.get("why"):
             raise RuntimeError(got["why"])
         return bpy.data.objects[got["name"]], got["plan"]["bend"]
+    edged.works = _seams_work(latex, s)
     return edged
 
 
@@ -4137,6 +4167,9 @@ def build_enqueue(args, snap):
     name, folder = STATE.get("name"), STATE.get("folder")
     if not STATE.get("latex") or not folder:
         raise RuntimeError("Load a scan first.")
+    whole = not args.get("box") and not args.get("slices_only") and args.get("send") in (None, False, "shell")
+    if whole and args.get("insert") and str((args.get("settings") or {}).get("shell_style")).upper() == "CONTOUR":
+        raise RuntimeError(ms.INSERT_NEEDS_BOX)  # said now, not minutes into the build
     with BUILDS["lock"]:
         send = args.get("send") or False  # "test" or "shell": a send, not a build
         if send and any(j["name"] == name and j["state"] == "running" and j.get("send") == send for j in BUILDS["jobs"]):

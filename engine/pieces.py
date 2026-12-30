@@ -89,10 +89,15 @@ def exact():
 
 
 def lighter(obj, most, name="ms_look"):
-    """A copy of the model with about `most` triangles, closed like the model is."""
-    me = obj.data.copy()
-    me.transform(obj.matrix_world)
-    o = ms._new_obj(name, me)
+    """A copy of the model with about `most` triangles, closed like the model
+    is. Bodies pushed into one another are one solid in it (ms.solid_copy)."""
+    if ms.buried(*ms._world_tris(obj)).any():
+        o = ms.solid_copy(obj, name)
+        me = o.data
+    else:
+        me = obj.data.copy()
+        me.transform(obj.matrix_world)
+        o = ms._new_obj(name, me)
     n = sum(len(p.vertices) - 2 for p in me.polygons) if len(me.polygons) < 4 * most else len(me.polygons)
     if n > most:
         m = o.modifiers.new("ms_less", "DECIMATE")
@@ -103,7 +108,7 @@ def lighter(obj, most, name="ms_look"):
         full, o.data = o.data, less
         ms.mend_closed(o)
         co, tris = ms._world_tris(o)
-        v0 = abs(ms._tri_volume(*ms._world_tris(obj)))
+        v0 = abs(ms._tri_volume(*ms.solid(obj)))
         if ms._open_edges(o.data) or abs(abs(ms._tri_volume(co, tris)) - v0) > 0.02 * v0:
             less, o.data = o.data, full  # it didn't survive: slower, but right
             bpy.data.meshes.remove(less)

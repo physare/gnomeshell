@@ -3,7 +3,7 @@ their whole length, on models that fill their box into the corners, and no
 change for models that had room already.
 
     blender -b --factory-startup --python engine/tests/test_channels.py
-or, with the bpy package installed:  python engine/tests/test_channels.py [Corners|Room|Engine ...]
+or, with the bpy package installed:  python engine/tests/test_channels.py [Corners|Room|Carve|Engine ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -165,6 +165,51 @@ class Room(unittest.TestCase):
             self.assertNotIn("box_grown_mm", rep)
 
 
+class Carve(unittest.TestCase):
+    """The latex is cut out of the shell by the quick solver, and by the Exact one where that leaves something inside."""
+
+    def carved(self, latex, how):
+        bpy.ops.mesh.primitive_cube_add(size=100)
+        shell = bpy.context.object
+        how(shell, latex)
+        self.assertEqual(ms._open_edges(shell.data), 0)
+        return ms._volume(shell), len(set(ms._bodies(*ms._world_tris(shell)).tolist()))
+
+    def both(self, latex):
+        exact, asked = ms._apply_booleans, []
+        want = self.carved(latex, lambda s, x: exact(s, [x]))
+        ms._apply_booleans = lambda *a: asked.append(1) or exact(*a)
+        try:
+            got = self.carved(latex, ms._cut_latex)
+        finally:
+            ms._apply_booleans = exact
+        self.assertAlmostEqual(got[0] / want[0], 1, delta=1e-4)
+        self.assertEqual(got[1], want[1])
+        return len(asked)
+
+    def test_a_clean_scan_needs_no_exact_solver(self):
+        shapes.clear()
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=30, location=(0, 0, -40))  # out through the base
+        self.assertEqual(self.both(bpy.context.object), 0)
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=30)  # the shell goes all round it
+        self.assertEqual(self.both(bpy.context.object), 0)
+
+    def test_bodies_in_one_another_leave_no_lump(self):
+        shapes.clear()
+        balls = []
+        for x in (-10, 10):
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=20, location=(x, x / 9, x / 7))
+            balls.append(bpy.context.object)
+        with bpy.context.temp_override(active_object=balls[0], selected_editable_objects=balls):
+            bpy.ops.object.join()
+        self.assertEqual(self.both(balls[0]), 0)
+        joined, ms.solid_copy = ms.solid_copy, lambda o, name: ms._new_obj(name, o.data.copy(), matrix=o.matrix_world)
+        try:  # where they can't be joined
+            self.assertEqual(self.both(balls[0]), 1)
+        finally:
+            ms.solid_copy = joined
+
+
 FINE = (("column", lambda: column(45), {}), ("column in pairs", lambda: column(45), {"channel_pairs": True}),
         ("dome", shapes.dome, {}), ("rounded", lambda: rounded(26), {}))
 GOLDEN = {
@@ -231,7 +276,7 @@ class Engine(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    names = [a for a in sys.argv[1:] if a.split(".")[0] in ("Corners", "Room", "Engine")] or None
+    names = [a for a in sys.argv[1:] if a.split(".")[0] in ("Corners", "Room", "Carve", "Engine")] or None
     ok = unittest.main(argv=[sys.argv[0]] + (names or []), exit=False, verbosity=1).result.wasSuccessful()
     sys.stdout.flush()
     os._exit(0 if ok else 1)
