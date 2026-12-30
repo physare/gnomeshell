@@ -36,6 +36,7 @@ import server  # noqa: E402
 import shapes  # noqa: E402
 import skin  # noqa: E402
 from solids import shared  # noqa: E402
+from test_overhang import made as shapes_of_two, slab  # noqa: E402
 
 EVERY = {**shapes.ALL, **shapes.POSED}
 METHODS = tuple(advisor.load_data()["materials"])
@@ -181,6 +182,34 @@ class Base(unittest.TestCase):
                     low += any((q.ray_cast(at[0], Vector((0, 0, 1)))[0] or Vector((0, 0, z0 + 99))).z < z0 + 1 for q in trees)
             self.assertGreater(seen, 100)
             self.assertEqual(low, 0, what)
+
+    def test_bodies_in_one_another_are_shown_as_one(self):
+        """A scan made of a figure pushed into its base: no lump stays inside the skin where the two meet."""
+        o = shapes_of_two(lambda bm: (slab(bm, (-30, -25, 0), (30, 25, 50)), slab(bm, (-14, -14, 36.3), (14, 14, 90))))
+        for most in (pieces.FINE, 200):
+            light = pieces.lighter(o, most)
+            self.assertFalse(ms.buried(*ms._world_tris(light)).any())
+            skin_, _ = skin.make(light, 3.2)
+            pieces._less(skin_, pieces._sunk(light, 0.0))
+            co = ms._world_tris(skin_)[0]
+            self.assertFalse(((abs(co[:, :2]) < 14.5).all(1) & (co[:, 2] > 1) & (co[:, 2] < 49.5)).any())
+
+    def test_a_sliver_is_not_a_piece(self):
+        """A bit smaller than a cube of the wall that would not join is left out; a bigger one is a piece of its own."""
+        def cube(size, x, y=0):
+            bpy.ops.mesh.primitive_cube_add(size=size, location=(x, y, y))
+            return bpy.context.object
+        was, ms._union_ok = ms._union_ok, lambda *a: False
+        try:
+            for size, count in ((2, 1), (6, 2)):
+                shapes.clear()
+                rep, o = {}, cube(40, 0)
+                ms._join_all(o, [cube(size, 20 + size / 2 + 0.001, 20 - size / 2)])
+                got = ms._settle_bits([(o, Vector((1, 0, 0)))], 4.0, rep)
+                self.assertEqual(len(got), count, size)
+                self.assertEqual(rep["loose_bits_removed"], 2 - count)
+        finally:
+            ms._union_ok = was
 
 
 class Relief(Shown):

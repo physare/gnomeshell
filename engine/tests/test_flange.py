@@ -2,7 +2,7 @@
 to the model, keys that mate and part, the way off in the order it is meant to
 come off, room for both rubber edges in the mother mold, and what is refused.
 
-    python engine/tests/test_flange.py [Fit|Keys|Mother|Box|Contour|Removal|Around|Printer|Refused|Engine|Built|Amounts ...]
+    python engine/tests/test_flange.py [Fit|Keys|Mother|Box|Contour|Bodies|Removal|Around|Printer|Refused|Engine|Built|Amounts ...]
 (the groups don't depend on each other, so they can run side by side)
 """
 import bpy  # noqa: F401  (first: outside Blender it brings bmesh with it)
@@ -20,13 +20,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import advisor  # noqa: E402
+import bend  # noqa: E402
 import flange  # noqa: E402
 import mold_shell as ms  # noqa: E402
 import moldbox as mb  # noqa: E402
 import shapes  # noqa: E402
+import seams  # noqa: E402
 import skin  # noqa: E402
 import split as sp  # noqa: E402
 from test_moldbox import dist, shared, solid_of, spread, tree  # noqa: E402
+from test_overhang import made as in_bodies, slab  # noqa: E402
 
 DATA = advisor.load_data()
 L = mb.limits(DATA)
@@ -315,6 +318,39 @@ class Contour(Box):
         self.check("CONTOUR")
 
 
+class Bodies(Case):
+    """An original made of parts pushed into one another, as many scans are: only its outside counts."""
+
+    def test_what_lies_inside_is_no_outline_and_catches_nothing(self):
+        def build(bm):  # the upper block stands 14 mm deep in the lower one; long edges, so the surface is made finer for a bent line
+            slab(bm, (-30, -25, 0), (30, 25, 50), 25)
+            slab(bm, (-14, -14, 36.3), (14, 14, 90), 25)
+        o = in_bodies(build)
+        for bent in (False, True):
+            B = None
+            if bent:
+                h = np.zeros((40, 40))
+                h[24:, 12:20] = 3.0
+                B = bend.Bend(Y["point"], Y["normal"], -120, -20, 6, h)
+            with ms.bending(B):
+                P = flange.plan(o, Y, 3.2, 0.5, DATA, SET, (), None, None, None, B)
+            M = P["M"]
+            both = (abs(M.X) < 13) & (M.Y > 37.5) & (M.Y < 49)
+            self.assertTrue(both.any() and M.inside[both].all())  # where the two lie in one another is inside, not a gap for a flange
+            self.assertLess(P["overhang_pct"], 0.8 if bent else 0.05)  # straight blocks: only what the bend itself makes catch
+
+    def test_no_lump_of_skin_is_left_where_the_bodies_meet(self):
+        o = in_bodies(lambda bm: (slab(bm, (-30, -25, 0), (30, 25, 50)), slab(bm, (-14, -14, 36.3), (14, 14, 90))))
+        for more in ([], [{"point": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "side": 1}]):
+            P = seams.plan(o, dict(Y, more=more), 3.2, 0.5, DATA, SET) if more else flange.plan(o, Y, 3.2, 0.5, DATA, SET)
+            skins, extra = seams.skins(o, P)
+            self.assertEqual(len(skins), 2 + len(more))
+            for q in skins:
+                co = ms._world_tris(q["obj"])[0]
+                self.assertFalse(((abs(co[:, :2]) < 14.5).all(1) & (co[:, 2] > 1) & (co[:, 2] < 49.5)).any(), q["label"])
+            self.assertGreater(extra, 1000)
+
+
 class Removal(Case):
     """In the order it is meant to go: feet and clips, then each part of the
     flange, with the original, the first half and its mother mold in place."""
@@ -351,6 +387,14 @@ class Removal(Case):
         P, _ = self.check(o, {"point": (0, 22, 0), "normal": (0, 1, 0)})
         self.assertLess(P["normal"].y, 0)  # the big half is brushed first
         self.assertEqual(P["fill_mm"], 0)
+
+    def test_no_rib_is_left_in_a_groove_behind_its_face(self):
+        """A groove down both sides, narrower than the flange is thick: what would fill it could not be drawn straight back."""
+        o = solid_of("body", ("b", -30, -30, 0, 30, 30, 90))
+        for x in (-33, 28):
+            ms._fast_bool(o, mb._cube((x, -2.2, 15), (x + 5, -0.8, 80)), "DIFFERENCE")
+        P, plates = self.check(o, {"point": (0, 0, 0), "normal": (0, 1, 0)})
+        self.assertGreater(P["normal"].y, 0)  # the grooves are on the side the flange stands on
 
     def test_a_widening_shape_goes_out_to_the_side(self):
         """Something wide stands behind the flange on both sides: it can't go straight back, so it leaves another way."""
@@ -713,7 +757,7 @@ class Built(_App):
             self.assertIn("parting cut", str(e.exception))
 
 
-GROUPS = ("Fit", "Keys", "Mother", "Box", "Contour", "Removal", "Around", "Printer", "Refused", "Amounts", "Engine", "Built")
+GROUPS = ("Fit", "Keys", "Mother", "Box", "Contour", "Removal", "Around", "Printer", "Refused", "Amounts", "Bodies", "Engine", "Built")
 if __name__ == "__main__":
     names = [a for a in sys.argv[1:] if a.split(".")[0] in GROUPS] or None
     ok = unittest.main(argv=[sys.argv[0]] + (names or []), exit=False, verbosity=1).result.wasSuccessful()

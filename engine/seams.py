@@ -193,9 +193,36 @@ def freed(tree, p, n, w, bend=None):
 
 
 TRIES = (25, 37.5, 50, 62.5, 75)  # where along a side a second seam is tried, % of its surface, besides right through each gap
+WHOLE_TRIES = 2     # how often on each side the first seam's flange is worked out again for a second seam: it hardly depends on where that one stands
 
 
-def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
+def second_off(latex, two, thick, clear, data, settings, spouts=(), vol=None):
+    """Whether a flange can be made along the last of two's further seams and come off again: raises what is in the way.
+    Far quicker than the whole plan."""
+    p0, n0, extra = check(two)
+    q, first = extra[-1], Vector(pieces(two)[0]["hs"][0][1])
+    fl.plan(latex, {"point": q["point"], "normal": q["normal"]}, thick, clear, data, settings, spouts, vol, None, None, None,
+            {"first": q["normal"], "within": (p0, n0 * q["side"]), "away": (q["side"] > 0) == (first.dot(n0) > 0), "deg": KEY_FLAT})
+
+
+def _that_works(tries, two, works):
+    """The best of these seams whose flanges can be made and come off, the first seam's with it: (it, None), or (None, why the best one can't be)."""
+    why, whole = None, {}
+    for t in sorted(tries, key=lambda t: t[0]):
+        w = dict(two, more=more(two) + [{"point": list(t[1]), "normal": list(t[2]), "side": t[3]}])
+        try:
+            works(w, True)
+            if whole.get(t[3], 0) >= WHOLE_TRIES:
+                continue
+            whole[t[3]] = whole.get(t[3], 0) + 1
+            works(w, False)
+            return t, None
+        except RuntimeError as e:
+            why = why or str(e)
+    return None, why
+
+
+def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None, works=None):
     """The best second seam for a skin that parts at two's own cut:
     {"point", "normal", "side", "held": how many gaps stay locked with it,
     "held_two": and with two halves ("held_flat": with their parting line flat), "catch_pct": what still catches with each
@@ -203,7 +230,9 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
     for one was found. With places marked for seams to keep off (keepoff.now) also
     "kept_off": {"crossed": those it could not keep off, "held": the least gaps
     that stay locked when it need not}. bend: the parting line of the two halves it is held
-    against. The first seam counts as flat here, because where it can bend depends on where the others end on it."""
+    against. The first seam counts as flat here, because where it can bend depends on where the others end on it.
+    works(two with the seam, quick) raises when no flange can be made along the seams (quick: looks at the new one only). The best
+    seam that passes is given, or the best of all with "no_flange": why it doesn't. None: not looked at."""
     from mathutils.bvhtree import BVHTree
     p0, n0 = fl.plane(two)
     m = Vector((0, 0, 1)).cross(n0).normalized()
@@ -217,7 +246,7 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
     flat = [w for w in webs if not freed(tree, p0, n0, w)] if bend is not None else locked
     at, along, over = (C.cen - np.array(p0)) @ np.array(n0), C.cen @ np.array(m), lambda f, d: C.over(f & ~base, np.array(d))
     halves = {s: over(at * s > 0, n0 * s) for s in (1, -1)}
-    best, K, least = None, keepoff.now(), None
+    found, K = [], keepoff.now()
     for s in sides:
         mine, K_ = at * s > 0, K and K.within([[(p0[:], (n0 * s)[:])]])
         if not mine.any() or not C.area[mine].sum():
@@ -236,13 +265,14 @@ def suggest(latex, two, webs, draft_deg=2.0, bend=None, sides=(1, -1), C=None):
             left = halves[-s] + sum(over(mine & ((along - b) * t > 0), (n0 * s + m * t).normalized()) for t in (1, -1))
             bad = float(K_.cut(m, b)[0]) if K_ else 0.0
             score = (bad > 0, held, left + bad * keepoff.CROSS_PCT / 100 * C.whole if bad else left, left)
-            least = held if least is None else min(least, held)
-            if best is None or score < best[0]:
-                best = (score, q, s)
-    if best is None:
+            found.append((score, q, m, s))
+    if not found:
         return None
-    (_, held, _, left), q, s = best
-    kept = {"kept_off": {"crossed": K.crossed(q, m, [[(p0[:], (n0 * s)[:])]]), "held": least}} if K else {}
+    best, why = _that_works(found, two, works) if works else (None, None)
+    (_, held, _, left), q, _, s = best or min(found, key=lambda t: t[0])
+    kept = {"kept_off": {"crossed": K.crossed(q, m, [[(p0[:], (n0 * s)[:])]]), "held": min([held] + [t[0][1] for t in found if t[0][0]])}} if K else {}
+    if why:
+        kept["no_flange"] = why
     pct = lambda x: round(100 * x / C.whole, 1)  # noqa: E731
     return {"point": [float(x) for x in q], "normal": [float(x) for x in m], "side": s, "held": held, "held_flat": len(flat), "held_two": len(locked), "catch_pct": pct(left), "catch_two": pct(sum(halves.values())), **kept}
 
@@ -317,10 +347,10 @@ def skins(latex, P, spouts=(), progress=None):
     say("Working out the pieces of the skin")
     t, seams = P["t"], [P] + P["more"]
     body, _ = skin.make(latex, t, spouts, "ms_tmp_body", grid=min(1.2, t / 3))
-    lone = ms._volume(body) - ms._volume(latex)
+    lone = ms._volume(body) - ms._tri_volume(*ms.solid(latex))
     for S in seams:
         _do(body, _placed(fl._edge(S, S["W"], -t, t), S["F"]), "UNION")
-    orig = mb._copy(latex, "ms_tmp_orig")
+    orig = ms.solid_copy(latex, "ms_tmp_orig")
     ms.sink_base(orig, float(ms._world_tris(latex)[0][:, 2].min()))
     out, v = [], 0.0
     for k, q in enumerate(P["skin"], 1):

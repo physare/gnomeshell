@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mold Shell Builder",
     "author": "Gnome and Garden",
-    "version": (0, 53, 0),
+    "version": (0, 54, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Mold Shell",
     "description": "Builds a split, 3D-printable mother mold shell around a latex mold scan",
@@ -240,6 +240,18 @@ def solid(obj):
     co, tris = _world_tris(obj)
     out = outside(obj)
     return (co, tris) if np.array_equal(out[0], co) else out
+
+
+def solid_copy(obj, name, matrix=None):
+    """solid() as an object of its own, moved by matrix, to cut the original out
+    of something. With the bodies still in one another, what they share comes
+    out of the cut a second time and stays there as a lump inside the original."""
+    co, tris = solid(obj)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(np.asarray(co).tolist(), [], np.asarray(tris).tolist())
+    if matrix is not None:
+        me.transform(matrix)
+    return _new_obj(name, me)
 
 
 def _join_bodies(co, tris, lost):
@@ -842,17 +854,17 @@ def cells_mask(cen, cells):
     return out
 
 
-def held_pieces(obj, specs, kept=None, bare=None):
+def held_pieces(obj, specs, kept=None, bare=None, flex=FLEX_MM):
     """For each piece ({"hs" or "cells", "pull"}): what holds it, or None.
     bare: the skin without its rubber edges, when obj has them on. Each answer
     then says what the piece hooks behind: "model", "edge" or "both".
     kept: a dict to keep the model's own part of the work in, for asking again
-    about other pieces of the same one."""
+    about other pieces of the same one. flex: how far a piece can be eased."""
     co, tris = _world_tris(obj)
     key = (zlib.crc32(np.ascontiguousarray(co).tobytes()), len(tris))
     H = (kept or {}).get(key)
     if H is None:
-        H = Hold(co, tris, *_tri_data(co, tris), bare=None if bare is None else BVHTree.FromPolygons(*[x.tolist() for x in _world_tris(bare)]))
+        H = Hold(co, tris, *_tri_data(co, tris), flex, bare=None if bare is None else BVHTree.FromPolygons(*[x.tolist() for x in _world_tris(bare)]))
         if kept is not None:
             kept.clear()
             kept[key] = H
@@ -1321,7 +1333,7 @@ def _volume(obj):
 
 
 def _facts(me):
-    """(volume, surface, whether it is closed) of a mesh, without the detour through a bmesh."""
+    """(volume, surface, whether it is a closed solid whose faces all look out) of a mesh, without the detour through a bmesh."""
     if not len(me.polygons):
         return 0.0, 0.0, False
     me.calc_loop_triangles()
@@ -1332,7 +1344,35 @@ def _facts(me):
     at = np.empty(len(me.loops), np.int32)
     me.attributes[".corner_edge"].data.foreach_get("value", at)  # as loops' edge_index, in a third of the time
     return (abs(float(np.einsum("ij,ij->", q[:, 0], n))) / 6, float(np.linalg.norm(n, axis=1).sum()) / 2,
-            bool((np.bincount(at, minlength=len(me.edges)) == 2).all()))
+            bool((np.bincount(at, minlength=len(me.edges)) == 2).all()) and _paired(me))
+
+
+def _paired(me):
+    """Whether as many faces run along every edge one way as the other. It is
+    what the Manifold solver asks of a mesh; four faces at an edge are fine."""
+    at, corner, ends = np.empty(len(me.loops), np.int32), np.empty(len(me.loops), np.int32), np.empty(2 * len(me.edges), np.int32)
+    me.attributes[".corner_edge"].data.foreach_get("value", at)
+    me.attributes[".corner_vert"].data.foreach_get("value", corner)
+    me.attributes[".edge_verts"].data.foreach_get("value", ends)
+    return not np.bincount(at, weights=np.where(ends[2 * at] == corner, 1.0, -1.0), minlength=len(me.edges)).any()
+
+
+def _sound(obj):
+    """(volume, surface, whether the solver takes it) of a solid that is about
+    to be joined or cut. The Manifold solver refuses one with a single flaw in
+    it, and hands back the other as it was without a word. A triangle lying on
+    another is such a flaw, and so are a few that look inward, where a pinhole
+    was closed. They are mended here."""
+    fit = not len(obj.data.polygons) or _paired(obj.data)
+    if not fit:
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        if _remove_doubled_faces(bm) + _turn_back(bm):
+            bm.to_mesh(obj.data)
+            obj.data.update()
+            fit = _paired(obj.data)
+        bm.free()
+    return (*_facts(obj.data)[:2], fit)
 
 
 def _remove_doubled_faces(bm):
@@ -1352,6 +1392,31 @@ def _remove_doubled_faces(bm):
         bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_edges], context="VERTS")
     return len(kill)
+
+
+def _turn_back(bm, most=500):
+    """Turn small patches of a closed surface that look the other way than all
+    round them. Returns how many faces that were. most: more than this together
+    is no patch."""
+    turned = 0
+    for e in [e for e in bm.edges if e.is_manifold and not e.is_contiguous]:
+        if e.is_contiguous:  # done with another of its edges
+            continue
+        sides = []
+        for f in e.link_faces:
+            patch, todo = {f}, [f]
+            while todo and len(patch) <= most:
+                for x in todo.pop().edges:
+                    if x.is_manifold and x.is_contiguous:
+                        new = [g for g in x.link_faces if g not in patch]
+                        patch.update(new)
+                        todo += new
+            sides.append(patch)
+        patch = min(sides, key=len)
+        if len(patch) <= most:
+            bmesh.ops.reverse_faces(bm, faces=list(patch))
+            turned += len(patch)
+    return turned
 
 
 def _drop_loose_bits(bm, keep_fraction=0.01):
@@ -1412,6 +1477,7 @@ def mend_closed(obj):
     if any(e.is_boundary for e in bm.edges):
         fill_holes(bm)
         bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    _turn_back(bm)
     bm.normal_update()
     left = sum(1 for e in bm.edges if not e.is_manifold)
     bm.to_mesh(obj.data)
@@ -2009,7 +2075,9 @@ def make_base(latex_obj, height, flare_deg=0.0, shape="outline", margin=5.0, pre
     return work
 
 
+INSERT_NEEDS_BOX = "The silicone insert needs the Box shell style. Switch Shell style to Box on the Settings tab, or turn the insert off."
 on_piece = None  # optional callback(k, n) while pieces are cut; (None, n) when done
+on_carve = None  # optional callback() before the latex is cut out of the whole shell
 on_plane = None  # optional callback(g, n) before each test-slice carve in build_test_slices
 
 
@@ -2172,7 +2240,9 @@ def _fast_bool(target, other, op):
     hole: a film with no thickness, closed and of the right volume. No boolean
     has more surface than its two solids together, so that gives it away; cut
     into triangles first, the same face comes out right."""
-    (v0, s0, _), (v1, s1, _) = _facts(target.data), _facts(other.data)
+    (v0, s0, fit), (v1, s1, fits) = _sound(target), _sound(other)
+    if not (fit and fits):  # it would be refused
+        return _apply_booleans(target, [other], op)
     most = s0 + s1
     whole = target.data
     for again in (False, True):
@@ -2213,7 +2283,7 @@ def _join_all(target, others):
     than one by one on a big mesh; one by one if that doesn't come out closed.
     The others are gone afterwards. Returns the target's (volume, surface, closed)."""
     if others:
-        before, whole = _facts(target.data), target.data
+        before, whole, fit = _sound(target), target.data, all([_sound(o)[2] for o in others])
         col = bpy.data.collections.new("ms_tmp_join")
         for o in others:
             col.objects.link(o)
@@ -2224,7 +2294,7 @@ def _join_all(target, others):
         target.modifiers.clear()
         bpy.data.collections.remove(col)
         now = _facts(me)
-        if now[2] and now[0] >= before[0] * 0.999 and now[1] <= (before[1] + sum(_surface(o.data) for o in others)) * 1.001:
+        if fit and before[2] and now[2] and now[0] >= before[0] * 0.999 and now[1] <= (before[1] + sum(_surface(o.data) for o in others)) * 1.001:
             target.data = me
             if whole.users == 0:
                 bpy.data.meshes.remove(whole)
@@ -2659,8 +2729,7 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
     outer, bumps = None, []
     if contour:
         if p.get("insert"):
-            raise RuntimeError("The silicone insert needs the Box shell style for now. Switch Shell style to Box "
-                               "on the Settings tab, or turn the insert off.")
+            raise RuntimeError(INSERT_NEEDS_BOX)
         outer, bumps = _contour_outer(work, p, planes, scopes, R, (x0, y0, z0, x1, y1, z1), mm, report)
         oco, _ = _world_tris(outer)
         olo, ohi = (oco @ np.array(Rinv).T).min(0), (oco @ np.array(Rinv).T).max(0)
@@ -2682,6 +2751,21 @@ def _shell_setup(latex_obj, p, planes, cuts, frame, report):
     report["frame_R"] = [list(row) for row in R]
     return dict(mm=mm, wall=wall, r=r, R=R, zs=[] if contour else zs, co=co, work=work, holes=holes, locks=locks,
                 box=(x0, y0, z0, x1, y1, z1), frame4=frame4, outer=outer, bumps=bumps, spouts=p.get("spouts") or [])
+
+
+def _cut_latex(shell, latex):
+    """Cut the whole latex out of the shell. The Exact solver takes most of an
+    hour over a scan of a few hundred thousand triangles, and _fast_bool
+    seconds. That one takes what two bodies share out twice, so where they
+    can't be joined first the Exact solver does it after all."""
+    if callable(on_carve):
+        on_carve()
+    body = solid_copy(latex, "ms_tmp_latex")
+    if buried(*_world_tris(body)).any():
+        _apply_booleans(shell, [latex], "DIFFERENCE")
+    else:
+        _fast_bool(shell, body, "DIFFERENCE")
+    _remove(body)
 
 
 def _carve(ctx, clip=None, name="ms_tmp_shell"):
@@ -2716,7 +2800,13 @@ def _carve(ctx, clip=None, name="ms_tmp_shell"):
             top = Vector(s["top"]) * ctx["mm"]
             _cylinder(bm, top + d * (far / 2 - 1.0 * ctx["mm"]), d, s["d"] / 2 * ctx["mm"], far, segments=48)
         spouts = _new_obj("ms_tmp_spoutholes", bm)
-    _apply_booleans(shell, [band or ctx["work"]] + [o for o in (ctx["holes"], ctx.get("locks"), spouts) if o], "DIFFERENCE")
+    small = [o for o in (ctx["holes"], ctx.get("locks"), spouts) if o]
+    if band is not None:
+        _apply_booleans(shell, [band] + small, "DIFFERENCE")
+    else:
+        if small:
+            _apply_booleans(shell, small, "DIFFERENCE")
+        _cut_latex(shell, ctx["work"])
     if spouts is not None:
         _remove(spouts)
     if band is not None:
@@ -2752,9 +2842,11 @@ def _world_box(ctx, pad):
     return pts.min(0) - pad, pts.max(0) + pad
 
 
-def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
+def _cut_piece(shell, spec, lo_w, hi_w, min_vol, quick=False):
     """One piece: a copy of the shell inside the piece's region, or None if
-    nothing is left. Returns (object, the piece's half-spaces)."""
+    nothing is left. Returns (object, the piece's half-spaces). quick: with
+    _fast_bool, for a shell that is one clean solid."""
+    cut = (lambda o, by, op: _fast_bool(o, by[0], op)) if quick else _apply_booleans
     V = lambda hs: [(Vector(a), Vector(b).normalized()) for a, b in hs]
     cells = [V(c) for c in (spec.get("cells") or [spec.get("hs") or []])]
     hs = [h for c in cells for h in c]
@@ -2767,7 +2859,7 @@ def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
         hull = V(spec["hull"])
         if hull:
             region = _region(hull, lo_w, hi_w)
-            _apply_booleans(a, [region], "INTERSECT")
+            cut(a, [region], "INTERSECT")
             _remove(region)
         for group in spec.get("notches") or []:
             group = [V(c) for c in group]
@@ -2776,7 +2868,7 @@ def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
             if notch is None:
                 continue
             if notch.data.polygons and len(a.data.vertices):
-                _apply_booleans(a, [notch], "DIFFERENCE")
+                cut(a, [notch], "DIFFERENCE")
             _remove(notch)
     else:
         region = _region(cells[0], lo_w, hi_w) if len(cells) == 1 else _region_union(cells, lo_w, hi_w)
@@ -2785,7 +2877,7 @@ def _cut_piece(shell, spec, lo_w, hi_w, min_vol):
                 _remove(region)
             _remove(a)
             return None
-        _apply_booleans(a, [region], "INTERSECT")
+        cut(a, [region], "INTERSECT")
         _remove(region)
     if not len(a.data.vertices) or _volume(a) <= min_vol:
         _remove(a)
@@ -2985,6 +3077,10 @@ def _settle_bits(pieces, wall, report, small=0.15):
             dropped += 1
         else:
             groups.setdefault(home[b], []).append(b)
+    for key in [k for k in groups if k[0] == "own" and sum(bits[b][4] for b in groups[k]) < wall ** 3]:
+        for b in groups.pop(key):  # slivers touching only each other
+            _remove(bits[b][1])
+            dropped += 1
     out, joined, own = [], 0, 0
     order = sorted(groups, key=lambda k: (k[0] != "piece", k[1]))
     for key in order:
@@ -3001,6 +3097,9 @@ def _settle_bits(pieces, wall, report, small=0.15):
             if _union_ok(target, bits[b][1]):
                 _remove(bits[b][1])
                 joined += 1
+            elif bits[b][4] < wall ** 3:  # less than a cube of the wall: a sliver, not a part to print
+                _remove(bits[b][1])
+                dropped += 1
             else:
                 alone.append(b)  # wouldn't join cleanly: printed on its own
         for o in [target] + [bits[b][1] for b in alone]:
@@ -3090,7 +3189,7 @@ def build_shell(latex_obj, auto_cut=True, test_slices=True, cuts=None, pieces=No
         for k, spec in enumerate(specs):
             if callable(on_piece):
                 on_piece(k + 1, len(specs))
-            got = _cut_piece(shell, spec, lo_w, hi_w, (wall ** 3) * 0.01)
+            got = _cut_piece(shell, spec, lo_w, hi_w, (wall ** 3) * 0.01, quick=True)
             if got is None:
                 continue
             a, hs = got

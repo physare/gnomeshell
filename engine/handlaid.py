@@ -216,14 +216,15 @@ def _marks_on(P, M, ok, keys, tree, n):
     return [[float(x) for x in q] for q in out]
 
 
-def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=None):
+def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=None, only_off=False):
     """Everything about the mother mold but its solids. outer: the outside of
     the rubber skin, with any flaps and rubber edges on it. clear: how much
     thicker than planned the skin may come out, which the shims stand off for.
     two: {"point", "normal", "plates", "pieces"} for a skin in halves or more
     pieces: its first parting plane, the way to the side brushed first, the plates of
     the printed flange along it, and how many pieces there are. The flanges of its
-    other seams are off again by the time this is laid up."""
+    other seams are off again by the time this is laid up. only_off: no more than
+    whether every piece comes off, which takes about half the time."""
     say = progress or (lambda t: None)
     L, spec = moldbox.limits(data), check(spec, data)
     t, why = thickness(spec["mother"], data)
@@ -287,6 +288,8 @@ def plan(outer, spec, data, spouts=(), vol=None, clear=0.0, two=None, progress=N
             P["marks"][k] = pull.patch(cells[k], d, z0)
             if not len(P["marks"][k]):
                 P["marks"][k] = pull.co[pull.tris[[pull.tree.find_nearest(Vector(got["at"]))[2]]]]
+    if only_off:
+        return dict(P, pieces=pieces)
     # --- the shims, their keys and the marks for the bolts
     say("Working out the shims")
     P["shims"], P["keys"], P["bolts"], P["faces"], loose, fill, thin = [], [], [], [], [], 0.0, False
@@ -413,6 +416,19 @@ def _sunk(outer, z0):
     return ms.sink_base(moldbox._copy(outer, "ms_look_sunk"), z0)
 
 
+def _near(outer, tree, o):
+    """The part of the skin round a small solid: cutting with the whole of it
+    can take minutes. The nearest of its surface is always in it, so it is never empty."""
+    co = ms._world_tris(o)[0]
+    lo, hi = co.min(0), co.max(0)
+    p = np.array(tree.find_nearest(Vector((lo + hi) / 2))[0])
+    lo, hi = np.minimum(lo, p) - 3.0, np.maximum(hi, p) + 3.0
+    near, box = moldbox._copy(outer, "ms_look_near"), moldbox._cube(tuple(lo), tuple(hi))
+    ms._fast_bool(near, box, "INTERSECT")
+    ms._remove(box)
+    return near
+
+
 def _boss(q, t):
     """The shell laid over a key at its full thickness, so it stands out behind the flange there. None when the flange is thick enough."""
     h = pl.KEY_DEEP * q["r"]
@@ -473,7 +489,7 @@ def _shell(outer, P, say):
         ms._fast_bool(body, floor, "INTERSECT")
         ms._remove(floor)
         if len(P["specs"]) > 1:
-            got = ms._cut_piece(body, q, lo, hi, 1.0)
+            got = ms._cut_piece(body, q, lo, hi, 1.0, quick=True)
             ms._remove(body)
             if got is None:
                 raise Trouble(f"The cuts leave no shell for piece {k + 1}. Check them on the Cuts tab.")
@@ -639,6 +655,7 @@ def build(outer, P, plates=(), progress=None):
         a, b = pl._holds(mine[q["female"]], at - n * min(1.0, t / 3)), pl._holds(mine[q["male"]], at + n * min(1.0, t / 3))
         if a is not None and b is not None:
             held.append((q, a, b))
+    tree = moldbox._tree(*ms._world_tris(outer))
     for q, a, _ in held:  # first what stands out behind the keys, all of it, or it would fill the next key's hollow again
         over = _boss(q, t)
         if over is None:
@@ -648,7 +665,9 @@ def build(outer, P, plates=(), progress=None):
         ms._remove(room)
         if edge is not None and q["kind"] == "ridge":
             ms._fast_bool(over, edge, "INTERSECT")
-        ms._fast_bool(over, outer, "DIFFERENCE")
+        skin_near = _near(outer, tree, over)
+        ms._fast_bool(over, skin_near, "DIFFERENCE")
+        ms._remove(skin_near)
         for o in pl._bits(over, 1.0):
             pl._bool(a, o, "UNION")
             ms._remove(o)
@@ -659,7 +678,7 @@ def build(outer, P, plates=(), progress=None):
             ms._fast_bool(s, edge, "INTERSECT")
         pl._bool(b, s, "UNION")
         ms._remove(s)
-    keys, bolts = len(held), 0
+    keys, bolts, holes = len(held), 0, {}
     for q in P["bolts"]:  # drilled at the points, once both sides are laid
         at, n = np.array(q["at"]), np.array(q["n"])
         a, b = pl._holds(mine[q["female"]], at - n * min(1.0, t / 3)), pl._holds(mine[q["male"]], at + n * min(1.0, t / 3))
@@ -667,10 +686,12 @@ def build(outer, P, plates=(), progress=None):
             continue
         r = P["L"]["hand_hole_mm"] / 2
         for o in (a, b):
-            s = moldbox._cone(at - n * (t + 2), n, r, r, 2 * t + 4, 32, "ms_look_hole")
-            pl._bool(o, s, "DIFFERENCE")
-            ms._remove(s)
+            holes.setdefault(o.name, (o, []))[1].append(moldbox._cone(at - n * (t + 2), n, r, r, 2 * t + 4, 32, "ms_look_hole"))
         bolts += 1
+    for o, made in holes.values():  # a piece's holes in one go: each cut goes over the whole of it
+        s = pl._join(made, "ms_look_hole")
+        pl._bool(o, s, "DIFFERENCE")
+        ms._remove(s)
     say("Shaping the shims")
     made = _shims(outer, P, list(plates), edge, say)
     if edge is not None:

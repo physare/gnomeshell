@@ -261,10 +261,18 @@ def _several(surface, original, gaps, edged, rim, bend, C, s, draft, most, uprig
     out["seams"] = {"gaps": len(gaps), "held_two": held, "held": held, "more": []}
     if not got or got["held"] >= held:
         return
+    works = getattr(edged, "works", None)
+    if works:  # it is worth having: then one whose flange comes off
+        got = seams.suggest(original, two, gaps, draft, bend, works=works)
+        if got.get("no_flange"):
+            out["seams"]["no_flange"] = got["no_flange"]
+            return
+        if got["held"] >= held:
+            return
     more, left = [got], got["held"]
     if left:  # and one on the other side
-        other = seams.suggest(original, two, gaps, draft, None, (-got["side"],))
-        if other and other["held"] < other["held_flat"]:
+        other = seams.suggest(original, dict(two, more=more), gaps, draft, None, (-got["side"],), works=works)
+        if other and not other.get("no_flange") and other["held"] < other["held_flat"]:
             more.append(other)
             left -= other["held_flat"] - other["held"]
     more = [{k: q[k] for k in ("point", "normal", "side")} for q in more]
