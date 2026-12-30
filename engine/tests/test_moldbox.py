@@ -222,6 +222,18 @@ class Face(Box):
             want = (80 + 2 * t) * (60 + 2 * t) * (20 + d - s) - 80 * 60 * (12 - s) - 30 * 20 * 8
             self.assertAlmostEqual(self.rep["pours_mm3"][0] / want, 1, delta=0.001)
 
+    def test_bodies_in_one_another_are_poured_round_as_one(self):
+        def loose():  # the same plaque, its step a body of its own that goes 6 mm down into it
+            a, b = solid_of("plaque", ("b", -40, -30, 0, 40, 30, 12)), solid_of("step", ("b", -15, -10, 6, 15, 10, 20))
+            with bpy.context.temp_override(active_object=a, selected_editable_objects=[a, b]):
+                bpy.ops.object.join()
+            return a
+        self.make(plaque, "face")
+        one, own = self.rep["pours_mm3"][0], self.rep["lift_mm3"]
+        self.make(loose, "face")
+        self.assertAlmostEqual(self.rep["pours_mm3"][0] / one, 1, delta=1e-4)
+        self.assertAlmostEqual(self.rep["lift_mm3"] / own, 1, delta=1e-4)
+
     def test_the_fill_line_is_where_the_rubber_ends(self):
         self.make(plaque, "face")
         top = float(ms._world_tris(self.rubber())[0][:, 2].max())
