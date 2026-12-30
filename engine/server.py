@@ -2499,7 +2499,7 @@ def _scan_info(latex):
     ms._write_stl(path, co_, tris)
     STATE["latex_rev"] = STATE.get("latex_rev", 0) + 1
     # what it encloses, spouts and webs included (only when it's closed); job_cast says what the finished cast weighs
-    volume = ms._tri_volume(co_, tris) if open_edges == 0 else None
+    volume = ms._tri_volume(*ms.solid(latex)) if open_edges == 0 else None
     return {
         "volume_mm3": None if volume is None else round(volume),
         "name": STATE["name"],
@@ -3333,7 +3333,7 @@ def _cast_of(latex, given=None):
     sps = _spouts(latex)
     key = f"{zlib.crc32(co.tobytes())}|{zlib.crc32(np.asarray(tris).tobytes())}|{mm}|{json.dumps(sps)}"
     if STATE.get("cast_made", {}).get("key") != key:
-        STATE["cast_made"] = {"key": key, "mm3": casting.volume_mm3(co, tris, sps, mm)}
+        STATE["cast_made"] = {"key": key, "mm3": casting.volume_mm3(*ms.solid(latex), sps, mm)}
     v = STATE["cast_made"]["mm3"]
     return dict(out, cast_mm3=v, fill_mm3=v + casting.spouts_mm3(casting.inside(sps, mm)))
 
@@ -3570,11 +3570,13 @@ def _remeasure_run(j):
         shutil.rmtree(j["dir"], ignore_errors=True)
 
 
-def _alike(was, co, tris):
-    """Whether these are the triangles a result was measured on. Its area leaves
-    out what lies inside the model since measure.VERSION 3 and counted it before."""
-    dims = [float(x) for x in np.ptp(co, axis=0)]
-    return any(moldlog.same_model(was, dims, ms._tri_volume(co, tris), float(ms._tri_data(co, tris, every=every)[2].sum())) for every in (False, True))
+def _alike(was, latex):
+    """Whether this is the model a result was measured on. Its area leaves out
+    what lies inside the model since measure.VERSION 3, and its volume counts
+    that once since 5: results from before counted more."""
+    co, tris = ms._world_tris(latex)
+    dims, areas = [float(x) for x in np.ptp(co, axis=0)], [float(ms._tri_data(co, tris, every=every)[2].sum()) for every in (False, True)]
+    return any(moldlog.same_model(was, dims, ms._tri_volume(*solid), area) for solid in (ms.solid(latex), (co, tris)) for area in areas)
 
 
 def _measured_again(item, settings, limits):
@@ -3596,8 +3598,7 @@ def _measured_again(item, settings, limits):
             if grow != 1:
                 _apply_matrix(latex, Matrix.Scale(grow, 4))
             _settle(latex)
-            co, tris = ms._world_tris(latex)
-            alike = _alike(item["was"], co, tris)
+            alike = _alike(item["was"], latex)
         except Exception:
             traceback.print_exc()
             continue

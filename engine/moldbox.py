@@ -917,7 +917,7 @@ def build(latex, P, preview=False, progress=None):
     face, Fi = P["face"], F.inverted()
     halves = kind == "halves"
     down = Vector((-1, 0, 0)) if halves else Vector((0, 0, -1))  # the way the original's base looks, in the box's frame
-    M = _copy(latex, "ms_tmp_model", Fi @ latex.matrix_world)
+    M = ms.solid_copy(latex, "ms_tmp_model", Fi)  # its bodies as one, or the rubber where they meet is taken off twice
     mco, mtris = ms._world_tris(M)
     mtree = _tree(mco, mtris)
     rep = {"notes": list(P["notes"])}
